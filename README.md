@@ -66,16 +66,17 @@ cp .env.example .env
 # Generate Xcode project
 xcodegen generate
 
-# Build
+# Build (adjust the simulator name to one installed locally: `xcrun simctl list devices available`)
 xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
-  -destination 'platform=iOS Simulator,name=iPhone 16' \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
   -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
 ```
 
 ### Deploy to TestFlight
 
 ```bash
-./deploy.sh              # iOS only
+./deploy.sh              # all platforms (iOS + macOS), same as --all
+./deploy.sh --ios        # iOS only
 ./deploy.sh --macos      # macOS only
 ./deploy.sh --all        # Both platforms
 ./deploy.sh --skip-tests # Skip test run
@@ -89,6 +90,7 @@ MortalLoom/
 ├── Theme/        # Adaptive colors, layout constants, card styles
 ├── Views/        # SwiftUI views per feature section
 ├── Engine/       # Pure computation (longevity clock, risk assessment)
+├── Services/     # Stateful I/O (HealthKit, ClinVar, notifications, StoreKit, calendar, location, air quality)
 ├── Models/       # Data types (health metrics, blood markers)
 ├── Storage/      # Actor-based file I/O, iCloud sync
 ```
@@ -100,8 +102,8 @@ MortalLoom/
 - **XcodeGen** for project generation
 - **HealthKit** for Apple Health integration
 - **iCloud Documents** for cross-device sync
-- **GitHub Actions** for CI
+- **Local `deploy.sh`** for TestFlight uploads
 
 ## License
 
-Proprietary. Copyright 2026 ShadowPuppet, LLC.
+MIT — see [LICENSE](./LICENSE).
