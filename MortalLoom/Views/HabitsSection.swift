@@ -139,7 +139,9 @@ struct HabitsSection: View {
                         DisclosureGroup("Streak calendar", isExpanded: calendarBinding(habit.id)) {
                             if expandedCalendarIDs.contains(habit.id) {
                                 HabitStreakCalendarView(periods: HabitStreakCalendar.periods(for: habit),
-                                                        cadence: habit.cadence.period)
+                                                        cadence: habit.cadence.period,
+                                                        onLog: { logCompletion(habit, on: $0) },
+                                                        onRemove: { removeLatestCompletion(habit, on: $0) })
                                     .padding(.top, 6)
                             }
                         }
@@ -383,6 +385,13 @@ struct HabitsSection: View {
             } label: {
                 Label("Edit", systemImage: "pencil")
             }
+            if let latest = HabitEngine.latestCompletionInPeriod(habit, containing: Date()) {
+                Button {
+                    undoLastCompletion(habit, completion: latest)
+                } label: {
+                    Label("Undo last check-off", systemImage: "arrow.uturn.backward")
+                }
+            }
             Button(role: .destructive) {
                 confirmDelete = habit
             } label: {
@@ -475,6 +484,26 @@ struct HabitsSection: View {
     }
 
     // MARK: Actions
+
+    private func undoLastCompletion(_ habit: Habit, completion: HabitCompletion) {
+        Task {
+            await DataStore.shared.removeHabitCompletion(habitId: habit.id, completionId: completion.id)
+            await loadData()
+        }
+    }
+
+    private func logCompletion(_ habit: Habit, on day: Date) {
+        let completion = HabitCompletion(date: DateFormatting.dateString(day), count: 1, note: "")
+        Task {
+            await DataStore.shared.logHabitCompletion(habitId: habit.id, completion: completion)
+            await loadData()
+        }
+    }
+
+    private func removeLatestCompletion(_ habit: Habit, on day: Date) {
+        guard let latest = HabitEngine.latestCompletion(habit, onDate: DateFormatting.dateString(day)) else { return }
+        undoLastCompletion(habit, completion: latest)
+    }
 
     private func completeHabit(_ habit: Habit) {
         let todayStr = DateFormatting.todayString()
