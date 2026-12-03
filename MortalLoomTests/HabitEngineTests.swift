@@ -153,4 +153,33 @@ final class HabitEngineTests: XCTestCase {
         let h = habit(completions: [], archived: true)
         XCTAssertFalse(HabitEngine.isStagnant(h, consecutiveMisses: 3, now: now))
     }
+
+    // MARK: - Undo selection
+
+    func testLatestCompletionOnDatePicksLastAppended() {
+        let first = completion("2026-06-10")
+        let second = completion("2026-06-10")
+        let h = habit(completions: [first, completion("2026-06-09"), second])
+        XCTAssertEqual(HabitEngine.latestCompletion(h, onDate: "2026-06-10")?.id, second.id)
+        XCTAssertNil(HabitEngine.latestCompletion(h, onDate: "2026-06-01"))
+    }
+
+    func testLatestCompletionInPeriodDaily() {
+        let today = completion("2026-06-10")
+        let h = habit(completions: [completion("2026-06-09"), today])
+        XCTAssertEqual(HabitEngine.latestCompletionInPeriod(h, containing: now, calendar: cal)?.id, today.id)
+        XCTAssertNil(HabitEngine.latestCompletionInPeriod(habit(completions: [completion("2026-06-09")]),
+                                                         containing: now, calendar: cal))
+    }
+
+    func testLatestCompletionInPeriodWeeklyIgnoresOtherWeeks() {
+        // 2026-06-10 is a Wednesday; the ISO week runs Mon 06-08 ... Sun 06-14.
+        let mon = completion("2026-06-08")
+        let wed = completion("2026-06-10")
+        let prev = completion("2026-06-07")
+        let h = habit(period: .weekly, target: 3, completions: [wed, prev, mon])
+        XCTAssertEqual(HabitEngine.latestCompletionInPeriod(h, containing: now, calendar: cal)?.id, mon.id)
+        XCTAssertNil(HabitEngine.latestCompletionInPeriod(habit(period: .weekly, completions: [prev]),
+                                                         containing: now, calendar: cal))
+    }
 }

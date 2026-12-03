@@ -3,6 +3,13 @@ import SwiftUI
 struct HabitStreakCalendarView: View {
     let periods: [HabitStreakCalendar.Period]
     let cadence: HabitCadencePeriod
+    /// Called with a day's start when the user confirms logging a check-off.
+    /// Nil (or weekly cadence) keeps the calendar read-only.
+    var onLog: ((Date) -> Void)? = nil
+    /// Called with a day's start when the user confirms removing a check-off.
+    var onRemove: ((Date) -> Void)? = nil
+
+    @State private var selectedDay: HabitStreakCalendar.Period?
 
     private var isWeekly: Bool { cadence == .weekly }
     private var columns: [GridItem] {
@@ -30,6 +37,24 @@ struct HabitStreakCalendarView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Habit streak calendar")
+        .confirmationDialog(
+            selectedDay.map { rangeDate($0.start) } ?? "",
+            isPresented: Binding(get: { selectedDay != nil }, set: { if !$0 { selectedDay = nil } }),
+            titleVisibility: .visible,
+            presenting: selectedDay
+        ) { period in
+            Button("Log check-off for \(rangeDate(period.start))") { onLog?(period.start) }
+            if period.count > 0 {
+                Button("Remove a check-off for \(rangeDate(period.start))", role: .destructive) {
+                    onRemove?(period.start)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func isEditable(_ period: HabitStreakCalendar.Period) -> Bool {
+        !isWeekly && period.isTracked && (onLog != nil || onRemove != nil)
     }
 
     private func rangeDate(_ date: Date) -> String {
@@ -42,7 +67,9 @@ struct HabitStreakCalendarView: View {
             : period.meetsTarget ? Color.success.opacity(0.28)
             : period.count > 0 ? Color.accentColor.opacity(0.22) : Color.bgInput
 
-        return VStack(spacing: 1) {
+        let editable = isEditable(period)
+
+        let content = VStack(spacing: 1) {
             Text(isWeekly ? period.start.formatted(.dateTime.month(.narrow).day()) : period.start.formatted(.dateTime.day()))
                 .font(.caption2)
                 .foregroundStyle(Color.textSecondary)
@@ -61,5 +88,17 @@ struct HabitStreakCalendarView: View {
                             ? "\(period.count) of \(period.target) logged\(period.meetsTarget ? ", target met" : "")"
                             : "Not tracked")
         .help("\(rangeDate(period.start)): \(period.isTracked ? "\(period.count) / \(period.target)" : "Not tracked")")
+
+        return Group {
+            if editable {
+                content
+                    .contentShape(Rectangle())
+                    .onTapGesture { selectedDay = period }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Opens options to log or remove a check-off for this day")
+            } else {
+                content
+            }
+        }
     }
 }

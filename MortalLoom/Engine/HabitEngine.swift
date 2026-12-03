@@ -54,6 +54,36 @@ enum HabitEngine {
         }
     }
 
+    // MARK: Undo selection
+
+    /// The most recently logged completion (last appended) dated `dateStr`
+    /// ("yyyy-MM-dd"), or nil if that day has none.
+    static func latestCompletion(_ habit: Habit, onDate dateStr: String) -> HabitCompletion? {
+        habit.completions.last { $0.date == dateStr }
+    }
+
+    /// The most recently logged completion in the period (day or ISO week)
+    /// containing `date`, or nil if the period has none. Backs "Undo last check-off".
+    static func latestCompletionInPeriod(
+        _ habit: Habit,
+        containing date: Date,
+        calendar: Calendar = .current
+    ) -> HabitCompletion? {
+        switch habit.cadence.period {
+        case .daily:
+            return latestCompletion(habit, onDate: DateFormatting.dateString(date))
+        case .weekly:
+            let weekStart = startOfWeek(date, calendar: calendar)
+            guard let weekEnd = calendar.date(byAdding: .day, value: 7, to: weekStart) else {
+                return nil
+            }
+            return habit.completions.last { c in
+                guard let d = DateFormatting.dateFromString(c.date) else { return false }
+                return d >= weekStart && d < weekEnd
+            }
+        }
+    }
+
     // MARK: Streaks
 
     /// Current streak: how many consecutive periods (ending today or this week)
