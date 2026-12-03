@@ -154,6 +154,7 @@ struct ContentView: View {
     @State private var iCloudWarning: String?
     private enum StartupScreen { case checking, waiting, ready, recovery }
     @State private var startupScreen: StartupScreen = .checking
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showRecoveryConfirmation = false
     @State private var showRecoveryPicker = false
     @State private var recoveryMessage: String?
@@ -296,6 +297,12 @@ struct ContentView: View {
                       duration: 5.0)
         }
         #if os(iOS)
+        .onChange(of: scenePhase) { _, phase in
+            // Recompute day-dependent widget fields (overdue, check-ins) at least once per session.
+            if phase == .background && startupScreen == .ready {
+                Task { await DataStore.shared.publishWidgetSnapshot() }
+            }
+        }
         .fullScreenCover(isPresented: $showOnboarding, onDismiss: {
             // Onboarding made its own HealthKit request (step 5); now that the
             // cover has dismissed, run the import the root .task skipped while it

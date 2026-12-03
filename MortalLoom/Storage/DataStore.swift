@@ -46,14 +46,25 @@ actor DataStore {
     // the app sandbox or its iCloud account.
     private let fixtureURLs: (local: URL, cloud: URL?)?
     private let fixtureCloudStatus: (@Sendable () -> CloudStatus)?
+    // Writes the widget snapshot. Nil for fixture-backed stores unless a test
+    // injects a recorder.
+    private let widgetPublisher: (@Sendable (AppData) -> Void)?
 
     enum CloudStatus: Sendable {
         case current, downloaded, notDownloaded, conflicted, uploading
     }
 
     init(fixtureURLs: (local: URL, cloud: URL?)? = nil,
-         fixtureCloudStatus: (@Sendable () -> CloudStatus)? = nil) {
+         fixtureCloudStatus: (@Sendable () -> CloudStatus)? = nil,
+         widgetPublisher: (@Sendable (AppData) -> Void)? = nil) {
         self.fixtureURLs = fixtureURLs
+        if let widgetPublisher {
+            self.widgetPublisher = widgetPublisher
+        } else if fixtureURLs == nil {
+            self.widgetPublisher = Self.publishToWidget
+        } else {
+            self.widgetPublisher = nil
+        }
         self.fixtureCloudStatus = fixtureCloudStatus
         guard fixtureURLs == nil else { return }
         // The resolved ubiquity-container URL and the reachability probe are
@@ -513,6 +524,18 @@ actor DataStore {
             return
         }
         loaded = true
+        publishWidgetSnapshot()
+    }
+
+    /// Rewrites the widget snapshot from in-memory data. Skipped in sample-data
+    /// mode, while recovery is pending, or before data has loaded.
+    private static let publishToWidget: @Sendable (AppData) -> Void = { data in
+        Task.detached { WidgetBridge.update(data: data) }
+    }
+
+    func publishWidgetSnapshot() {
+        guard let widgetPublisher, !sampleDataMode, !needsRecovery else { return }
+        widgetPublisher(data)
     }
 
     func ensureLoaded(retry: Bool = false) async -> Startup {
@@ -587,6 +610,7 @@ actor DataStore {
         data = decoded
         rawDocument = candidate
         cloudBaseline = .present(baseline)
+        publishWidgetSnapshot()
     }
 
     private func reconcileRemote(_ remote: AppData, bytes: Data) -> Bool {
@@ -780,9 +804,7 @@ actor DataStore {
         rawDocument = encoded
 
         if replacementBackupReason != nil { pruneBackups() }
-        if fixtureURLs == nil {
-            Task.detached { WidgetBridge.update(data: committed) }
-        }
+        publishWidgetSnapshot()
         // The UI cannot claim a destructive import/reset completed when
         // only the local side of a configured cloud replacement was saved.
         return replacementBackupReason == nil || cloudURL == nil || savedToCloud
@@ -1344,6 +1366,7 @@ actor DataStore {
             needsRecovery = false
             loaded = true
             reviewedCloudRecoveryBytes = nil
+            publishWidgetSnapshot()
             return true
         } catch {
             return false
