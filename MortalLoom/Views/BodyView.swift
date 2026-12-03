@@ -112,18 +112,16 @@ struct BodyView: View {
         .background(Color.bg)
         .sheet(isPresented: $showingAddExam) {
             EyeExamFormView(onSave: { exam in
-                Task {
-                    await DataStore.shared.addEyeExam(exam)
-                    await loadData()
-                }
+                let saved = await DataStore.shared.addEyeExam(exam)
+                await loadData()
+                return saved
             })
         }
         .sheet(item: $editingExam) { exam in
             EyeExamFormView(existing: exam, onSave: { updated in
-                Task {
-                    await DataStore.shared.updateEyeExam(updated, replacing: exam)
-                    await loadData()
-                }
+                let saved = await DataStore.shared.updateEyeExam(updated, replacing: exam)
+                await loadData()
+                return saved
             }, onDelete: {
                 Task {
                     await DataStore.shared.removeEyeExam(id: exam.id)
@@ -1325,7 +1323,7 @@ struct BodyView: View {
 
 private struct EyeExamFormView: View {
     let existing: EyeExam?
-    let onSave: (EyeExam) -> Void
+    let onSave: (EyeExam) async -> Bool
     let onDelete: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
 
@@ -1337,6 +1335,8 @@ private struct EyeExamFormView: View {
     @State private var rightCylinder: String
     @State private var rightAxis: String
     @State private var showDeleteConfirm = false
+    @State private var isSaving = false
+    @State private var saveRefused = false
     @FocusState private var focusedField: EyeField?
 
     enum EyeField {
@@ -1349,7 +1349,7 @@ private struct EyeExamFormView: View {
         }
     }
 
-    init(existing: EyeExam? = nil, onSave: @escaping (EyeExam) -> Void, onDelete: (() -> Void)? = nil) {
+    init(existing: EyeExam? = nil, onSave: @escaping (EyeExam) async -> Bool, onDelete: (() -> Void)? = nil) {
         self.existing = existing
         self.onSave = onSave
         self.onDelete = onDelete
@@ -1410,6 +1410,7 @@ private struct EyeExamFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveExam() }
+                        .disabled(isSaving)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     if let field = focusedField, field.isSigned {
@@ -1419,6 +1420,7 @@ private struct EyeExamFormView: View {
                 }
             }
             .macSheetFrame(minHeight: 480, idealHeight: 560)
+            .saveRefusedNotice(saveRefused)
             .alert("Delete Eye Exam", isPresented: $showDeleteConfirm) {
                 Button("Delete", role: .destructive) {
                     onDelete?()
@@ -1472,7 +1474,6 @@ private struct EyeExamFormView: View {
             rightCylinder: Double(rightCylinder),
             rightAxis: Int(rightAxis)
         )
-        onSave(exam)
-        dismiss()
+        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(exam) }
     }
 }

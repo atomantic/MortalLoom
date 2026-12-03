@@ -99,10 +99,9 @@ struct ReportsView: View {
         }
         .sheet(item: $checkInGoal) { goal in
             CheckInSheet(goal: goal, allGoals: data.goals) { updated in
-                Task {
-                    await DataStore.shared.updateGoal(updated, replacing: goal)
-                    await loadData()
-                }
+                let saved = await DataStore.shared.updateGoal(updated, replacing: goal)
+                await loadData()
+                return saved
             }
         }
         .sheet(isPresented: $showAddGoal) {
@@ -117,10 +116,9 @@ struct ReportsView: View {
                 defaultHorizon: newGoalDefaultType == .apex ? .lifetime : nil,
                 defaultPriority: .high,
                 onSave: { newGoal in
-                    Task {
-                        await DataStore.shared.addGoal(newGoal)
-                        await loadData()
-                    }
+                    let saved = await DataStore.shared.addGoal(newGoal)
+                    await loadData()
+                    return saved
                 },
                 onAddChild: { newChild in
                     Task {
@@ -132,10 +130,9 @@ struct ReportsView: View {
         }
         .sheet(isPresented: $showAddHabit) {
             HabitEditSheet(habit: nil, goals: data.goals) { newHabit in
-                Task {
-                    await DataStore.shared.addHabit(newHabit)
-                    await loadData()
-                }
+                let saved = await DataStore.shared.addHabit(newHabit)
+                await loadData()
+                return saved
             }
         }
         .fileExporter(

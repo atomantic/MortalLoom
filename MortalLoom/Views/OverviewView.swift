@@ -73,10 +73,9 @@ struct OverviewView: View {
                 defaultPriority: .high,
                 defaultCategory: .legacy,
                 onSave: { newGoal in
-                    Task {
-                        await DataStore.shared.addGoal(newGoal)
-                        await loadData()
-                    }
+                    let saved = await DataStore.shared.addGoal(newGoal)
+                    await loadData()
+                    return saved
                 },
                 onAddChild: { newChild in
                     Task {
@@ -92,10 +91,9 @@ struct OverviewView: View {
                 allGoals: vm.data.goals,
                 allHabits: vm.data.habits,
                 onSave: { updated in
-                    Task {
-                        await DataStore.shared.updateGoal(updated, replacing: goal)
-                        await loadData()
-                    }
+                    let saved = await DataStore.shared.updateGoal(updated, replacing: goal)
+                    await loadData()
+                    return saved
                 },
                 onDelete: {
                     Task {

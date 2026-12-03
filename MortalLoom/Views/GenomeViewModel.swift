@@ -314,8 +314,9 @@ final class GenomeViewModel {
 
     /// Persist a habit created from a genome-action bridge, link it to the
     /// originating evidence, and reload.
-    func completeHabitBridge(_ newHabit: Habit) async {
-        await DataStore.shared.addHabit(newHabit)
+    @discardableResult
+    func completeHabitBridge(_ newHabit: Habit) async -> Bool {
+        guard await DataStore.shared.addHabit(newHabit) else { return false }
         if let evidence = pendingHabitEvidence {
             await DataStore.shared.setGenomeActionStatus(
                 rsid: evidence.rsid,
@@ -326,12 +327,14 @@ final class GenomeViewModel {
         }
         pendingHabitEvidence = nil
         await load()
+        return true
     }
 
     /// Persist a goal created from a genome-action bridge, link it to the
     /// originating evidence, and reload.
-    func completeGoalBridge(_ newGoal: Goal) async {
-        await DataStore.shared.addGoal(newGoal)
+    @discardableResult
+    func completeGoalBridge(_ newGoal: Goal) async -> Bool {
+        guard await DataStore.shared.addGoal(newGoal) else { return false }
         if let evidence = pendingGoalEvidence {
             await DataStore.shared.setGenomeActionStatus(
                 rsid: evidence.rsid,
@@ -342,6 +345,7 @@ final class GenomeViewModel {
         }
         pendingGoalEvidence = nil
         await load()
+        return true
     }
 
     func linkedHabits(for finding: PriorityFindingSource) -> [Habit] {
@@ -397,9 +401,11 @@ final class GenomeViewModel {
 
     // MARK: - Epigenetic test + visit note persistence
 
-    func addEpigeneticTest(_ test: EpigeneticTest) async {
-        await DataStore.shared.addEpigeneticTest(test)
+    @discardableResult
+    func addEpigeneticTest(_ test: EpigeneticTest) async -> Bool {
+        let saved = await DataStore.shared.addEpigeneticTest(test)
         await load()
+        return saved
     }
 
     func removeEpigeneticTest(id: UUID) async {
@@ -407,9 +413,11 @@ final class GenomeViewModel {
         await load()
     }
 
-    func addVisitNote(_ note: VisitNote, autoDiscussPending: Bool = true) async {
-        await DataStore.shared.addVisitNote(note, autoDiscussPending: autoDiscussPending)
+    @discardableResult
+    func addVisitNote(_ note: VisitNote, autoDiscussPending: Bool = true) async -> Bool {
+        let saved = await DataStore.shared.addVisitNote(note, autoDiscussPending: autoDiscussPending)
         await load()
+        return saved
     }
 
     func updateVisitNote(_ note: VisitNote, replacing original: VisitNote) async {

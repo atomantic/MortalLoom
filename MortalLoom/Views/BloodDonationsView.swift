@@ -400,7 +400,7 @@ struct BloodDonationsView: View {
             date: DateFormatting.dateString(formDate),
             location: formLocation.trimmingCharacters(in: .whitespaces)
         )
-        await DataStore.shared.addBloodDonation(donation)
+        guard await DataStore.shared.addBloodDonation(donation) else { return }
         formVolume = "\(formType.defaultVolumeML)"
         formLocation = ""
         formDate = Date()

@@ -22,7 +22,7 @@ struct GenomeDetailSheet: View {
     /// The detail sheet hosts its own VisitNote form to avoid SwiftUI's
     /// "only one .sheet per view" constraint when chained off the detail
     /// sheet itself. Parent just receives the saved note.
-    let onSaveVisitNote: (VisitNote) -> Void
+    let onSaveVisitNote: (VisitNote) async -> Bool
     let onCloseSheet: (() -> Void)?
 
     @State private var showCopyToast = false
@@ -70,7 +70,7 @@ struct GenomeDetailSheet: View {
         }
         .sheet(isPresented: $showAddVisitNote) {
             VisitNoteSheet(finding: finding) { note in
-                onSaveVisitNote(note)
+                await onSaveVisitNote(note)
             }
         }
     }
