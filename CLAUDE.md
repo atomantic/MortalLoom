@@ -8,7 +8,7 @@ xcodegen generate
 
 # Build iOS (adjust simulator name/OS to one installed locally: `xcrun simctl list devices available`)
 xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
-  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
   -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
 
 # Build macOS
@@ -16,14 +16,16 @@ xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_macOS \
   -destination 'platform=macOS' -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
 
 # Run tests
-xcodebuild test -project MortalLoom.xcodeproj -scheme MortalLoomTests_iOS \
-  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+xcodebuild test -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
+  -only-testing:MortalLoomTests_iOS \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
   -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
 
 # Deploy to TestFlight
-./deploy.sh              # iOS only
+./deploy.sh              # all platforms (iOS + macOS), same as --all
+./deploy.sh --ios        # iOS only
 ./deploy.sh --macos      # macOS only
-./deploy.sh --all        # Both
+./deploy.sh --all        # all platforms
 ./deploy.sh --skip-tests # Skip tests
 ```
 
@@ -80,11 +82,7 @@ MortalLoom/
 
 ## iCloud Sync Pattern
 
-Data is stored as a single JSON file (`MortalLoom.json`) dual-written to both local Documents and the iCloud ubiquity container (`iCloud.net.shadowpuppet.MeatSpaceTracker`). Loads use a `newerOf(cloud:local:)` modification-date comparison.
-
-`ICloudMonitor` (Storage/ICloudMonitor.swift) is `@Observable @MainActor` and watches for remote file changes via `NSMetadataQuery`. On detection it debounces 2s, suppresses reloads within 5s of a local write (`markLocalWrite()`), then calls `DataStore.reloadIfNeeded()` and posts `.dataDidSync` + `.profileDidChange` to refresh the UI.
-
-The same pattern is used in ADultingHD (multiple JSON files) and EscapeMint-Swift.
+Data is stored as one JSON file (`MortalLoom.json`) in the iCloud ubiquity container (`iCloud.net.shadowpuppet.MeatSpaceTracker`) with a local copy in Documents. `DataStore` (actor) keeps a per-iCloud-account `StoreSyncHistory` in the local sandbox (last/previous verified cloud bytes plus a pending-local marker) and reconciles local and cloud edits with a three-way merge in `SharedStoreDocument` (records merge by `id`, health metrics by `date`); `SharedStoreDocument` also preserves unknown/PortOS fields on save. Suspicious contractions, divergent same-field edits, account changes, or an unreadable store block writes and send the user to the recovery screen (`ContentView` `.recovery`). Record edits from forms should pass the snapshot the form opened with (see `updateGoal(_:replacing:)`). `ICloudMonitor` watches `NSMetadataQuery` and app foregrounding, debounces 2s, calls `DataStore.reloadIfNeeded()`, and posts `.dataDidSync` when data changed.
 
 ## Git Workflow
 
