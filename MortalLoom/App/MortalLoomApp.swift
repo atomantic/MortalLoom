@@ -302,6 +302,12 @@ struct ContentView: View {
             if phase == .background && startupScreen == .ready {
                 Task { await DataStore.shared.publishWidgetSnapshot() }
             }
+            // Pull fresh Health data when returning to the app (throttled to
+            // once per 15 min inside HealthKitSync; the cold-launch import
+            // already covers the first activation).
+            if phase == .active && startupScreen == .ready && !showOnboarding {
+                Task { await requestHealthKitAndSync(throttled: true) }
+            }
         }
         .fullScreenCover(isPresented: $showOnboarding, onDismiss: {
             // Onboarding made its own HealthKit request (step 5); now that the
@@ -439,7 +445,7 @@ struct ContentView: View {
     /// body + health metrics into iCloud. Called from the root `.task` on normal
     /// launches and from the onboarding cover's `onDismiss` on first launch, so
     /// the import isn't deferred to the next run when onboarding owns the prompt.
-    private func requestHealthKitAndSync() async {
+    private func requestHealthKitAndSync(throttled: Bool = false) async {
         // Never touch HealthKit in the isolated debug modes. Sample-data and
         // fresh-start runs stay in-memory so screenshot / new-user flows can't
         // pull real health samples into the supposedly empty store. The startup
@@ -451,12 +457,11 @@ struct ContentView: View {
         await HealthKitService.shared.requestAuthorization()
         guard HealthKitService.shared.authorizationRequestCompleted else { return }
         appLogger.info("🏃 syncing HealthKit data to iCloud…")
-        // Run sequentially, NOT concurrently. Both syncs read-modify-write
+        // Run sequentially, NOT concurrently (inside syncAll). The syncs read-modify-write
         // the same AppData; running them with `async let` let whichever
         // finished last clobber the other's mutations, silently dropping
         // ~half the synced data each launch (issue #28).
-        await HealthKitSync.shared.syncBodyMetrics()
-        await HealthKitSync.shared.syncHealthMetrics()
+        await HealthKitSync.shared.syncAll(throttled: throttled)
         appLogger.info("✅ HealthKit sync complete")
     }
 
