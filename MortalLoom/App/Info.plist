@@ -36,7 +36,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.healthcare-fitness</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>MortalLoom can schedule goal work blocks as events on your calendar so you can plan time for what matters most. Calendar access is only used when you tap 'Add to Calendar'.</string>
+	<string>MortalLoom adds goal work blocks to your calendar when you tap 'Add to Calendar', and reads your calendar on this device to show how much time you've blocked for each goal. Calendar data never leaves your device.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>MortalLoom reads your health data to display metrics, trends, and life expectancy calculations. Your data stays on your device.</string>
 	<key>NSHealthUpdateUsageDescription</key>

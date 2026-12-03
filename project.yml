@@ -88,7 +88,7 @@ targets:
         NSHealthShareUsageDescription: "MortalLoom reads your health data to display metrics, trends, and life expectancy calculations. Your data stays on your device."
         NSHealthUpdateUsageDescription: "MortalLoom may write health data to keep your records in sync across apps."
         NSLocationWhenInUseUsageDescription: "MortalLoom uses your location once to identify your country and state/region for local life-expectancy adjustments, and to look up local air quality (a coarse coordinate rounded to ~1 km is sent to a public air-quality API). Only the country/region codes are stored on device — the coordinate is discarded after the lookup."
-        NSCalendarsFullAccessUsageDescription: "MortalLoom can schedule goal work blocks as events on your calendar so you can plan time for what matters most. Calendar access is only used when you tap 'Add to Calendar'."
+        NSCalendarsFullAccessUsageDescription: "MortalLoom adds goal work blocks to your calendar when you tap 'Add to Calendar', and reads your calendar on this device to show how much time you've blocked for each goal. Calendar data never leaves your device."
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations:
@@ -108,8 +108,6 @@ targets:
       path: MortalLoom/App/MortalLoom.entitlements
       properties:
         com.apple.developer.healthkit: true
-        com.apple.developer.healthkit.access:
-          - health-records
         com.apple.developer.icloud-container-identifiers:
           - iCloud.net.shadowpuppet.MeatSpaceTracker
         com.apple.developer.icloud-services:
