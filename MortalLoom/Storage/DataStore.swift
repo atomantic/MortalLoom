@@ -872,170 +872,199 @@ actor DataStore {
         return nil
     }
 
-    func updateProfile(_ profile: HealthProfile) {
+    @discardableResult
+    func updateProfile(_ profile: HealthProfile) -> Bool {
         var d = load()
         d.profile = profile
-        save(d)
+        return save(d)
     }
 
-    func updateCountdownMode(_ mode: CountdownMode) {
+    @discardableResult
+    func updateCountdownMode(_ mode: CountdownMode) -> Bool {
         var d = load()
         d.profile.countdownMode = mode
-        save(d)
+        return save(d)
     }
 
-    func addAlcoholDrink(_ drink: AlcoholDrink) {
+    @discardableResult
+    func addAlcoholDrink(_ drink: AlcoholDrink) -> Bool {
         var d = load()
         d.alcoholDrinks.append(drink)
-        save(d)
+        return save(d)
     }
 
-    func removeAlcoholDrink(id: UUID) {
+    @discardableResult
+    func removeAlcoholDrink(id: UUID) -> Bool {
         var d = load()
         d.alcoholDrinks.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
-    func updateAlcoholDrink(_ drink: AlcoholDrink, replacing original: AlcoholDrink) {
+    @discardableResult
+    func updateAlcoholDrink(_ drink: AlcoholDrink, replacing original: AlcoholDrink) -> Bool {
         updateRecord(\.alcoholDrinks, drink, replacing: original)
     }
 
-    func setAlcoholPresets(_ presets: [AlcoholPreset]) {
+    @discardableResult
+    func setAlcoholPresets(_ presets: [AlcoholPreset]) -> Bool {
         var d = load()
         d.alcoholPresets = presets
-        save(d)
+        return save(d)
     }
 
-    func addNicotineEntry(_ entry: NicotineEntry) {
+    @discardableResult
+    func addNicotineEntry(_ entry: NicotineEntry) -> Bool {
         var d = load()
         d.nicotineEntries.append(entry)
-        save(d)
+        return save(d)
     }
 
-    func removeNicotineEntry(id: UUID) {
+    @discardableResult
+    func removeNicotineEntry(id: UUID) -> Bool {
         var d = load()
         d.nicotineEntries.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
-    func updateNicotineEntry(_ entry: NicotineEntry, replacing original: NicotineEntry) {
+    @discardableResult
+    func updateNicotineEntry(_ entry: NicotineEntry, replacing original: NicotineEntry) -> Bool {
         updateRecord(\.nicotineEntries, entry, replacing: original)
     }
 
-    func setNicotinePresets(_ presets: [NicotinePreset]) {
+    @discardableResult
+    func setNicotinePresets(_ presets: [NicotinePreset]) -> Bool {
         var d = load()
         d.nicotinePresets = presets
-        save(d)
+        return save(d)
     }
 
-    func addSaunaSession(_ session: SaunaSession) {
+    @discardableResult
+    func addSaunaSession(_ session: SaunaSession) -> Bool {
         var d = load()
         d.saunaSessions.append(session)
-        save(d)
+        return save(d)
     }
 
-    func removeSaunaSession(id: UUID) {
+    @discardableResult
+    func removeSaunaSession(id: UUID) -> Bool {
         var d = load()
         d.saunaSessions.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
-    func updateSaunaSession(_ session: SaunaSession, replacing original: SaunaSession) {
+    @discardableResult
+    func updateSaunaSession(_ session: SaunaSession, replacing original: SaunaSession) -> Bool {
         updateRecord(\.saunaSessions, session, replacing: original)
     }
 
-    func setSaunaPresets(_ presets: [SaunaPreset]) {
+    @discardableResult
+    func setSaunaPresets(_ presets: [SaunaPreset]) -> Bool {
         var d = load()
         d.saunaPresets = presets
-        save(d)
+        return save(d)
     }
 
-    func addBloodTest(_ test: BloodTest) {
+    @discardableResult
+    func addBloodTest(_ test: BloodTest) -> Bool {
         var d = load()
         d.bloodTests.append(test)
-        save(d)
+        return save(d)
     }
 
-    func removeBloodTest(id: UUID) {
+    @discardableResult
+    func removeBloodTest(id: UUID) -> Bool {
         var d = load()
         d.bloodTests.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
-    func updateBloodTest(_ test: BloodTest, replacing original: BloodTest) {
+    @discardableResult
+    func updateBloodTest(_ test: BloodTest, replacing original: BloodTest) -> Bool {
         updateRecord(\.bloodTests, test, replacing: original)
     }
 
-    func addBloodDonation(_ donation: BloodDonation) {
+    @discardableResult
+    func addBloodDonation(_ donation: BloodDonation) -> Bool {
         var d = load()
         d.bloodDonations.append(donation)
-        save(d)
+        return save(d)
     }
 
-    func removeBloodDonation(id: UUID) {
+    @discardableResult
+    func removeBloodDonation(id: UUID) -> Bool {
         var d = load()
         d.bloodDonations.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
-    func updateBloodDonation(_ donation: BloodDonation, replacing original: BloodDonation) {
+    @discardableResult
+    func updateBloodDonation(_ donation: BloodDonation, replacing original: BloodDonation) -> Bool {
         updateRecord(\.bloodDonations, donation, replacing: original)
     }
 
-    func addEyeExam(_ exam: EyeExam) {
+    @discardableResult
+    func addEyeExam(_ exam: EyeExam) -> Bool {
         var d = load()
         d.eyeExams.append(exam)
-        save(d)
+        return save(d)
     }
 
-    func removeEyeExam(id: UUID) {
+    @discardableResult
+    func removeEyeExam(id: UUID) -> Bool {
         var d = load()
         d.eyeExams.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
-    func updateEyeExam(_ exam: EyeExam, replacing original: EyeExam) {
+    @discardableResult
+    func updateEyeExam(_ exam: EyeExam, replacing original: EyeExam) -> Bool {
         updateRecord(\.eyeExams, exam, replacing: original)
     }
 
-    func addBodyEntry(_ entry: BodyEntry) {
+    @discardableResult
+    func addBodyEntry(_ entry: BodyEntry) -> Bool {
         var d = load()
         d.bodyEntries.append(entry)
-        save(d)
+        return save(d)
     }
 
-    func removeBodyEntry(id: UUID) {
+    @discardableResult
+    func removeBodyEntry(id: UUID) -> Bool {
         var d = load()
         d.bodyEntries.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
-    func addEpigeneticTest(_ test: EpigeneticTest) {
+    @discardableResult
+    func addEpigeneticTest(_ test: EpigeneticTest) -> Bool {
         var d = load()
         d.epigeneticTests.append(test)
-        save(d)
+        return save(d)
     }
 
-    func removeEpigeneticTest(id: UUID) {
+    @discardableResult
+    func removeEpigeneticTest(id: UUID) -> Bool {
         var d = load()
         d.epigeneticTests.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
     /// Upsert a health metric entry — merges fields into existing entry for the same date.
-    func upsertHealthMetric(_ entry: HealthMetricEntry) {
+    @discardableResult
+    func upsertHealthMetric(_ entry: HealthMetricEntry) -> Bool {
         var d = load()
         if let idx = d.healthMetrics.firstIndex(where: { $0.date == entry.date }) {
             d.healthMetrics[idx].mergeFields(from: entry)
         } else {
             d.healthMetrics.append(entry)
         }
-        save(d)
+        return save(d)
     }
 
     /// Bulk upsert health metrics (used by HealthKitSync).
-    func upsertHealthMetrics(_ entries: [HealthMetricEntry]) {
-        guard !entries.isEmpty else { return }
+    @discardableResult
+    func upsertHealthMetrics(_ entries: [HealthMetricEntry]) -> Bool {
+        guard !entries.isEmpty else { return true }
         var d = load()
         var byDate: [String: Int] = [:]
         for (idx, m) in d.healthMetrics.enumerated() {
@@ -1049,21 +1078,23 @@ actor DataStore {
                 d.healthMetrics.append(entry)
             }
         }
-        save(d)
+        return save(d)
     }
 
     // MARK: - Goals
 
-    func addGoal(_ goal: Goal) {
+    @discardableResult
+    func addGoal(_ goal: Goal) -> Bool {
         var d = load()
         d.goals.append(goal)
-        save(d)
+        return save(d)
     }
 
     /// Apply the draft to the snapshot the form actually showed, not the
     /// actor's newest baseline. A watcher can have accepted an iCloud edit
     /// while the form still has the old goal.
-    func updateGoal(_ goal: Goal, replacing original: Goal) {
+    @discardableResult
+    func updateGoal(_ goal: Goal, replacing original: Goal) -> Bool {
         updateRecord(\.goals, goal, replacing: original)
     }
 
@@ -1101,60 +1132,67 @@ actor DataStore {
                 return false
             }
         }
-        save(d)
-        return true
+        return save(d)
     }
 
-    func saveGenomeScanRecord(_ record: GenomeScanRecord) {
+    @discardableResult
+    func saveGenomeScanRecord(_ record: GenomeScanRecord) -> Bool {
         var d = load()
         d.genomeScanRecord = record
-        save(d)
+        return save(d)
     }
 
-    func removeGoal(id: UUID) {
+    @discardableResult
+    func removeGoal(id: UUID) -> Bool {
         var d = load()
         d.goals.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
     // MARK: - Habits
 
-    func addHabit(_ habit: Habit) {
+    @discardableResult
+    func addHabit(_ habit: Habit) -> Bool {
         var d = load()
         d.habits.append(habit)
-        save(d)
+        return save(d)
     }
 
-    func updateHabit(_ habit: Habit, replacing original: Habit) {
+    @discardableResult
+    func updateHabit(_ habit: Habit, replacing original: Habit) -> Bool {
         updateRecord(\.habits, habit, replacing: original)
     }
 
-    func removeHabit(id: UUID) {
+    @discardableResult
+    func removeHabit(id: UUID) -> Bool {
         var d = load()
         d.habits.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
     /// Append a completion to a habit. If the habit doesn't exist, this is a no-op.
-    func logHabitCompletion(habitId: UUID, completion: HabitCompletion) {
+    @discardableResult
+    func logHabitCompletion(habitId: UUID, completion: HabitCompletion) -> Bool {
         var d = load()
-        guard let idx = d.habits.firstIndex(where: { $0.id == habitId }) else { return }
+        guard let idx = d.habits.firstIndex(where: { $0.id == habitId }) else { return false }
         d.habits[idx].completions.append(completion)
-        save(d)
+        return save(d)
     }
 
     /// Remove a single completion by id from a habit. Used for undo.
-    func removeHabitCompletion(habitId: UUID, completionId: UUID) {
+    @discardableResult
+    func removeHabitCompletion(habitId: UUID, completionId: UUID) -> Bool {
         var d = load()
-        guard let idx = d.habits.firstIndex(where: { $0.id == habitId }) else { return }
+        guard let idx = d.habits.firstIndex(where: { $0.id == habitId }) else { return false }
         d.habits[idx].completions.removeAll { $0.id == completionId }
-        save(d)
+        return save(d)
     }
 
     // MARK: - Genome Action State
 
     /// Set or update the state for a single genome action. The key combines
     /// the finding's rsid (or pseudo-rsid for ClinVar/APOE) with the action ID.
+    @discardableResult
     func setGenomeActionStatus(
         rsid: String,
         actionId: String,
@@ -1163,7 +1201,7 @@ actor DataStore {
         linkedGoalId: UUID? = nil,
         linkedVisitNoteId: UUID? = nil,
         note: String? = nil
-    ) {
+    ) -> Bool {
         var d = load()
         let key = GenomeActionState.key(rsid: rsid, actionId: actionId)
         let existing = d.genomeActionStates[key]
@@ -1176,7 +1214,7 @@ actor DataStore {
             linkedHabitId: linkedHabitId ?? existing?.linkedHabitId,
             linkedVisitNoteId: linkedVisitNoteId ?? existing?.linkedVisitNoteId
         )
-        save(d)
+        return save(d)
     }
 
     /// Add a doctor visit note. When `autoDiscussPending` is true (the default,
@@ -1187,7 +1225,8 @@ actor DataStore {
     /// per-action checklist, so the checkbox toggles — not the act of saving a
     /// note — are the source of truth for what was discussed, and a deliberately
     /// unchecked (pending) action must not be auto-completed.
-    func addVisitNote(_ note: VisitNote, autoDiscussPending: Bool = true) {
+    @discardableResult
+    func addVisitNote(_ note: VisitNote, autoDiscussPending: Bool = true) -> Bool {
         var d = load()
         d.genomeVisitNotes.append(note)
         if autoDiscussPending {
@@ -1204,18 +1243,20 @@ actor DataStore {
                 )
             }
         }
-        save(d)
+        return save(d)
     }
 
     /// Replace an existing visit note (same `id`).
-    func updateVisitNote(_ note: VisitNote, replacing original: VisitNote) {
+    @discardableResult
+    func updateVisitNote(_ note: VisitNote, replacing original: VisitNote) -> Bool {
         updateRecord(\.genomeVisitNotes, note, replacing: original)
     }
 
-    func removeVisitNote(id: UUID) {
+    @discardableResult
+    func removeVisitNote(id: UUID) -> Bool {
         var d = load()
         d.genomeVisitNotes.removeAll { $0.id == id }
-        save(d)
+        return save(d)
     }
 
     // MARK: - Genome File

@@ -574,4 +574,35 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertNil(cannotExportOthers)
     }
 
+    func testMutationWrappersReportRefusedWritesWhileICloudIsDownloading() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let downloading = dir.appendingPathComponent("downloading")
+        let old = try JSONEncoder().encode(existingData())
+        try old.write(to: local)
+        try old.write(to: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: {
+            FileManager.default.fileExists(atPath: downloading.path) ? .notDownloaded : .current
+        })
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected readable store") }
+
+        // The cloud copy is still downloading: the write is refused and the
+        // wrapper must say so, so forms keep the user's input.
+        try Data().write(to: downloading)
+        let drink = AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: "2026-01-01")
+        let refused = await store.addAlcoholDrink(drink)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(try Data(contentsOf: cloud), old)
+        let refusedGoalUpdate = await store.updateGoal(Goal(title: "Missing"), replacing: Goal(title: "Missing"))
+        XCTAssertFalse(refusedGoalUpdate)
+
+        try FileManager.default.removeItem(at: downloading)
+        let committed = await store.addAlcoholDrink(drink)
+        XCTAssertTrue(committed)
+        let data = await store.getData()
+        XCTAssertEqual(data.alcoholDrinks.map(\.id), [drink.id])
+    }
+
 }

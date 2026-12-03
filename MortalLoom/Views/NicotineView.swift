@@ -560,16 +560,18 @@ struct NicotineView: View {
     // MARK: - Actions
 
     private func quickAddNicotine(_ preset: NicotinePreset) async {
+        let saved: Bool
         let today = substanceTodayString()
         if let original = nicotineEntries.first(where: { $0.product == preset.name && $0.mgPerUnit == preset.mgPerUnit && $0.date == today }) {
             var existing = original
             existing.count += 1
-            await DataStore.shared.updateNicotineEntry(existing, replacing: original)
+            saved = await DataStore.shared.updateNicotineEntry(existing, replacing: original)
         } else {
             let entry = NicotineEntry(product: preset.name, mgPerUnit: preset.mgPerUnit, count: 1, date: today)
-            await DataStore.shared.addNicotineEntry(entry)
+            saved = await DataStore.shared.addNicotineEntry(entry)
         }
         await loadData()
+        guard saved else { return }
         showToast($toastMessage, message: "\(preset.name) logged")
     }
 
@@ -582,7 +584,7 @@ struct NicotineView: View {
             count: count,
             date: DateFormatting.dateString(nicoDate)
         )
-        await DataStore.shared.addNicotineEntry(entry)
+        guard await DataStore.shared.addNicotineEntry(entry) else { return }
         let name = nicoProduct.isEmpty ? "Nicotine" : nicoProduct
         nicoProduct = ""
         nicoMgPerUnit = ""

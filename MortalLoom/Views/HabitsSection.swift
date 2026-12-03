@@ -162,18 +162,16 @@ struct HabitsSection: View {
         }
         .sheet(isPresented: $showingAdd) {
             HabitEditSheet(habit: nil, goals: goals) { newHabit in
-                Task {
-                    await DataStore.shared.addHabit(newHabit)
-                    await loadData()
-                }
+                let saved = await DataStore.shared.addHabit(newHabit)
+                await loadData()
+                return saved
             }
         }
         .sheet(item: $editingHabit) { habit in
             HabitEditSheet(habit: habit, goals: goals, onSave: { updated in
-                Task {
-                    await DataStore.shared.updateHabit(updated, replacing: habit)
-                    await loadData()
-                }
+                let saved = await DataStore.shared.updateHabit(updated, replacing: habit)
+                await loadData()
+                return saved
             }, onDelete: {
                 confirmDelete = habit
             })
@@ -599,7 +597,7 @@ private struct DailyNudgeCard: View {
 struct HabitEditSheet: View {
     let habit: Habit?
     let goals: [Goal]
-    let onSave: (Habit) -> Void
+    let onSave: (Habit) async -> Bool
     let onDelete: (() -> Void)?
     /// Non-nil when this sheet was opened to accept a `GenomeAction`. The
     /// banner appears at the top and the evidence is attached on save. The
@@ -608,6 +606,8 @@ struct HabitEditSheet: View {
     let prefillEvidence: GeneticEvidence?
 
     @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
+    @State private var saveRefused = false
     @State private var name: String
     @State private var detail: String
     @State private var icon: String
@@ -635,7 +635,7 @@ struct HabitEditSheet: View {
         goals: [Goal],
         defaultParentGoalId: UUID? = nil,
         prefillEvidence: GeneticEvidence? = nil,
-        onSave: @escaping (Habit) -> Void,
+        onSave: @escaping (Habit) async -> Bool,
         onDelete: (() -> Void)? = nil
     ) {
         self.habit = habit
@@ -764,13 +764,14 @@ struct HabitEditSheet: View {
             .navigationTitle(prefillEvidence != nil ? "Suggested Habit" : (habit == nil ? "New Habit" : "Edit Habit"))
             .inlineNavigationTitle()
             .macSheetFrame()
+            .saveRefusedNotice(saveRefused)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(isSaving || name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
@@ -844,7 +845,6 @@ struct HabitEditSheet: View {
         } else if !archived {
             result.archivedDate = nil
         }
-        onSave(result)
-        dismiss()
+        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(result) }
     }
 }

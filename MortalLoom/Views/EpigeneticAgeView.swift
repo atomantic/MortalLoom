@@ -188,13 +188,15 @@ struct EpigeneticAgeView: View {
 // MARK: - Epigenetic Test Form
 
 struct EpigeneticTestFormView: View {
-    let onSave: (EpigeneticTest) -> Void
+    let onSave: (EpigeneticTest) async -> Bool
     @Environment(\.dismiss) private var dismiss
 
     @State private var testDate = Date()
     @State private var chronoAge = ""
     @State private var bioAge = ""
     @State private var paceOfAging = ""
+    @State private var isSaving = false
+    @State private var saveRefused = false
 
     // Common organ scores
     private let organNames = [
@@ -265,9 +267,10 @@ struct EpigeneticTestFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveTest() }
-                        .disabled(Double(chronoAge) == nil || Double(bioAge) == nil)
+                        .disabled(isSaving || Double(chronoAge) == nil || Double(bioAge) == nil)
                 }
             }
+            .saveRefusedNotice(saveRefused)
         }
     }
 
@@ -295,7 +298,6 @@ struct EpigeneticTestFormView: View {
             paceOfAging: Double(paceOfAging),
             organScores: scores
         )
-        onSave(test)
-        dismiss()
+        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(test) }
     }
 }

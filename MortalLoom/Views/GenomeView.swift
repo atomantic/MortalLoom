@@ -23,7 +23,7 @@ struct GenomeView: View {
             .proGated()
             .sheet(isPresented: $showingAddTest) {
             EpigeneticTestFormView(onSave: { test in
-                Task { await vm.addEpigeneticTest(test) }
+                await vm.addEpigeneticTest(test)
             })
         }
         .fileImporter(
@@ -39,7 +39,7 @@ struct GenomeView: View {
                 goals: vm.allGoals,
                 prefillEvidence: vm.pendingHabitEvidence
             ) { newHabit in
-                Task { await vm.completeHabitBridge(newHabit) }
+                await vm.completeHabitBridge(newHabit)
             }
         }
         .sheet(item: $vm.pendingGoalTemplate) { template in
@@ -49,7 +49,7 @@ struct GenomeView: View {
                 allHabits: vm.allHabits,
                 prefillEvidence: vm.pendingGoalEvidence,
                 onSave: { newGoal in
-                    Task { await vm.completeGoalBridge(newGoal) }
+                    await vm.completeGoalBridge(newGoal)
                 }
             )
         }

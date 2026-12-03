@@ -5,13 +5,15 @@ import SwiftUI
 /// finding lives in `GenomeVisitModeView` (Visit Mode).
 struct VisitNoteSheet: View {
     let finding: PriorityFindingSource
-    let onSave: (VisitNote) -> Void
+    let onSave: (VisitNote) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var date = Date()
     @State private var providerLabel: String = ""
     @State private var noteBody: String = ""
     @State private var followUp: String = ""
+    @State private var isSaving = false
+    @State private var saveRefused = false
 
     var body: some View {
         NavigationStack {
@@ -47,9 +49,10 @@ struct VisitNoteSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(noteBody.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(isSaving || noteBody.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .saveRefusedNotice(saveRefused)
         }
     }
 
@@ -65,7 +68,6 @@ struct VisitNoteSheet: View {
                 ? nil
                 : followUp.trimmingCharacters(in: .whitespaces)
         )
-        onSave(note)
-        dismiss()
+        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(note) }
     }
 }

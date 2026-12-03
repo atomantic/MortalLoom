@@ -104,6 +104,7 @@ struct MonthlyRethinkSheet: View {
                         if let idx = workingGoals.firstIndex(where: { $0.id == updated.id }) {
                             workingGoals[idx] = updated
                         }
+                        return true
                     }
                 )
             }

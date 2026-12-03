@@ -523,8 +523,9 @@ struct SaunaView: View {
             durationMinutes: preset.durationMinutes,
             date: substanceTodayString()
         )
-        await DataStore.shared.addSaunaSession(session)
+        let saved = await DataStore.shared.addSaunaSession(session)
         await loadData()
+        guard saved else { return }
         showToast($toastMessage, message: "\(preset.saunaType.rawValue.capitalized) sauna logged")
     }
 
@@ -537,7 +538,7 @@ struct SaunaView: View {
             durationMinutes: dur,
             date: DateFormatting.dateString(saunaDate)
         )
-        await DataStore.shared.addSaunaSession(session)
+        guard await DataStore.shared.addSaunaSession(session) else { return }
         saunaTemp = "\(saunaType.defaultTempF)"
         saunaDuration = "\(saunaType.defaultMinutes)"
         saunaDate = Date()

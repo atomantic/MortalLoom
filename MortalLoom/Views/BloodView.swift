@@ -137,10 +137,9 @@ struct BloodView: View {
         .background(Color.bg)
         .sheet(isPresented: $showingAddForm) {
             BloodTestFormView(onSave: { test in
-                Task {
-                    await DataStore.shared.addBloodTest(test)
-                    await loadData()
-                }
+                let saved = await DataStore.shared.addBloodTest(test)
+                await loadData()
+                return saved
             })
         }
         .task { await loadData() }
@@ -634,12 +633,14 @@ private struct BloodTestCardView: View {
 // MARK: - Add Blood Test Form
 
 private struct BloodTestFormView: View {
-    let onSave: (BloodTest) -> Void
+    let onSave: (BloodTest) async -> Bool
     @Environment(\.dismiss) private var dismiss
 
     @State private var testDate = Date()
     @State private var markerValues: [String: String] = [:]
     @State private var selectedCategory = 0
+    @State private var isSaving = false
+    @State private var saveRefused = false
 
     private static let tabLabels = ["Metabolic", "Lipids", "CBC", "Thyroid", "Other"]
 
@@ -701,9 +702,10 @@ private struct BloodTestFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveTest() }
-                        .disabled(parsedMarkers.isEmpty)
+                        .disabled(isSaving || parsedMarkers.isEmpty)
                 }
             }
+            .saveRefusedNotice(saveRefused)
         }
     }
 
@@ -750,7 +752,6 @@ private struct BloodTestFormView: View {
     private func saveTest() {
         let dateStr = DateFormatting.dateString(testDate)
         let test = BloodTest(date: dateStr, markers: parsedMarkers)
-        onSave(test)
-        dismiss()
+        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(test) }
     }
 }

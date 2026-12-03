@@ -91,7 +91,7 @@ struct GoalsView: View {
                 allGoals: vm.goals,
                 allHabits: vm.habits,
                 onSave: { newGoal in
-                    saveAndReload { await DataStore.shared.addGoal(newGoal) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newGoal) }
                 },
                 onAddChild: { newChild in
                     saveAndReload { await DataStore.shared.addGoal(newChild) }
@@ -104,7 +104,7 @@ struct GoalsView: View {
                 allGoals: vm.goals,
                 allHabits: vm.habits,
                 onSave: { updated in
-                    saveAndReload { await DataStore.shared.updateGoal(updated, replacing: goal) }
+                    await saveAndReloadResult { await DataStore.shared.updateGoal(updated, replacing: goal) }
                 },
                 onDelete: {
                     saveAndReload { await DataStore.shared.removeGoal(id: goal.id) }
@@ -120,7 +120,7 @@ struct GoalsView: View {
                 allGoals: vm.goals,
                 stagnationSignal: vm.signalByGoalId[goal.id]
             ) { updated in
-                saveAndReload { await DataStore.shared.updateGoal(updated, replacing: goal) }
+                await saveAndReloadResult { await DataStore.shared.updateGoal(updated, replacing: goal) }
             }
         }
         .sheet(item: $pillarDashboardGoal) { pillar in
@@ -166,7 +166,7 @@ struct GoalsView: View {
                 defaultParentId: pillar.id,
                 defaultCategory: pillar.category,
                 onSave: { newGoal in
-                    saveAndReload { await DataStore.shared.addGoal(newGoal) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newGoal) }
                 },
                 onAddChild: { newChild in
                     saveAndReload { await DataStore.shared.addGoal(newChild) }
@@ -179,7 +179,7 @@ struct GoalsView: View {
                 goals: vm.goals,
                 defaultParentGoalId: pillar.id
             ) { newHabit in
-                saveAndReload { await DataStore.shared.addHabit(newHabit) }
+                await saveAndReloadResult { await DataStore.shared.addHabit(newHabit) }
             }
         }
         .sheet(item: $editingHabit) { habit in
@@ -187,7 +187,7 @@ struct GoalsView: View {
                 habit: habit,
                 goals: vm.goals,
                 onSave: { updated in
-                    saveAndReload { await DataStore.shared.updateHabit(updated, replacing: habit) }
+                    await saveAndReloadResult { await DataStore.shared.updateHabit(updated, replacing: habit) }
                 },
                 onDelete: {
                     saveAndReload { await DataStore.shared.removeHabit(id: habit.id) }
@@ -228,6 +228,13 @@ struct GoalsView: View {
         } else {
             editingGoal = goal
         }
+    }
+
+    /// Awaitable variant for sheets that must stay open when the write is refused.
+    private func saveAndReloadResult(_ action: () async -> Bool) async -> Bool {
+        let saved = await action()
+        await loadData()
+        return saved
     }
 
     private func saveAndReload(_ action: @escaping () async -> Void) {

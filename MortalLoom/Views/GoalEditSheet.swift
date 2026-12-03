@@ -10,7 +10,7 @@ struct GoalEditSheet: View {
     /// signals. Defaults to empty for call sites that don't surface the
     /// muting section (new-goal flows, where `isEditingExisting` is false).
     let allHabits: [Habit]
-    let onSave: (Goal) -> Void
+    let onSave: (Goal) async -> Bool
     let onDelete: (() -> Void)?
     let onAddChild: ((Goal) -> Void)?
     /// Non-nil when this sheet was opened to accept a `GenomeAction` via the
@@ -21,6 +21,8 @@ struct GoalEditSheet: View {
     let prefillEvidence: GeneticEvidence?
     @Environment(\.dismiss) private var dismiss
 
+    @State private var isSaving = false
+    @State private var saveRefused = false
     @State private var title: String
     @State private var notes: String
     @State private var hasTargetDate: Bool
@@ -58,7 +60,7 @@ struct GoalEditSheet: View {
         defaultParentId: UUID? = nil,
         defaultCategory: GoalCategory? = nil,
         prefillEvidence: GeneticEvidence? = nil,
-        onSave: @escaping (Goal) -> Void,
+        onSave: @escaping (Goal) async -> Bool,
         onDelete: (() -> Void)? = nil,
         onAddChild: ((Goal) -> Void)? = nil
     ) {
@@ -379,9 +381,10 @@ struct GoalEditSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(isSaving || title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .saveRefusedNotice(saveRefused)
             .alert("Delete Goal", isPresented: $showDeleteConfirm) {
                 Button("Delete", role: .destructive) {
                     onDelete?()
@@ -413,7 +416,10 @@ struct GoalEditSheet: View {
                         allHabits: allHabits,
                         defaultGoalType: childType,
                         defaultParentId: parent.id,
-                        onSave: { newChild in addChild(newChild) },
+                        onSave: { newChild in
+                            addChild(newChild)
+                            return true
+                        },
                         onAddChild: onAddChild
                     )
                 }
@@ -664,7 +670,6 @@ struct GoalEditSheet: View {
             }
         }
 
-        onSave(result)
-        dismiss()
+        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(result) }
     }
 }

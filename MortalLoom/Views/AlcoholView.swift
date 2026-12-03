@@ -802,16 +802,18 @@ struct AlcoholView: View {
     // MARK: - Actions
 
     private func quickAddAlcohol(_ preset: AlcoholPreset) async {
+        let saved: Bool
         let today = substanceTodayString()
         if let original = alcoholDrinks.first(where: { $0.name == preset.name && $0.oz == preset.oz && $0.abv == preset.abv && $0.date == today }) {
             var existing = original
             existing.count += 1
-            await DataStore.shared.updateAlcoholDrink(existing, replacing: original)
+            saved = await DataStore.shared.updateAlcoholDrink(existing, replacing: original)
         } else {
             let drink = AlcoholDrink(name: preset.name, oz: preset.oz, abv: preset.abv, count: 1, date: today)
-            await DataStore.shared.addAlcoholDrink(drink)
+            saved = await DataStore.shared.addAlcoholDrink(drink)
         }
         await loadData()
+        guard saved else { return }
         showToast($toastMessage, message: "\(preset.name) logged")
     }
 
@@ -827,7 +829,7 @@ struct AlcoholView: View {
             count: count,
             date: DateFormatting.dateString(alcoDate)
         )
-        await DataStore.shared.addAlcoholDrink(drink)
+        guard await DataStore.shared.addAlcoholDrink(drink) else { return }
         let name = alcoName.isEmpty ? "Drink" : alcoName
         alcoName = ""
         alcoVolume = ""

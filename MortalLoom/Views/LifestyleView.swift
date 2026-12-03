@@ -888,7 +888,7 @@ struct LifestyleView: View {
         existingData.profile.lifestyle = lifestyle
         existingData.profile.locationProfile = locationProfile
         existingData.profile.socioeconomic = socioeconomic
-        await DataStore.shared.updateProfile(existingData.profile)
+        guard await DataStore.shared.updateProfile(existingData.profile) else { return }
         saved = true
         NotificationCenter.default.post(name: .profileDidChange, object: nil)
         showToast($toastMessage, message: "Lifestyle profile saved")

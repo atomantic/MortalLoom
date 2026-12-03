@@ -13,7 +13,7 @@ struct CheckInSheet: View {
     let goal: Goal
     let allGoals: [Goal]
     let stagnationSignal: StagnationSignal?
-    let onSave: (Goal) -> Void
+    let onSave: (Goal) async -> Bool
     @Environment(\.dismiss) private var dismiss
 
     // Standard-goal state
@@ -31,13 +31,15 @@ struct CheckInSheet: View {
 
     // Defer / snooze state.
     @State private var showDeferPicker = false
+    @State private var isSaving = false
+    @State private var saveRefused = false
     @State private var deferDate: Date = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
 
     init(
         goal: Goal,
         allGoals: [Goal] = [],
         stagnationSignal: StagnationSignal? = nil,
-        onSave: @escaping (Goal) -> Void
+        onSave: @escaping (Goal) async -> Bool
     ) {
         self.goal = goal
         self.allGoals = allGoals
@@ -71,6 +73,9 @@ struct CheckInSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if saveRefused {
+                    SaveRefusedNotice()
+                }
                 if let signal = stagnationSignal, showStagnationBanner {
                     stagnationBanner(signal)
                 }
@@ -91,6 +96,7 @@ struct CheckInSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
+                        .disabled(isSaving)
                 }
             }
             .onAppear {
@@ -259,18 +265,20 @@ struct CheckInSheet: View {
         Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
     }
 
+    private func commit(_ updated: Goal) {
+        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(updated) }
+    }
+
     private func commitDefer() {
         var updated = goal
         updated.deferredUntil = DateFormatting.dateString(deferDate)
-        onSave(updated)
-        dismiss()
+        commit(updated)
     }
 
     private func clearDefer() {
         var updated = goal
         updated.deferredUntil = nil
-        onSave(updated)
-        dismiss()
+        commit(updated)
     }
 
     /// Dismissible card shown at the top of the sheet when the user opened
@@ -334,8 +342,7 @@ struct CheckInSheet: View {
     private func resolveSignal(_ signal: StagnationSignal) {
         var updated = goal
         updated.markSignalResolved(signal)
-        onSave(updated)
-        dismiss()
+        commit(updated)
     }
 
     // MARK: Standard-goal form
@@ -547,7 +554,6 @@ struct CheckInSheet: View {
             }
         }
 
-        onSave(updated)
-        dismiss()
+        commit(updated)
     }
 }
