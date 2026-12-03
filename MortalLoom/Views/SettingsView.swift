@@ -302,7 +302,7 @@ struct SettingsView: View {
         .buttonStyle(.plain)
         .offerCodeRedemption(isPresented: $showRedeemSheet) { result in
             if case .success = result {
-                Task { await store.restorePurchases() }
+                Task { _ = await store.restorePurchases() }
             }
         }
         #endif
