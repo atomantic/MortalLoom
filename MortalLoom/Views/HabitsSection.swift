@@ -169,7 +169,7 @@ struct HabitsSection: View {
         .sheet(item: $editingHabit) { habit in
             HabitEditSheet(habit: habit, goals: goals, onSave: { updated in
                 Task {
-                    await DataStore.shared.updateHabit(updated)
+                    await DataStore.shared.updateHabit(updated, replacing: habit)
                     await loadData()
                 }
             }, onDelete: {

@@ -367,7 +367,7 @@ struct BloodDonationsView: View {
                             location: editLocation.trimmingCharacters(in: .whitespaces)
                         )
                         Task {
-                            await DataStore.shared.updateBloodDonation(updated)
+                            await DataStore.shared.updateBloodDonation(updated, replacing: donation)
                             await loadData()
                         }
                         editingDonation = nil

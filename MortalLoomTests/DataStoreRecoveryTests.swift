@@ -449,6 +449,88 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(laterGoal.notes, "A later note")
     }
 
+    func testStaleHabitFormKeepsCompletionsSyncedFromAnotherDevice() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let snapshot = Habit(name: "Meditate", completions: [HabitCompletion(date: "2026-01-01")])
+        var full = AppData.empty
+        full.habits = [snapshot]
+        try JSONEncoder().encode(full).write(to: cloud)
+        let native = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await native.ensureLoaded() else { return XCTFail("Expected readable store") }
+
+        // The edit sheet opened with `snapshot`; meanwhile another device logs today.
+        var remote = full
+        let remoteCompletion = HabitCompletion(date: "2026-01-02")
+        remote.habits[0].completions.append(remoteCompletion)
+        try JSONEncoder().encode(remote).write(to: cloud, options: .atomic)
+        _ = await native.reloadIfNeeded()
+
+        var renamed = snapshot
+        renamed.name = "Meditate 10m"
+        await native.updateHabit(renamed, replacing: snapshot)
+
+        let result = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: cloud))
+        let habit = try XCTUnwrap(result.habits.first { $0.id == snapshot.id })
+        XCTAssertEqual(habit.name, "Meditate 10m")
+        XCTAssertEqual(Set(habit.completions.map(\.id)), Set(snapshot.completions.map(\.id) + [remoteCompletion.id]))
+    }
+
+    func testStaleHabitFormDoesNotResurrectRemotelyDeletedHabit() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let snapshot = Habit(name: "Meditate")
+        let keeper = Habit(name: "Walk")
+        var full = AppData.empty
+        full.habits = [snapshot, keeper]
+        try JSONEncoder().encode(full).write(to: cloud)
+        let native = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await native.ensureLoaded() else { return XCTFail("Expected readable store") }
+
+        var remote = full
+        remote.habits.removeAll { $0.id == snapshot.id }
+        try JSONEncoder().encode(remote).write(to: cloud, options: .atomic)
+        _ = await native.reloadIfNeeded()
+
+        var renamed = snapshot
+        renamed.name = "Stale rename"
+        await native.updateHabit(renamed, replacing: snapshot)
+
+        let result = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: cloud))
+        XCTAssertEqual(result.habits.map(\.id), [keeper.id])
+    }
+
+    func testStaleBloodTestFormKeepsRemotelyAddedMarkers() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let snapshot = BloodTest(date: "2026-01-01", markers: ["ldl": 90])
+        var full = AppData.empty
+        full.bloodTests = [snapshot]
+        try JSONEncoder().encode(full).write(to: cloud)
+        let native = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await native.ensureLoaded() else { return XCTFail("Expected readable store") }
+
+        var remote = full
+        remote.bloodTests[0].markers["hdl"] = 55
+        try JSONEncoder().encode(remote).write(to: cloud, options: .atomic)
+        _ = await native.reloadIfNeeded()
+
+        var edited = snapshot
+        edited.markers["ldl"] = 85
+        await native.updateBloodTest(edited, replacing: snapshot)
+
+        let result = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: cloud))
+        let test = try XCTUnwrap(result.bloodTests.first)
+        XCTAssertEqual(test.markers["ldl"], 85)
+        XCTAssertEqual(test.markers["hdl"], 55)
+    }
+
     func testCompetingSameFieldEditsKeepBothCopiesAndRequireRecovery() async throws {
         let dir = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

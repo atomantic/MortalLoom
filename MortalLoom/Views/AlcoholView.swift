@@ -777,7 +777,7 @@ struct AlcoholView: View {
                             date: editAlcoDate
                         )
                         Task {
-                            await DataStore.shared.updateAlcoholDrink(updated)
+                            await DataStore.shared.updateAlcoholDrink(updated, replacing: drink)
                             await loadData()
                         }
                         editingDrink = nil
@@ -803,9 +803,10 @@ struct AlcoholView: View {
 
     private func quickAddAlcohol(_ preset: AlcoholPreset) async {
         let today = substanceTodayString()
-        if var existing = alcoholDrinks.first(where: { $0.name == preset.name && $0.oz == preset.oz && $0.abv == preset.abv && $0.date == today }) {
+        if let original = alcoholDrinks.first(where: { $0.name == preset.name && $0.oz == preset.oz && $0.abv == preset.abv && $0.date == today }) {
+            var existing = original
             existing.count += 1
-            await DataStore.shared.updateAlcoholDrink(existing)
+            await DataStore.shared.updateAlcoholDrink(existing, replacing: original)
         } else {
             let drink = AlcoholDrink(name: preset.name, oz: preset.oz, abv: preset.abv, count: 1, date: today)
             await DataStore.shared.addAlcoholDrink(drink)
