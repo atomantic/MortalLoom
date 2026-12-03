@@ -5,6 +5,8 @@ struct PaywallView: View {
     @Environment(StoreManager.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var purchaseError: String?
+    @State private var purchaseInfo: String?
+    @State private var restoreInProgress = false
 
     private let features: [(icon: String, title: String, description: String)] = [
         ("allergens", "Genome Analysis", "ClinVar pathogenicity cross-reference for your DNA"),
@@ -28,6 +30,12 @@ struct PaywallView: View {
             .navigationTitle("MortalLoom Pro")
             .inlineNavigationTitle()
             .macSheetFrame(minHeight: 480, idealHeight: 560)
+            .task {
+                if store.proProduct == nil { await store.loadProducts() }
+            }
+            .onChange(of: store.isPro) { _, isPro in
+                if isPro { dismiss() }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
@@ -94,10 +102,7 @@ struct PaywallView: View {
         VStack(spacing: 12) {
             if let product = store.proProduct {
                 Button {
-                    Task {
-                        let success = await store.purchase()
-                        if success { dismiss() }
-                    }
+                    Task { await runPurchase() }
                 } label: {
                     HStack {
                         if store.purchaseInProgress {
@@ -116,6 +121,18 @@ struct PaywallView: View {
                 }
                 .disabled(store.purchaseInProgress)
                 .accessibilityLabel(store.purchaseInProgress ? "Purchase in progress" : "Unlock Pro for \(store.proProduct?.displayPrice ?? "")")
+            } else if store.productLoadFailed {
+                VStack(spacing: 8) {
+                    Text("Couldn't reach the App Store")
+                        .font(.subheadline)
+                        .foregroundColor(.textMuted)
+                    Button("Try Again") {
+                        Task { await store.loadProducts() }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
             } else {
                 ProgressView("Loading...")
                     .frame(maxWidth: .infinity)
@@ -124,8 +141,9 @@ struct PaywallView: View {
             }
 
             Button("Restore Purchase") {
-                Task { await store.restorePurchases() }
+                Task { await runRestore() }
             }
+            .disabled(restoreInProgress || store.purchaseInProgress)
             .font(.subheadline)
             .foregroundColor(.textSecondary)
 
@@ -134,6 +152,35 @@ struct PaywallView: View {
                     .font(.caption)
                     .foregroundColor(.danger)
             }
+            if let info = purchaseInfo {
+                Text(info)
+                    .font(.caption)
+                    .foregroundColor(.textMuted)
+                    .multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    private func runPurchase() async {
+        purchaseError = nil
+        purchaseInfo = nil
+        switch await store.purchase() {
+        case .purchased: dismiss()
+        case .pending: purchaseInfo = "Waiting for approval \u{2014} Pro unlocks automatically when it's approved."
+        case .cancelled: break
+        case .failed(let message): purchaseError = message
+        }
+    }
+
+    private func runRestore() async {
+        purchaseError = nil
+        purchaseInfo = nil
+        restoreInProgress = true
+        defer { restoreInProgress = false }
+        if await store.restorePurchases() {
+            dismiss()
+        } else {
+            purchaseInfo = "No previous purchase found for this Apple ID."
         }
     }
 
