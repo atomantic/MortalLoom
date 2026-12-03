@@ -187,7 +187,7 @@ struct GoalsView: View {
                 habit: habit,
                 goals: vm.goals,
                 onSave: { updated in
-                    saveAndReload { await DataStore.shared.updateHabit(updated) }
+                    saveAndReload { await DataStore.shared.updateHabit(updated, replacing: habit) }
                 },
                 onDelete: {
                     saveAndReload { await DataStore.shared.removeHabit(id: habit.id) }

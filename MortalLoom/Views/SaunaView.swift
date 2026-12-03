@@ -492,7 +492,7 @@ struct SaunaView: View {
                             date: editSaunaDate
                         )
                         Task {
-                            await DataStore.shared.updateSaunaSession(updated)
+                            await DataStore.shared.updateSaunaSession(updated, replacing: session)
                             await loadData()
                         }
                         editingSauna = nil

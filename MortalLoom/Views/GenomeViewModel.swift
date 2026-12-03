@@ -412,8 +412,8 @@ final class GenomeViewModel {
         await load()
     }
 
-    func updateVisitNote(_ note: VisitNote) async {
-        await DataStore.shared.updateVisitNote(note)
+    func updateVisitNote(_ note: VisitNote, replacing original: VisitNote) async {
+        await DataStore.shared.updateVisitNote(note, replacing: original)
         await load()
     }
 

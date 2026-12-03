@@ -874,12 +874,8 @@ actor DataStore {
         save(d)
     }
 
-    func updateAlcoholDrink(_ drink: AlcoholDrink) {
-        var d = load()
-        if let idx = d.alcoholDrinks.firstIndex(where: { $0.id == drink.id }) {
-            d.alcoholDrinks[idx] = drink
-            save(d)
-        }
+    func updateAlcoholDrink(_ drink: AlcoholDrink, replacing original: AlcoholDrink) {
+        updateRecord(\.alcoholDrinks, drink, replacing: original)
     }
 
     func setAlcoholPresets(_ presets: [AlcoholPreset]) {
@@ -900,12 +896,8 @@ actor DataStore {
         save(d)
     }
 
-    func updateNicotineEntry(_ entry: NicotineEntry) {
-        var d = load()
-        if let idx = d.nicotineEntries.firstIndex(where: { $0.id == entry.id }) {
-            d.nicotineEntries[idx] = entry
-            save(d)
-        }
+    func updateNicotineEntry(_ entry: NicotineEntry, replacing original: NicotineEntry) {
+        updateRecord(\.nicotineEntries, entry, replacing: original)
     }
 
     func setNicotinePresets(_ presets: [NicotinePreset]) {
@@ -926,12 +918,8 @@ actor DataStore {
         save(d)
     }
 
-    func updateSaunaSession(_ session: SaunaSession) {
-        var d = load()
-        if let idx = d.saunaSessions.firstIndex(where: { $0.id == session.id }) {
-            d.saunaSessions[idx] = session
-            save(d)
-        }
+    func updateSaunaSession(_ session: SaunaSession, replacing original: SaunaSession) {
+        updateRecord(\.saunaSessions, session, replacing: original)
     }
 
     func setSaunaPresets(_ presets: [SaunaPreset]) {
@@ -952,12 +940,8 @@ actor DataStore {
         save(d)
     }
 
-    func updateBloodTest(_ test: BloodTest) {
-        var d = load()
-        if let idx = d.bloodTests.firstIndex(where: { $0.id == test.id }) {
-            d.bloodTests[idx] = test
-            save(d)
-        }
+    func updateBloodTest(_ test: BloodTest, replacing original: BloodTest) {
+        updateRecord(\.bloodTests, test, replacing: original)
     }
 
     func addBloodDonation(_ donation: BloodDonation) {
@@ -972,12 +956,8 @@ actor DataStore {
         save(d)
     }
 
-    func updateBloodDonation(_ donation: BloodDonation) {
-        var d = load()
-        if let idx = d.bloodDonations.firstIndex(where: { $0.id == donation.id }) {
-            d.bloodDonations[idx] = donation
-            save(d)
-        }
+    func updateBloodDonation(_ donation: BloodDonation, replacing original: BloodDonation) {
+        updateRecord(\.bloodDonations, donation, replacing: original)
     }
 
     func addEyeExam(_ exam: EyeExam) {
@@ -992,12 +972,8 @@ actor DataStore {
         save(d)
     }
 
-    func updateEyeExam(_ exam: EyeExam) {
-        var d = load()
-        if let idx = d.eyeExams.firstIndex(where: { $0.id == exam.id }) {
-            d.eyeExams[idx] = exam
-            save(d)
-        }
+    func updateEyeExam(_ exam: EyeExam, replacing original: EyeExam) {
+        updateRecord(\.eyeExams, exam, replacing: original)
     }
 
     func addBodyEntry(_ entry: BodyEntry) {
@@ -1066,31 +1042,45 @@ actor DataStore {
     /// actor's newest baseline. A watcher can have accepted an iCloud edit
     /// while the form still has the old goal.
     func updateGoal(_ goal: Goal, replacing original: Goal) {
+        updateRecord(\.goals, goal, replacing: original)
+    }
+
+    /// Shared three-way record update for edit forms. `original` is the value
+    /// the form was opened with. A record deleted remotely is not resurrected,
+    /// and fields/child rows changed remotely since `original` survive the save.
+    @discardableResult
+    private func updateRecord<T: Codable & Equatable & Identifiable>(
+        _ keyPath: WritableKeyPath<AppData, [T]>,
+        _ draft: T,
+        replacing original: T
+    ) -> Bool where T.ID == UUID {
         var d = load()
-        guard original.id == goal.id,
-              let idx = d.goals.firstIndex(where: { $0.id == goal.id }) else {
+        guard original.id == draft.id,
+              let idx = d[keyPath: keyPath].firstIndex(where: { $0.id == draft.id }) else {
             noteICloudDeferred()
-            return
+            return false
         }
-        if d.goals[idx] == original {
-            d.goals[idx] = goal
+        let stored = d[keyPath: keyPath][idx]
+        if stored == original {
+            d[keyPath: keyPath][idx] = draft
         } else {
             do {
                 let merged = try SharedStoreDocument.merge(
-                    base: SharedStoreDocument.encoded(["goal": original]),
-                    local: SharedStoreDocument.encoded(["goal": goal]),
-                    cloud: SharedStoreDocument.encoded(["goal": d.goals[idx]])
+                    base: SharedStoreDocument.encoded(["record": original]),
+                    local: SharedStoreDocument.encoded(["record": draft]),
+                    cloud: SharedStoreDocument.encoded(["record": stored])
                 )
-                guard let result = try JSONDecoder().decode([String: Goal].self, from: merged)["goal"] else {
+                guard let result = try JSONDecoder().decode([String: T].self, from: merged)["record"] else {
                     throw SharedStoreDocument.Conflict()
                 }
-                d.goals[idx] = result
+                d[keyPath: keyPath][idx] = result
             } catch {
                 noteICloudDeferred()
-                return
+                return false
             }
         }
         save(d)
+        return true
     }
 
     func saveGenomeScanRecord(_ record: GenomeScanRecord) {
@@ -1113,12 +1103,8 @@ actor DataStore {
         save(d)
     }
 
-    func updateHabit(_ habit: Habit) {
-        var d = load()
-        if let idx = d.habits.firstIndex(where: { $0.id == habit.id }) {
-            d.habits[idx] = habit
-            save(d)
-        }
+    func updateHabit(_ habit: Habit, replacing original: Habit) {
+        updateRecord(\.habits, habit, replacing: original)
     }
 
     func removeHabit(id: UUID) {
@@ -1200,12 +1186,8 @@ actor DataStore {
     }
 
     /// Replace an existing visit note (same `id`).
-    func updateVisitNote(_ note: VisitNote) {
-        var d = load()
-        if let idx = d.genomeVisitNotes.firstIndex(where: { $0.id == note.id }) {
-            d.genomeVisitNotes[idx] = note
-            save(d)
-        }
+    func updateVisitNote(_ note: VisitNote, replacing original: VisitNote) {
+        updateRecord(\.genomeVisitNotes, note, replacing: original)
     }
 
     func removeVisitNote(id: UUID) {

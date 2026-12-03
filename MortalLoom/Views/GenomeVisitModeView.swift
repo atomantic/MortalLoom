@@ -23,6 +23,9 @@ struct GenomeVisitModeView: View {
     /// Note id persisted for each finding saved this visit, so returning to a
     /// finding and saving again updates that note instead of appending a copy.
     @State private var savedNoteIds: [String: UUID] = [:]
+    /// Last value this session saved per finding — the baseline for the next
+    /// update so remote edits to the same note merge instead of reverting.
+    @State private var savedNotes: [String: VisitNote] = [:]
     @State private var containerWidth: CGFloat = Layout.defaultContainerWidth
     @State private var pdfExport: PDFExport?
 
@@ -307,8 +310,10 @@ struct GenomeVisitModeView: View {
         } else {
             // Already saved this visit — update the same note rather than
             // appending a duplicate.
-            Task { await vm.updateVisitNote(note) }
+            let original = savedNotes[key] ?? note
+            Task { await vm.updateVisitNote(note, replacing: original) }
         }
+        savedNotes[key] = note
         savedKeys.insert(key)
     }
 

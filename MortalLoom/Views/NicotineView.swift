@@ -535,7 +535,7 @@ struct NicotineView: View {
                             date: editNicoDate
                         )
                         Task {
-                            await DataStore.shared.updateNicotineEntry(updated)
+                            await DataStore.shared.updateNicotineEntry(updated, replacing: entry)
                             await loadData()
                         }
                         editingNicotine = nil
@@ -561,9 +561,10 @@ struct NicotineView: View {
 
     private func quickAddNicotine(_ preset: NicotinePreset) async {
         let today = substanceTodayString()
-        if var existing = nicotineEntries.first(where: { $0.product == preset.name && $0.mgPerUnit == preset.mgPerUnit && $0.date == today }) {
+        if let original = nicotineEntries.first(where: { $0.product == preset.name && $0.mgPerUnit == preset.mgPerUnit && $0.date == today }) {
+            var existing = original
             existing.count += 1
-            await DataStore.shared.updateNicotineEntry(existing)
+            await DataStore.shared.updateNicotineEntry(existing, replacing: original)
         } else {
             let entry = NicotineEntry(product: preset.name, mgPerUnit: preset.mgPerUnit, count: 1, date: today)
             await DataStore.shared.addNicotineEntry(entry)

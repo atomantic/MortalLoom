@@ -121,7 +121,7 @@ struct BodyView: View {
         .sheet(item: $editingExam) { exam in
             EyeExamFormView(existing: exam, onSave: { updated in
                 Task {
-                    await DataStore.shared.updateEyeExam(updated)
+                    await DataStore.shared.updateEyeExam(updated, replacing: exam)
                     await loadData()
                 }
             }, onDelete: {

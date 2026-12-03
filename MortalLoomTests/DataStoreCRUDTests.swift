@@ -40,7 +40,7 @@ final class DataStoreCRUDTests: XCTestCase {
         var edited = drink
         edited.name = "Double IPA"
         edited.count = 2
-        await DataStore.shared.updateAlcoholDrink(edited)
+        await DataStore.shared.updateAlcoholDrink(edited, replacing: drink)
         data = await DataStore.shared.getData()
         XCTAssertEqual(data.alcoholDrinks.first?.name, "Double IPA")
         XCTAssertEqual(data.alcoholDrinks.first?.count, 2)
@@ -53,7 +53,8 @@ final class DataStoreCRUDTests: XCTestCase {
     func testUpdateUnknownAlcoholDrinkIsNoOp() async {
         await DataStore.shared.addAlcoholDrink(AlcoholDrink(name: "IPA", oz: 12, abv: 6, date: "2026-01-01"))
         // An edit targeting an id that isn't present must not append a phantom row.
-        await DataStore.shared.updateAlcoholDrink(AlcoholDrink(name: "Ghost", oz: 1, abv: 1, date: "2026-01-02"))
+        let ghost = AlcoholDrink(name: "Ghost", oz: 1, abv: 1, date: "2026-01-02")
+        await DataStore.shared.updateAlcoholDrink(ghost, replacing: ghost)
         let data = await DataStore.shared.getData()
         XCTAssertEqual(data.alcoholDrinks.count, 1)
         XCTAssertEqual(data.alcoholDrinks.first?.name, "IPA")
@@ -75,7 +76,7 @@ final class DataStoreCRUDTests: XCTestCase {
 
         var edited = entry
         edited.count = 3
-        await DataStore.shared.updateNicotineEntry(edited)
+        await DataStore.shared.updateNicotineEntry(edited, replacing: entry)
         data = await DataStore.shared.getData()
         XCTAssertEqual(data.nicotineEntries.first?.count, 3)
 
@@ -100,7 +101,7 @@ final class DataStoreCRUDTests: XCTestCase {
 
         var edited = session
         edited.durationMinutes = 30
-        await DataStore.shared.updateSaunaSession(edited)
+        await DataStore.shared.updateSaunaSession(edited, replacing: session)
         data = await DataStore.shared.getData()
         XCTAssertEqual(data.saunaSessions.first?.durationMinutes, 30)
 
@@ -125,7 +126,7 @@ final class DataStoreCRUDTests: XCTestCase {
 
         var edited = test
         edited.markers["hdl"] = 55
-        await DataStore.shared.updateBloodTest(edited)
+        await DataStore.shared.updateBloodTest(edited, replacing: test)
         data = await DataStore.shared.getData()
         XCTAssertEqual(data.bloodTests.first?.markers["hdl"], 55)
 
@@ -144,7 +145,7 @@ final class DataStoreCRUDTests: XCTestCase {
         edited.donationType = .plasma
         edited.volumeML = 690
         edited.location = "Downtown Donor Center"
-        await DataStore.shared.updateBloodDonation(edited)
+        await DataStore.shared.updateBloodDonation(edited, replacing: donation)
         data = await DataStore.shared.getData()
         XCTAssertEqual(data.bloodDonations.first?.donationType, .plasma)
         XCTAssertEqual(data.bloodDonations.first?.volumeML, 690)
@@ -159,9 +160,8 @@ final class DataStoreCRUDTests: XCTestCase {
         await DataStore.shared.addBloodDonation(
             BloodDonation(donationType: .platelets, volumeML: 300, date: "2026-01-01")
         )
-        await DataStore.shared.updateBloodDonation(
-            BloodDonation(donationType: .plasma, volumeML: 700, date: "2026-02-01")
-        )
+        let ghost = BloodDonation(donationType: .plasma, volumeML: 700, date: "2026-02-01")
+        await DataStore.shared.updateBloodDonation(ghost, replacing: ghost)
         let data = await DataStore.shared.getData()
         XCTAssertEqual(data.bloodDonations.count, 1)
         XCTAssertEqual(data.bloodDonations.first?.donationType, .platelets)
@@ -175,7 +175,7 @@ final class DataStoreCRUDTests: XCTestCase {
 
         var edited = exam
         edited.leftSphere = -1.5
-        await DataStore.shared.updateEyeExam(edited)
+        await DataStore.shared.updateEyeExam(edited, replacing: exam)
         data = await DataStore.shared.getData()
         XCTAssertEqual(data.eyeExams.first?.leftSphere, -1.5)
 
@@ -277,7 +277,7 @@ final class DataStoreCRUDTests: XCTestCase {
 
         var edited = habit
         edited.name = "Meditate 10m"
-        await DataStore.shared.updateHabit(edited)
+        await DataStore.shared.updateHabit(edited, replacing: habit)
         data = await DataStore.shared.getData()
         XCTAssertEqual(data.habits.first?.name, "Meditate 10m")
 
@@ -389,7 +389,7 @@ final class DataStoreCRUDTests: XCTestCase {
 
         var edited = note
         edited.body = "edited"
-        await DataStore.shared.updateVisitNote(edited)
+        await DataStore.shared.updateVisitNote(edited, replacing: note)
         var data = await DataStore.shared.getData()
         XCTAssertEqual(data.genomeVisitNotes.first?.body, "edited")
 
