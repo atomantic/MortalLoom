@@ -176,8 +176,6 @@ for runtime, devices in data.get('devices', {}).items():
         fi
     )
     echo "📱 Test destination: $DESTINATION"
-    # Tests are non-blocking — historical MortalLoom behavior was to continue
-    # deploying even with test failures.
     if ! xcodebuild test \
         -project "$PROJECT" \
         -scheme "$SCHEME_TEST" \
@@ -186,7 +184,8 @@ for runtime, devices in data.get('devices', {}).items():
         -configuration Debug \
         CODE_SIGNING_ALLOWED=NO \
         -quiet; then
-        echo "⚠️  Tests had failures — continuing deploy"
+        echo "❌ iOS unit tests failed — deployment stopped before archiving." >&2
+        exit 1
     fi
     echo "✅ Tests complete"
 fi
@@ -238,8 +237,7 @@ if $BUILD_IOS; then
     # (App Groups, iCloud containers, HealthKit). After adding one, open the project
     # in Xcode → Signing & Capabilities and let it provision once, or this archive
     # fails with the misleading "Authentication failed: bearer token" (swift-gotchas
-    # #9). Applies to the macOS/watchOS archive blocks below as well. The CI workflow
-    # is currently disabled (.github/workflows/ci.yml.disabled).
+    # #9). Applies to the macOS/watchOS archive blocks below as well.
     xcodebuild archive \
         -project "$PROJECT" \
         -scheme "$SCHEME_IOS" \

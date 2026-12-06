@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: CI
+    runs-on: macos-26
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Check Xcode project drift
+        run: |
+          xcodegen generate
+          # XcodeGen versions can differ in the metadata they emit for shared schemes.
+          git diff --exit-code -- MortalLoom.xcodeproj/project.pbxproj
+
+      - name: Identify Xcode version
+        id: xcode
+        run: |
+          version="$(xcodebuild -version | tr '\n' ' ' | xargs)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v5
+        with:
+          path: build/ci
+          key: derived-data-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('project.yml', '**/Package.resolved') }}
+
+      - name: Run iOS unit tests
+        run: |
+          udid="$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[] |
+              select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-")) |
+              .value[] | select(.isAvailable and (.name | startswith("iPhone "))) |
+              .udid][0] // error("No available iPhone simulator")
+          ')"
+          xcodebuild test \
+            -project MortalLoom.xcodeproj \
+            -scheme MortalLoom_iOS \
+            -only-testing:MortalLoomTests_iOS \
+            -destination "platform=iOS Simulator,id=$udid" \
+            -derivedDataPath build/ci \
+            CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Build macOS app
+        run: |
+          xcodebuild build \
+            -project MortalLoom.xcodeproj \
+            -scheme MortalLoom_macOS \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/ci \
+            CODE_SIGNING_ALLOWED=NO -quiet
