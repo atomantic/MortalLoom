@@ -38,7 +38,7 @@ jobs:
           version="$(xcodebuild -version | tr '\n' ' ' | xargs)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: build/ci
           key: derived-data-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('project.yml', '**/Package.resolved') }}
