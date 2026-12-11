@@ -184,6 +184,21 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertTrue(data.eyeExams.isEmpty)
     }
 
+    func testStoredBodyReadingsRemainVisibleWithHealthKitData() throws {
+        let today = try XCTUnwrap(DateFormatting.dateFromString("2026-12-10"))
+        let live = (value: 155.0, date: today)
+        var cached = BodyEntry(date: "2026-12-10", weightLbs: 150)
+        cached.weightFromHealthKit = true
+        let manual = BodyEntry(date: "2026-12-10", weightLbs: 152)
+        let older = BodyEntry(date: "2026-12-09", weightLbs: 149)
+        func reading(_ entries: [BodyEntry]) -> Double? {
+            BodyEntry.latest(in: entries, value: \.weightLbs, imported: \.weightFromHealthKit, live: live)?.value
+        }
+        XCTAssertEqual(reading([older, cached]), 155)
+        XCTAssertEqual(reading([manual, cached, older]), 152)
+        XCTAssertEqual(reading([manual, BodyEntry(date: "2026-12-11", weightLbs: 151)]), 151)
+    }
+
     func testBodyEntryAddRemove() async {
         let entry = BodyEntry(date: "2026-01-01", weightLbs: 180)
         await DataStore.shared.addBodyEntry(entry)
@@ -310,6 +325,96 @@ final class DataStoreCRUDTests: XCTestCase {
 
     // MARK: - Profile
 
+    func testProfileEditKeepsInterveningHealthKitAndSettingsUpdates() async {
+        let original = AppData.empty.profile
+        var draft = original
+        draft.lifestyle.dietQuality = .excellent
+        var latest = original
+        latest.lifestyle.bmi = 22.237
+        latest.lifestyle.exerciseMinutesPerWeek = 210
+        latest.countdownMode = .lev
+        latest.locationProfile = LocationProfile(countryCode: "US")
+        await DataStore.shared.updateProfile(latest)
+
+        let result = await DataStore.shared.saveProfile(draft, replacing: original)
+        XCTAssertEqual(result, .saved)
+        let data = await DataStore.shared.getData()
+        latest.lifestyle.dietQuality = .excellent
+        XCTAssertEqual(data.profile, latest)
+    }
+
+    func testRerunningSetupUpdatesExistingApexAndRetainsConcurrentReflections() async {
+        let profile = AppData.empty.profile
+        let original = Goal(title: "First", goalType: .apex)
+        var current = original
+        current.checkIns = [GoalCheckIn(note: "Remote reflection")]
+        await DataStore.shared.addGoal(current)
+        var edit = original
+        edit.title = "Updated"
+        let result = await DataStore.shared.saveProfile(profile, replacing: profile, adding: edit, replacingApex: original)
+        XCTAssertEqual(result, .saved)
+        let saved = await DataStore.shared.getData()
+        XCTAssertEqual(saved.goals.count, 1)
+        XCTAssertEqual(saved.goals.activeApex?.title, "Updated")
+        XCTAssertEqual(saved.goals.activeApex?.id, original.id)
+        XCTAssertEqual(saved.goals.activeApex?.checkIns, current.checkIns)
+
+        await DataStore.shared.removeGoal(id: original.id)
+        let retry = await DataStore.shared.saveProfile(profile, replacing: profile, adding: edit, replacingApex: original)
+        XCTAssertEqual(retry, .conflict)
+        let latest = await DataStore.shared.getData()
+        XCTAssertTrue(latest.goals.isEmpty)
+    }
+
+    func testConflictingProfileEditDoesNotAppendOnboardingGoal() async {
+        let original = AppData.empty.profile
+        var draft = original
+        draft.lifestyle.stressLevel = .low
+        var latest = original
+        latest.lifestyle.stressLevel = .high
+        await DataStore.shared.updateProfile(latest)
+
+        let result = await DataStore.shared.saveProfile(draft, replacing: original, adding: Goal(title: "My goal"))
+        XCTAssertEqual(result, .conflict)
+        let data = await DataStore.shared.getData()
+        XCTAssertEqual(data.profile, latest)
+        XCTAssertTrue(data.goals.isEmpty)
+    }
+
+    func testOnboardingRetriesProfileAndGoalTogetherAfterCloudRefusal() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let waiting = dir.appendingPathComponent("waiting")
+        let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: {
+            FileManager.default.fileExists(atPath: waiting.path) ? .notDownloaded : .current
+        })
+        let initial = try JSONEncoder().encode(AppData.empty)
+        try initial.write(to: cloud)
+        let original = await store.getData().profile
+        var draft = original
+        draft.birthDate = "1980-06-01"
+        let goal = Goal(title: "My goal")
+        try Data().write(to: waiting)
+        let refused = await store.saveProfile(draft, replacing: original, adding: goal)
+        XCTAssertEqual(refused, .refused)
+        XCTAssertEqual(try Data(contentsOf: local), initial)
+        XCTAssertEqual(try Data(contentsOf: cloud), initial)
+        let beforeRetry = await store.getData()
+        XCTAssertEqual(beforeRetry.profile, original)
+        XCTAssertTrue(beforeRetry.goals.isEmpty)
+
+        try FileManager.default.removeItem(at: waiting)
+        let saved = await store.saveProfile(draft, replacing: original, adding: goal)
+        XCTAssertEqual(saved, .saved)
+        let persisted = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: cloud))
+        XCTAssertEqual(persisted.profile, draft)
+        XCTAssertEqual(persisted.goals, [goal])
+        XCTAssertEqual(try Data(contentsOf: local), try Data(contentsOf: cloud))
+    }
+
     func testUpdateProfileAndCountdownMode() async {
         let profile = HealthProfile(birthDate: "1990-05-01", biologicalSex: .male, lifestyle: .default)
         await DataStore.shared.updateProfile(profile)
@@ -340,6 +445,31 @@ final class DataStoreCRUDTests: XCTestCase {
         states = await DataStore.shared.getData().genomeActionStates
         XCTAssertEqual(states[key]?.status, .done)
         XCTAssertEqual(states[key]?.note, "discuss with doc", "nil note must coalesce to the existing note")
+    }
+
+    func testSampleModeIsolatesGenomeAndBackupsFromDisk() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let cloudFolder = dir.appendingPathComponent("Cloud")
+        try FileManager.default.createDirectory(at: cloudFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = cloudFolder.appendingPathComponent("cloud.json")
+        let store = DataStore(fixtureURLs: (local, cloud))
+        try SharedStoreDocument.encoded(AppData.empty).write(to: local)
+        let paths = [dir, cloudFolder].map { $0.appendingPathComponent("genome-raw.txt") }
+        for url in paths { try Data("fixture".utf8).write(to: url) }
+        await store.enableSampleDataMode()
+        let before = await store.loadGenomeFile()
+        XCTAssertNil(before)
+        await store.saveGenomeFile("sample")
+        let sample = await store.loadGenomeFile()
+        XCTAssertEqual(sample, "sample")
+        await store.deleteGenomeFile()
+        let after = await store.loadGenomeFile()
+        XCTAssertNil(after)
+        for url in paths { XCTAssertEqual(try Data(contentsOf: url), Data("fixture".utf8)) }
+        let backup = await store.backupCurrentFile(reason: "test")
+        XCTAssertNil(backup)
     }
 
     func testSaveGenomeScanRecord() async {

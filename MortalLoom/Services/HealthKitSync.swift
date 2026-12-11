@@ -13,7 +13,7 @@ final class HealthKitSync {
 
     private let hk = HealthKitService.shared
 
-    /// In-memory only: when the last full import finished (nil until one has).
+    /// A refused write clears the throttle, even after a recent successful run.
     private(set) var lastSuccessfulSync: Date?
     /// The import currently running, if any; later callers await it instead of starting another.
     private var inFlight: Task<Void, Never>?
@@ -23,7 +23,7 @@ final class HealthKitSync {
     /// concurrently: a caller arriving mid-import awaits the running one. With
     /// `throttled`, a recent successful import (< 15 min) makes this a no-op.
     /// Posts `.dataDidSync` once if anything changed.
-    func syncAll(throttled: Bool = false, now: () -> Date = Date.init) async {
+    func syncAll(throttled: Bool = false, now: @escaping () -> Date = Date.init) async {
         if let running = inFlight {
             await running.value
             return
@@ -33,21 +33,36 @@ final class HealthKitSync {
             let body = await self.syncBodyMetrics()
             let weight = await self.syncWeightHistory()
             let metrics = await self.syncHealthMetrics()
-            if body || weight || metrics {
-                NotificationCenter.default.post(name: .dataDidSync, object: nil)
-            }
+            self.finishImport(body: body, weight: weight, metrics: metrics, at: now())
         }
         inFlight = task
         await task.value
         inFlight = nil
-        lastSuccessfulSync = now()
+    }
+
+    /// Each stage mirrors DataStore.mutate: nil means the write was refused,
+    /// false means no changes were necessary, and true means changes committed.
+    func finishImport(body: Bool?, weight: Bool?, metrics: Bool?, at date: Date,
+                      notifications: NotificationCenter = .default) {
+        if body == nil || weight == nil || metrics == nil {
+            lastSuccessfulSync = nil
+            logger.warning("🏃 HealthKit import incomplete, will retry on next foreground")
+        } else {
+            lastSuccessfulSync = date
+            logger.info("✅ HealthKit sync complete")
+        }
+
+        // All profile observers also observe dataDidSync. Publish once, including
+        // partial commits when another stage was unable to save.
+        if body == true || weight == true || metrics == true {
+            notifications.post(name: .dataDidSync, object: nil)
+        }
     }
 
     /// Pull latest weight and body fat from HealthKit into bodyEntries.
     /// Merges with existing data — HealthKit entries won't duplicate manual entries.
-    @discardableResult
-    func syncBodyMetrics() async -> Bool {
-        guard hk.isAvailable, hk.authorizationRequestCompleted else { return false }
+    private func syncBodyMetrics() async -> Bool? {
+        guard hk.isAvailable, hk.authorizationRequestCompleted else { return nil }
 
         // Fetch every HealthKit value FIRST, before touching the store. Each
         // `await hk.…` is a suspension point; doing them up front means the
@@ -57,36 +72,17 @@ final class HealthKitSync {
         let bodyFat = await hk.latestValue(for: .bodyFatPercentage, unit: .percent())
         let bmi = await hk.latestValue(for: .bodyMassIndex, unit: .count())
 
-        let changed = await DataStore.shared.mutate { data -> (persist: Bool, result: Bool) in
+        return await DataStore.shared.mutate { data -> (persist: Bool, result: Bool) in
             var changed = false
 
-            // Sync weight
-            if let result = weight {
-                let dateStr = DateFormatting.dateString(result.date)
-                if let idx = data.bodyEntries.firstIndex(where: { $0.date == dateStr }) {
-                    if data.bodyEntries[idx].weightLbs != result.value {
-                        data.bodyEntries[idx].weightLbs = result.value
-                        changed = true
-                    }
-                } else {
-                    data.bodyEntries.append(BodyEntry(date: dateStr, weightLbs: result.value))
-                    changed = true
-                }
+            if let weight {
+                changed = Self.applyLatest(weight.value, on: weight.date, to: &data.bodyEntries,
+                                           value: \.weightLbs, source: \.weightFromHealthKit)
             }
-
-            // Sync body fat percentage
-            if let result = bodyFat {
-                let dateStr = DateFormatting.dateString(result.date)
-                let pct = result.value * 100 // HealthKit returns 0-1
-                if let idx = data.bodyEntries.firstIndex(where: { $0.date == dateStr }) {
-                    if data.bodyEntries[idx].bodyFatPct != pct {
-                        data.bodyEntries[idx].bodyFatPct = pct
-                        changed = true
-                    }
-                } else {
-                    data.bodyEntries.append(BodyEntry(date: dateStr, bodyFatPct: pct))
-                    changed = true
-                }
+            if let bodyFat {
+                let updated = Self.applyLatest(bodyFat.value * 100, on: bodyFat.date, to: &data.bodyEntries,
+                                               value: \.bodyFatPct, source: \.bodyFatFromHealthKit)
+                changed = changed || updated
             }
 
             // Sync BMI into lifestyle profile if available
@@ -97,17 +93,11 @@ final class HealthKitSync {
 
             return (persist: changed, result: changed)
         }
-
-        if changed == true {
-            NotificationCenter.default.post(name: .profileDidChange, object: nil)
-        }
-        return changed == true
     }
 
     /// Pull historical weight data for the last 90 days.
-    @discardableResult
-    func syncWeightHistory() async -> Bool {
-        guard hk.isAvailable, hk.authorizationRequestCompleted else { return false }
+    private func syncWeightHistory() async -> Bool? {
+        guard hk.isAvailable, hk.authorizationRequestCompleted else { return nil }
 
         let to = Date()
         let from = Calendar.current.date(byAdding: .day, value: -90, to: to) ?? to
@@ -117,30 +107,73 @@ final class HealthKitSync {
 
         // Apply atomically — fetch is already done, so the read-modify-write
         // runs in a single actor hop and can't lose a concurrent sync's changes.
-        let changed = await DataStore.shared.mutate { data -> (persist: Bool, result: Bool) in
-            let existingDates = Set(data.bodyEntries.map(\.date))
-            var changed = false
-            for entry in weightData {
-                let dateStr = DateFormatting.dateString(entry.date)
-                if !existingDates.contains(dateStr) {
-                    data.bodyEntries.append(BodyEntry(date: dateStr, weightLbs: entry.value))
-                    changed = true
-                }
-            }
+        return await DataStore.shared.mutate { data -> (persist: Bool, result: Bool) in
+            let changed = Self.fillMissingWeights(weightData, in: &data.bodyEntries)
             return (persist: changed, result: changed)
         }
+    }
 
-        if changed == true {
-            NotificationCenter.default.post(name: .profileDidChange, object: nil)
+    /// Update only a field populated by HealthKit, or fill a gap. A manual
+    /// reading may be on a separate row for the same date.
+    nonisolated static func applyLatest(
+        _ sample: Double, on date: Date, to entries: inout [BodyEntry],
+        value: WritableKeyPath<BodyEntry, Double?>, source: WritableKeyPath<BodyEntry, Bool?>
+    ) -> Bool {
+        let day = DateFormatting.dateString(date)
+        let rows = entries.indices.filter { entries[$0].date == day }
+        if rows.contains(where: { entries[$0][keyPath: value] != nil && entries[$0][keyPath: source] != true }) {
+            return false
         }
-        return changed == true
+        let index = rows.first { entries[$0][keyPath: source] == true } ?? rows.first ?? entries.endIndex
+        if index == entries.endIndex { entries.append(BodyEntry(date: day)) }
+        guard entries[index][keyPath: value] != sample else { return false }
+        entries[index][keyPath: value] = sample
+        entries[index][keyPath: source] = true
+        return true
+    }
+
+    /// Daily averages may fill gaps but must not replace a latest reading.
+    nonisolated static func fillMissingWeights(
+        _ samples: [(date: Date, value: Double)], in entries: inout [BodyEntry]
+    ) -> Bool {
+        var indexByDate: [String: Int] = [:]
+        for (index, entry) in entries.enumerated() {
+            if indexByDate[entry.date] == nil || entry.weightLbs != nil {
+                indexByDate[entry.date] = index
+            }
+        }
+        var changed = false
+        for sample in samples {
+            let date = DateFormatting.dateString(sample.date)
+            if let index = indexByDate[date] {
+                guard entries[index].weightLbs == nil else { continue }
+                entries[index].weightLbs = sample.value
+                entries[index].weightFromHealthKit = true
+            } else {
+                indexByDate[date] = entries.count
+                var entry = BodyEntry(date: date, weightLbs: sample.value)
+                entry.weightFromHealthKit = true
+                entries.append(entry)
+            }
+            changed = true
+        }
+        return changed
+    }
+
+    /// Match Lifestyle's three-day minimum in the last seven calendar days.
+    /// Round to the slider's step to avoid writes for minute-to-minute drift.
+    nonisolated static func weeklyExerciseMinutes(
+        _ byDate: [String: HealthMetricEntry], through date: Date
+    ) -> Int? {
+        let minutes = (0..<7).compactMap { byDate[DateFormatting.dateString(daysAgo: $0, from: date)]?.exerciseMinutes }
+        guard minutes.count >= 3 else { return nil }
+        return Int(exactly: (minutes.reduce(0, +) / 15).rounded() * 15)
     }
 
     /// Pull 90 days of daily health metrics (HRV, heart rate, steps, etc.) into AppData.
     /// These persist to iCloud so macOS can render correlation charts without HealthKit.
-    @discardableResult
-    func syncHealthMetrics() async -> Bool {
-        guard hk.isAvailable, hk.authorizationRequestCompleted else { return false }
+    private func syncHealthMetrics() async -> Bool? {
+        guard hk.isAvailable, hk.authorizationRequestCompleted else { return nil }
 
         let to = Date()
         let from = Calendar.current.date(byAdding: .day, value: -90, to: to) ?? to
@@ -327,18 +360,11 @@ final class HealthKitSync {
             ? (recentSleepNights.map(\.totalHours).reduce(0, +) / Double(recentSleepNights.count) * 10).rounded() / 10
             : nil
 
-        // Rounding to the slider's 15-min step avoids a save + broadcast on
-        // every sync when HealthKit drifts by a minute or two day-to-day.
-        let recentExerciseDays = exercise.suffix(7)
-        let weeklyMinutes: Int? = recentExerciseDays.count >= 3
-            ? Int((recentExerciseDays.map(\.value).reduce(0, +) / 15).rounded()) * 15
-            : nil
+        let weeklyMinutes = Self.weeklyExerciseMinutes(byDate, through: to)
 
         guard !newMetrics.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
 
-        // result: (metricsChanged, profileChanged) — drives which notifications
-        // to post after the single transaction commits.
-        let result = await DataStore.shared.mutate { data -> (persist: Bool, result: (Bool, Bool)) in
+        return await DataStore.shared.mutate { data -> (persist: Bool, result: Bool) in
             // Upsert health metrics by date (mirrors DataStore.upsertHealthMetrics).
             var metricsChanged = false
             if !newMetrics.isEmpty {
@@ -367,15 +393,9 @@ final class HealthKitSync {
                 profileChanged = true
             }
 
-            return (persist: metricsChanged || profileChanged, result: (metricsChanged, profileChanged))
+            let changed = metricsChanged || profileChanged
+            return (persist: changed, result: changed)
         }
-
-        guard let (metricsChanged, profileChanged) = result else { return false }
-        // `.dataDidSync` is posted once by `syncAll` after the whole sequence.
-        if profileChanged {
-            NotificationCenter.default.post(name: .profileDidChange, object: nil)
-        }
-        return metricsChanged || profileChanged
     }
 }
 #endif

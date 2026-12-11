@@ -24,7 +24,11 @@ struct LifestyleView: View {
     @State private var education: EducationLevel? = nil
     @State private var incomeBracket: IncomeBracket? = nil
 
-    @State private var saved = false
+    @State private var originalProfile: HealthProfile?
+    @State private var isSaving = false
+    @State private var showProfileConflict = false
+    @State private var didSave = false
+    private var saved: Bool { didSave && !hasDraft }
     @State private var hasHealthKitSleep = false
     @State private var hasHealthKitExercise = false
     @State private var sleepStageBreakdown: SleepEngine.SleepStageBreakdown? = nil
@@ -41,7 +45,16 @@ struct LifestyleView: View {
             .readContainerWidth { containerWidth = $0 }
         }
         .background(Color.bg)
+        .disabled(originalProfile == nil || isSaving)
         .toast($toastMessage)
+        .alert("Profile changed while you were editing", isPresented: $showProfileConflict) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Reload Profile", role: .destructive) {
+                Task { await loadData(discardDraft: true) }
+            }
+        } message: {
+            Text("The same field changed in your saved profile. Reload to discard your edits and see the latest profile.")
+        }
         .task { await loadData() }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
             Task { await loadData() }
@@ -105,13 +118,15 @@ struct LifestyleView: View {
 
                 DatePicker(
                     "Birth Date",
-                    selection: $birthDate,
+                    selection: Binding(get: { birthDate }, set: { value in
+                        birthDate = value
+                        hasBirthDate = true
+                    }),
                     in: ...Date(),
                     displayedComponents: .date
                 )
                 .datePickerStyle(.compact)
                 .labelsHidden()
-                .onChange(of: birthDate) { _, _ in hasBirthDate = true }
             }
         }
         .padding()
@@ -152,7 +167,6 @@ struct LifestyleView: View {
                 }
                 .pickerStyle(.menu)
                 .onChange(of: countryCode) { _, new in
-                    saved = false
                     let prefix = (new ?? "").uppercased() + "-"
                     if regionCode?.hasPrefix(prefix) != true { regionCode = nil }
                     regionOptions = new.map { LocationEngine.regionsForPicker(countryCode: $0) } ?? []
@@ -166,17 +180,15 @@ struct LifestyleView: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    .onChange(of: regionCode) { _, _ in saved = false }
                 }
 
-                Toggle("Auto-detect from location", isOn: $useAutoDetect)
+                Toggle("Auto-detect from location", isOn: Binding(get: { useAutoDetect }, set: { on in
+                    useAutoDetect = on
+                    if on { Task { await triggerAutoDetect() } }
+                }))
                     .font(.caption)
                     .foregroundColor(.textSecondary)
                     .toggleStyle(.switch)
-                    .onChange(of: useAutoDetect) { _, on in
-                        saved = false
-                        if on { Task { await triggerAutoDetect() } }
-                    }
             }
 
             // Air quality
@@ -204,7 +216,6 @@ struct LifestyleView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: airQuality) { _, _ in saved = false }
 
                 if let aq = airQuality {
                     Text(aq.description)
@@ -268,7 +279,6 @@ struct LifestyleView: View {
         await locationService.detect()
         if let code = locationService.detectedCountryCode {
             countryCode = code
-            saved = false
         }
         if let region = locationService.detectedRegionCode {
             regionCode = region
@@ -280,7 +290,6 @@ struct LifestyleView: View {
             locationService.clearCoordinate()
             if let reading {
                 airQuality = reading.level
-                saved = false
                 showToast($toastMessage, message: "Air quality: \(reading.level.rawValue) (AQI \(reading.usAQI))")
             }
         }
@@ -536,18 +545,6 @@ struct LifestyleView: View {
         .buttonStyle(.borderedProminent)
         .tint(saved ? .success : .accentColor)
         .disabled(saved)
-        .onChange(of: smokingStatus) { _, _ in saved = false }
-        .onChange(of: exerciseMinutes) { _, _ in saved = false }
-        .onChange(of: sleepHours) { _, _ in saved = false }
-        .onChange(of: dietQuality) { _, _ in saved = false }
-        .onChange(of: stressLevel) { _, _ in saved = false }
-        .onChange(of: bmiText) { _, _ in saved = false }
-        .onChange(of: biologicalSex) { _, _ in saved = false }
-        .onChange(of: birthDate) { _, _ in saved = false }
-        .onChange(of: regionCode) { _, _ in saved = false }
-        .onChange(of: airQuality) { _, _ in saved = false }
-        .onChange(of: education) { _, _ in saved = false }
-        .onChange(of: incomeBracket) { _, _ in saved = false }
     }
 
     // MARK: - Impact Preview
@@ -756,7 +753,8 @@ struct LifestyleView: View {
     private var parsedBMI: Double? {
         let trimmed = bmiText.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
-        return Double(trimmed)
+        guard let value = Double(trimmed), value.isFinite else { return nil }
+        return value
     }
 
     private var exerciseColor: Color {
@@ -801,8 +799,10 @@ struct LifestyleView: View {
 
     // MARK: - Data Persistence
 
-    private func loadData() async {
+    private func loadData(discardDraft: Bool = false) async {
         let data = await DataStore.shared.getData()
+        guard discardDraft || (!hasDraft && !isSaving) else { return }
+        originalProfile = data.profile
         let profile = data.profile
         let lifestyle = profile.lifestyle
 
@@ -814,20 +814,17 @@ struct LifestyleView: View {
         // in the last 7 to consider HealthKit the source of truth.
         let last7 = Set((0..<7).map { DateFormatting.dateString(daysAgo: $0) })
         let exerciseDays = data.healthMetrics.filter { last7.contains($0.date) }.compactMap(\.exerciseMinutes)
-        hasHealthKitExercise = exerciseDays.count >= 3
+        let weeklyMinutes = Int(exactly: exerciseDays.reduce(0, +).rounded())
+        hasHealthKitExercise = exerciseDays.count >= 3 && weeklyMinutes != nil
 
-        if let sex = profile.biologicalSex {
-            biologicalSex = sex
-        }
-        if let dateStr = profile.birthDate,
-           let date = DeathClockEngine.dateFromString(dateStr) {
-            birthDate = date
-            hasBirthDate = true
-        }
+        biologicalSex = profile.biologicalSex
+        let storedDate = profile.birthDate.flatMap(DateFormatting.dateFromString)
+        hasBirthDate = storedDate != nil
+        birthDate = storedDate ?? Calendar.current.date(byAdding: .year, value: -30, to: Date()) ?? Date()
 
         smokingStatus = lifestyle.smokingStatus
-        if hasHealthKitExercise {
-            exerciseMinutes = Double(Int(exerciseDays.reduce(0, +).rounded()))
+        if hasHealthKitExercise, let weeklyMinutes {
+            exerciseMinutes = Double(weeklyMinutes)
         } else {
             exerciseMinutes = Double(lifestyle.exerciseMinutesPerWeek)
         }
@@ -838,59 +835,70 @@ struct LifestyleView: View {
         }
         dietQuality = lifestyle.dietQuality
         stressLevel = lifestyle.stressLevel
-        if let bmi = lifestyle.bmi {
-            bmiText = String(format: "%.1f", bmi)
-        }
+        bmiText = Self.displayBMI(profile)
+        let loc = profile.locationProfile
+        countryCode = loc?.countryCode
+        regionCode = loc?.regionCode
+        airQuality = loc?.airQuality
+        useAutoDetect = loc?.useAutoDetect ?? false
+        regionOptions = countryCode.map { LocationEngine.regionsForPicker(countryCode: $0) } ?? []
+        education = profile.socioeconomic?.education
+        incomeBracket = profile.socioeconomic?.incomeBracket
+    }
 
-        if let loc = profile.locationProfile {
-            countryCode = loc.countryCode
-            regionCode = loc.regionCode
-            airQuality = loc.airQuality
-            useAutoDetect = loc.useAutoDetect
-            regionOptions = loc.countryCode.map { LocationEngine.regionsForPicker(countryCode: $0) } ?? []
-        }
+    private static func displayBMI(_ profile: HealthProfile) -> String {
+        profile.lifestyle.bmi.map { String(format: "%.1f", $0) } ?? ""
+    }
 
-        if let ses = profile.socioeconomic {
-            education = ses.education
-            incomeBracket = ses.incomeBracket
+    private var hasDraft: Bool {
+        guard let originalProfile else { return false }
+        // Preserve even partially typed input that cannot be parsed yet.
+        return bmiText != Self.displayBMI(originalProfile) || draft(from: originalProfile) != originalProfile
+    }
+
+    private func draft(from original: HealthProfile) -> HealthProfile {
+        var profile = original
+        if hasBirthDate { profile.birthDate = DeathClockEngine.dateString(birthDate) }
+        profile.biologicalSex = biologicalSex
+        profile.lifestyle.smokingStatus = smokingStatus
+        profile.lifestyle.dietQuality = dietQuality
+        profile.lifestyle.stressLevel = stressLevel
+        // Read-only averages and a rounded BMI are presentation values only.
+        if !hasHealthKitExercise { profile.lifestyle.exerciseMinutesPerWeek = Int(exerciseMinutes) }
+        if !hasHealthKitSleep { profile.lifestyle.sleepHoursPerNight = sleepHours }
+        if bmiText != Self.displayBMI(original) { profile.lifestyle.bmi = parsedBMI }
+
+        let location = LocationProfile(countryCode: countryCode, regionCode: regionCode,
+                                       airQuality: airQuality, useAutoDetect: useAutoDetect)
+        if location != (original.locationProfile ?? LocationProfile()) {
+            profile.locationProfile = location
         }
+        let social = SocioeconomicProfile(education: education, incomeBracket: incomeBracket)
+        if social != (original.socioeconomic ?? SocioeconomicProfile()) {
+            profile.socioeconomic = social == SocioeconomicProfile() ? nil : social
+        }
+        return profile
     }
 
     private func saveData() async {
-        let lifestyle = LifestyleData(
-            smokingStatus: smokingStatus,
-            exerciseMinutesPerWeek: Int(exerciseMinutes),
-            sleepHoursPerNight: sleepHours,
-            dietQuality: dietQuality,
-            stressLevel: stressLevel,
-            bmi: parsedBMI
-        )
-
-        let birthDateStr: String? = hasBirthDate
-            ? DeathClockEngine.dateString(birthDate)
-            : nil
-
-        let locationProfile = LocationProfile(
-            countryCode: countryCode,
-            regionCode: regionCode,
-            airQuality: airQuality,
-            useAutoDetect: useAutoDetect
-        )
-
-        let socioeconomic: SocioeconomicProfile? = (education != nil || incomeBracket != nil)
-            ? SocioeconomicProfile(education: education, incomeBracket: incomeBracket)
-            : nil
-
-        // Load existing to preserve countdownMode, levTargetAge, and any future fields
-        var existingData = await DataStore.shared.getData()
-        existingData.profile.birthDate = birthDateStr
-        existingData.profile.biologicalSex = biologicalSex
-        existingData.profile.lifestyle = lifestyle
-        existingData.profile.locationProfile = locationProfile
-        existingData.profile.socioeconomic = socioeconomic
-        guard await DataStore.shared.updateProfile(existingData.profile) else { return }
-        saved = true
-        NotificationCenter.default.post(name: .profileDidChange, object: nil)
-        showToast($toastMessage, message: "Lifestyle profile saved")
+        guard let originalProfile, !isSaving else { return }
+        guard bmiText.trimmingCharacters(in: .whitespaces).isEmpty || parsedBMI != nil else {
+            showToast($toastMessage, message: "Enter a number for BMI or leave it blank.")
+            return
+        }
+        isSaving = true
+        defer { isSaving = false }
+        let draft = draft(from: originalProfile)
+        switch await DataStore.shared.saveProfile(draft, replacing: originalProfile) {
+        case .conflict:
+            showProfileConflict = true
+        case .refused:
+            showToast($toastMessage, message: "Couldn’t save your profile. Your edits are here to retry.")
+        case .saved:
+            await loadData(discardDraft: true)
+            didSave = true
+            NotificationCenter.default.post(name: .profileDidChange, object: nil)
+            showToast($toastMessage, message: "Lifestyle profile saved")
+        }
     }
 }

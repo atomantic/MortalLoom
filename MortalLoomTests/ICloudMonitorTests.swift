@@ -39,10 +39,10 @@ final class ICloudMonitorTests: XCTestCase {
         // revision comparator; the next is the only external notification.
         // Neither a second notification nor app foregrounding is required.
         var reads = 0
-        let monitor = ICloudMonitor(debounceInterval: 0.01) {
+        let monitor = ICloudMonitor(debounceInterval: 0.01, reload: {
             reads += 1
             return reads == 2
-        }
+        })
         defer { monitor.stop() }
         await monitor.syncNow()
         let didSync = expectation(forNotification: .dataDidSync, object: nil)
@@ -55,6 +55,51 @@ final class ICloudMonitorTests: XCTestCase {
         await ICloudMonitor.shared.syncNow()
         XCTAssertFalse(ICloudMonitor.shared.isSyncing,
                        "syncNow must clear isSyncing once the reload attempt finishes")
+    }
+
+    private var accountAvailable = true
+
+    func testIdentityResetRechecksAvailabilityAndRestartsMonitoring() async {
+        let signedIn = XCTestExpectation(description: "initial availability")
+        let signedOut = XCTestExpectation(description: "account change")
+        let monitor = ICloudMonitor(debounceInterval: 0.01, availability: {
+            (self.accountAvailable ? signedIn : signedOut).fulfill()
+            return self.accountAvailable
+        }, reload: { false })
+        defer { monitor.stop() }
+        monitor.start()
+        await fulfillment(of: [signedIn], timeout: 2)
+        XCTAssertTrue(monitor.isICloud)
+
+        accountAvailable = false
+        NotificationCenter.default.post(name: .cloudIdentityDidReset, object: nil)
+        await fulfillment(of: [signedOut], timeout: 2)
+        XCTAssertTrue(monitor.isMonitoring)
+        XCTAssertFalse(monitor.isICloud)
+
+        monitor.stop()
+        NotificationCenter.default.post(name: .cloudIdentityDidReset, object: nil)
+        XCTAssertFalse(monitor.isMonitoring)
+    }
+
+    func testStopIgnoresLateAvailabilityResult() async {
+        let started = XCTestExpectation(description: "availability check began")
+        let returned = XCTestExpectation(description: "availability check returned")
+        var pending: [CheckedContinuation<Bool, Never>] = []
+        let monitor = ICloudMonitor(availability: {
+            let value: Bool = await withCheckedContinuation { continuation in
+                pending.append(continuation)
+                started.fulfill()
+            }
+            returned.fulfill()
+            return value
+        }, reload: { false })
+        monitor.start()
+        await fulfillment(of: [started], timeout: 2)
+        monitor.stop()
+        for continuation in pending { continuation.resume(returning: true) }
+        await fulfillment(of: [returned], timeout: 2)
+        XCTAssertFalse(monitor.isICloud)
     }
 
     func testStartIsIdempotentAndStopResets() {

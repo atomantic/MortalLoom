@@ -74,6 +74,8 @@ xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
 
 ### Deploy to TestFlight
 
+Before release, run the [two-device iCloud smoke test](docs/icloud-smoke-test.md) with synthetic data on signed iPhone and Mac builds.
+
 ```bash
 ./deploy.sh              # all platforms (iOS + macOS), same as --all
 ./deploy.sh --ios        # iOS only

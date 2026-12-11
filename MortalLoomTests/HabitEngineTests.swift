@@ -46,6 +46,13 @@ final class HabitEngineTests: XCTestCase {
 
     // MARK: - completionsInPeriod
 
+    func testOversizedCompletionCountsDoNotOverflowDailyOrWeeklyTotals() {
+        let h = habit(period: .weekly, completions: [
+            completion(daysAgo(0), count: .max), completion(daysAgo(0)), completion(daysAgo(1))
+        ])
+        XCTAssertEqual(HabitEngine.completionsInPeriod(h, containing: now), .max)
+    }
+
     func testCompletionsInPeriod_dailySumsSameDayCounts() {
         let h = habit(completions: [
             completion(daysAgo(0), count: 1),
@@ -70,6 +77,17 @@ final class HabitEngineTests: XCTestCase {
     func testCurrentStreak_dailyConsecutivePeriods() {
         let h = habit(completions: (0..<3).map { completion(daysAgo($0)) })
         XCTAssertEqual(HabitEngine.currentStreak(h, now: now), 3)
+    }
+
+    func testCurrentStreakContinuesBeyondOneYear() {
+        let h = habit(completions: (0..<400).map { completion(daysAgo($0)) })
+        XCTAssertEqual(HabitEngine.currentStreak(h, now: now), 400)
+    }
+
+    func testCurrentStreakRejectsNonPositiveTargetFromImportedHistory() {
+        var h = habit(completions: [completion(daysAgo(0))])
+        h.cadence.target = 0
+        XCTAssertEqual(HabitEngine.currentStreak(h, now: now), 0)
     }
 
     func testCurrentStreak_dailyBreaksOnGap() {
@@ -122,6 +140,20 @@ final class HabitEngineTests: XCTestCase {
         }
         let h = habit(period: .weekly, target: 2, completions: comps)
         XCTAssertEqual(HabitEngine.targetHitRate(h, windowDays: 28, now: now), 100, accuracy: 0.0001)
+    }
+
+    func testWeeklyHitRateUsesExactlyFourPeriodsIn28Days() {
+        let h = habit(period: .weekly, target: 2, completions: [
+            completion(daysAgo(0)), completion(daysAgo(1)),
+            completion(daysAgo(7), count: 2), completion(daysAgo(21), count: 2)
+        ])
+        XCTAssertEqual(HabitEngine.targetHitRate(h, windowDays: 28, now: now), 75, accuracy: 0.0001)
+        XCTAssertEqual(HabitEngine.targetHitRate(h, windowDays: 29, now: now), 60, accuracy: 0.0001)
+    }
+
+    func testWeeklyHitRateExcludesThePreviousWeekInSevenDays() {
+        let h = habit(period: .weekly, completions: [completion(daysAgo(7))])
+        XCTAssertEqual(HabitEngine.targetHitRate(h, windowDays: 7, now: now), 0)
     }
 
     func testTargetHitRate_weeklyNoPeriodsHit() {

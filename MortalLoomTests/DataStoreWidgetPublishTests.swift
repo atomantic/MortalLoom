@@ -43,11 +43,12 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
                                               ofItemAtPath: cloud.path)
         let before = rec.all.count
-        _ = await store.reloadIfNeeded()
+        let changed = await store.reloadIfNeeded()
+        XCTAssertTrue(changed)
         let data = await store.getData()
-        if data.goals.first?.title == "C" {
-            XCTAssertGreaterThan(rec.all.count, before, "remote install must publish")
-        }
+        XCTAssertEqual(data.goals.first?.title, "C")
+        XCTAssertEqual(rec.all.count, before + 1, "remote install must publish exactly once")
+        XCTAssertEqual(rec.all.last, ["C"])
     }
 
     func testNothingPublishedWhileRecoveryIsNeeded() async throws {

@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import StoreKit
 #if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
@@ -16,6 +17,8 @@ struct SettingsView: View {
     @State private var showImporter = false
     @State private var exportDocument: MortalLoomExportDocument? = nil
     @State private var showSyncRecoveryCopies = false
+    @State private var syncStatus: DataStore.DocumentSyncStatus?
+    @State private var syncStatusRequest = 0
     @State private var exportFilename: String = "MortalLoom.json"
     @State private var isPreparingExport = false
     @State private var exportMessage: String? = nil
@@ -33,6 +36,7 @@ struct SettingsView: View {
     @State private var restoreSuccess = false
     @State private var importSuccess = false
 
+    @State private var countdownSaveFailed = false
     @State private var countdownMode: CountdownMode = .standard
     @State private var levTargetAge: Double = 120
     @State private var levTargetAgeText: String = "120"
@@ -541,25 +545,19 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundColor(.textSecondary)
 
-            Picker("Countdown Mode", selection: $countdownMode) {
+            Picker("Countdown Mode", selection: Binding(get: { countdownMode }, set: setCountdownMode)) {
                 ForEach(CountdownMode.allCases, id: \.self) { mode in
                     Text(mode.pickerLabel).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
-            .onChange(of: countdownMode) { _, newMode in
-                Task {
-                    await DataStore.shared.updateCountdownMode(newMode)
-                    NotificationCenter.default.post(name: .profileDidChange, object: nil)
-                }
-            }
 
             if countdownMode == .lev {
                 HStack {
                     Text("LEV target lifespan")
                         .font(.subheadline)
                     Spacer()
-                    Stepper(value: $levTargetAge, in: 100...500, step: 5) {
+                    Stepper(value: Binding(get: { levTargetAge }, set: setLEVAge), in: 100...500, step: 5) {
                         HStack(spacing: 4) {
                             TextField("", text: $levTargetAgeText)
                                 .textFieldStyle(.plain)
@@ -581,18 +579,13 @@ struct SettingsView: View {
                                 .foregroundColor(.textPrimary)
                         }
                     }
-                    .onChange(of: levTargetAge) { oldAge, newAge in
-                        guard newAge != oldAge else { return }
-                        levTargetAgeText = "\(Int(newAge))"
-                        Task {
-                            await DataStore.shared.mutate { data in
-                                data.profile.levTargetAge = newAge
-                                return (true, ())
-                            }
-                            NotificationCenter.default.post(name: .profileDidChange, object: nil)
-                        }
-                    }
                 }
+            }
+
+            if countdownSaveFailed {
+                Label("Couldn’t save the countdown setting. Please try again.", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundColor(.warning)
             }
 
             HStack(spacing: 8) {
@@ -620,14 +613,44 @@ struct SettingsView: View {
         let data = await DataStore.shared.getData()
         countdownMode = data.profile.countdownMode
         levTargetAge = data.profile.levTargetAge
-        levTargetAgeText = "\(Int(data.profile.levTargetAge))"
+        if !levAgeFieldFocused { levTargetAgeText = "\(Int(levTargetAge))" }
+    }
+
+    // Only user-initiated changes write to the store. Loading a profile
+    // after a sync must never echo the received values back to iCloud.
+    private func setCountdownMode(_ mode: CountdownMode) {
+        guard mode != countdownMode else { return }
+        countdownMode = mode
+        Task {
+            await finishCountdownSave(DataStore.shared.updateCountdownMode(mode))
+        }
+    }
+
+    private func setLEVAge(_ age: Double) {
+        levTargetAgeText = "\(Int(age))"
+        guard age != levTargetAge else { return }
+        levTargetAge = age
+        Task {
+            let saved = await DataStore.shared.mutate { data in
+                data.profile.levTargetAge = age
+                return (true, true)
+            }
+            await finishCountdownSave(saved == true)
+        }
+    }
+
+    private func finishCountdownSave(_ saved: Bool) async {
+        countdownSaveFailed = !saved
+        if saved {
+            NotificationCenter.default.post(name: .profileDidChange, object: nil)
+        } else {
+            await loadCountdownMode()
+        }
     }
 
     private func commitLEVAge() {
         let parsed = Double(levTargetAgeText.trimmingCharacters(in: .whitespaces)) ?? levTargetAge
-        let clamped = min(max(parsed, 100), 500)
-        levTargetAgeText = "\(Int(clamped))"  // always correct display (handles out-of-range input)
-        levTargetAge = clamped                 // triggers save via onChange if value actually changed
+        setLEVAge(parsed.isFinite ? min(max(parsed.rounded(), 100), 500) : levTargetAge)
     }
 
     // MARK: - Apple Health
@@ -685,6 +708,26 @@ struct SettingsView: View {
 
     // MARK: - iCloud Sync
 
+    private var syncDescription: String {
+        switch syncStatus {
+        case nil: "Checking iCloud…"
+        case .localOnly: "Local storage only"
+        case .noCloudCopy: "No iCloud document verified yet"
+        case .waitingForDownload: "Waiting for the iCloud document to download"
+        case .pendingUpload: "Local changes waiting for iCloud upload"
+        case .recoveryRequired: "Recovery required before syncing"
+        case .verified(let revision): "Revision \(revision) was last verified on this device."
+        }
+    }
+
+    private var syncEvents: Publishers.MergeMany<NotificationCenter.Publisher> {
+        let names: [Notification.Name] = [
+            .dataDidSync, .profileDidChange, .cloudIdentityDidReset,
+            .iCloudWriteDeferred, .iCloudWriteUnavailable, .dataStoreNeedsRecovery
+        ]
+        return Publishers.MergeMany(names.map { NotificationCenter.default.publisher(for: $0) })
+    }
+
     @ViewBuilder
     private var iCloudSyncSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -694,21 +737,27 @@ struct SettingsView: View {
                 Image(systemName: ICloudMonitor.shared.isICloud ? "icloud.fill" : "icloud.slash")
                     .font(.title2)
                     .foregroundColor(ICloudMonitor.shared.isICloud ? .accentColor : .textMuted)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("iCloud")
                         .font(.subheadline).fontWeight(.medium)
                         .foregroundColor(.textPrimary)
-                    Text(ICloudMonitor.shared.isICloud ? "Syncing across devices" : "Not available — sign in to iCloud in Settings")
+                    Text(syncDescription)
                         .font(.caption)
-                        .foregroundColor(ICloudMonitor.shared.isICloud ? .success : .textMuted)
+                        .foregroundColor(.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .accessibilityElement(children: .combine)
 
                 Spacer()
 
                 if ICloudMonitor.shared.isICloud {
                     Button {
-                        Task { await ICloudMonitor.shared.syncNow() }
+                        Task {
+                            await ICloudMonitor.shared.syncNow()
+                            syncStatusRequest += 1
+                        }
                     } label: {
                         if ICloudMonitor.shared.isSyncing {
                             ProgressView().controlSize(.small)
@@ -725,6 +774,14 @@ struct SettingsView: View {
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardStyle()
+        .task(id: syncStatusRequest) {
+            let status = await DataStore.shared.documentSyncStatus()
+            if !Task.isCancelled { syncStatus = status }
+        }
+        .onReceive(syncEvents) { _ in syncStatusRequest += 1 }
+        .onChange(of: ICloudMonitor.shared.isSyncing) { _, syncing in
+            if !syncing { syncStatusRequest += 1 }
+        }
     }
 
     // MARK: - Data Export
@@ -1131,7 +1188,6 @@ struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             Button {
-                UserDefaults.standard.set(false, forKey: AppConstants.hasCompletedOnboardingKey)
                 NotificationCenter.default.post(name: .showOnboarding, object: nil)
             } label: {
                 HStack {
@@ -1344,6 +1400,7 @@ struct SettingsView: View {
 
             Task {
                 let success = await DataStore.shared.importData(from: data)
+                if success { NotificationCenter.default.post(name: .dataDidSync, object: nil) }
                 importSuccess = success
                 importMessage = success
                     ? "Data imported successfully."
@@ -1365,6 +1422,7 @@ struct SettingsView: View {
         }
         exportDocument = nil
         importMessage = nil
+        NotificationCenter.default.post(name: .dataDidSync, object: nil)
         UserDefaults.standard.set(false, forKey: AppConstants.hasCompletedOnboardingKey)
         NotificationCenter.default.post(name: .showOnboarding, object: nil)
     }

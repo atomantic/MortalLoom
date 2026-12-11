@@ -4,6 +4,11 @@ struct OnboardingView: View {
     @Binding var isPresented: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var currentStep = 0
+    @State private var originalProfile: HealthProfile?
+    @State private var originalApex: Goal?
+    @State private var isSaving = false
+    @State private var saveRefused = false
+    @State private var showProfileConflict = false
     @State private var birthDate = Calendar.current.date(byAdding: .year, value: -30, to: Date()) ?? Date()
     @State private var biologicalSex: BiologicalSex?
     @State private var smokingStatus: SmokingStatus = .never
@@ -61,6 +66,23 @@ struct OnboardingView: View {
                 .padding(.bottom, 16)
         }
         .background(Color.bg)
+        .disabled(originalProfile == nil || isSaving)
+        .interactiveDismissDisabled(isSaving)
+        .saveRefusedNotice(saveRefused)
+        .task {
+            if originalProfile == nil { await loadProfile() }
+        }
+        .alert("Profile changed on another device", isPresented: $showProfileConflict) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Reload Profile", role: .destructive) {
+                Task {
+                    await loadProfile()
+                    currentStep = 2
+                }
+            }
+        } message: {
+            Text("Reload to replace your profile and North Star answers with the latest values. Your reflection will stay here.")
+        }
         #if os(macOS)
         .frame(minWidth: 600, minHeight: 700)
         #endif
@@ -1135,21 +1157,37 @@ struct OnboardingView: View {
         }
     }
 
+    private func loadProfile() async {
+        let data = await DataStore.shared.getData()
+        let profile = data.profile
+        let apex = data.goals.activeApex
+        originalApex = apex
+        apexGoalTitle = apex?.title ?? ""
+        apexGoalNotes = apex?.notes ?? ""
+        apexGoalCategory = apex?.category
+        originalProfile = profile
+        birthDate = profile.birthDate.flatMap(DateFormatting.dateFromString)
+            ?? Calendar.current.date(byAdding: .year, value: -30, to: Date()) ?? Date()
+        biologicalSex = profile.biologicalSex
+        smokingStatus = profile.lifestyle.smokingStatus
+        exerciseMinutes = Double(profile.lifestyle.exerciseMinutesPerWeek)
+        sleepHours = profile.lifestyle.sleepHoursPerNight
+        dietQuality = profile.lifestyle.dietQuality
+        stressLevel = profile.lifestyle.stressLevel
+    }
+
     private func saveAndDismiss() {
-        let birthDateStr = DateFormatting.dateString(birthDate)
-        let lifestyle = LifestyleData(
-            smokingStatus: smokingStatus,
-            exerciseMinutesPerWeek: Int(exerciseMinutes),
-            sleepHoursPerNight: sleepHours,
-            dietQuality: dietQuality,
-            stressLevel: stressLevel,
-            bmi: nil
-        )
-        let profile = HealthProfile(
-            birthDate: birthDateStr,
-            biologicalSex: biologicalSex,
-            lifestyle: lifestyle
-        )
+        guard let originalProfile, !isSaving else { return }
+        isSaving = true
+        saveRefused = false
+        var profile = originalProfile
+        profile.birthDate = DateFormatting.dateString(birthDate)
+        profile.biologicalSex = biologicalSex
+        profile.lifestyle.smokingStatus = smokingStatus
+        profile.lifestyle.exerciseMinutesPerWeek = Int(exerciseMinutes)
+        profile.lifestyle.sleepHoursPerNight = sleepHours
+        profile.lifestyle.dietQuality = dietQuality
+        profile.lifestyle.stressLevel = stressLevel
 
         let trimmedTitle = apexGoalTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         // Apex goals are lifetime purposes: no targetDate, lifetime horizon.
@@ -1157,9 +1195,8 @@ struct OnboardingView: View {
         // Reflections journal has content from day one.
         var apexGoal: Goal? = nil
         if !trimmedTitle.isEmpty {
-            var g = Goal(
+            var g = originalApex ?? Goal(
                 title: trimmedTitle,
-                notes: apexGoalNotes.trimmingCharacters(in: .whitespacesAndNewlines),
                 targetDate: nil,
                 checkInIntervalDays: 14,
                 status: .active,
@@ -1168,6 +1205,9 @@ struct OnboardingView: View {
                 category: apexGoalCategory,
                 goalType: .apex
             )
+            g.title = trimmedTitle
+            g.notes = apexGoalNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            g.category = apexGoalCategory
             let trimmedReflection = firstReflectionAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
             // Seed the reflections journal if the user typed an answer.
             // The rating defaults to 5 (neutral "Mixed") so even users who
@@ -1185,15 +1225,21 @@ struct OnboardingView: View {
             apexGoal = g
         }
 
-        // Turn on the weekly review reminder by default — the entire goal
-        // alignment loop hinges on it, and users who missed onboarding
-        // notifications would otherwise never see a review prompt.
-        UserDefaults.standard.set(true, forKey: NotificationService.weeklyReviewEnabledKey)
-
         Task { @MainActor in
-            await DataStore.shared.updateProfile(profile)
-            if let apexGoal {
-                await DataStore.shared.addGoal(apexGoal)
+            defer { isSaving = false }
+            switch await DataStore.shared.saveProfile(profile, replacing: originalProfile, adding: apexGoal, replacingApex: originalApex) {
+            case .conflict:
+                showProfileConflict = true
+                return
+            case .refused:
+                saveRefused = true
+                return
+            case .saved:
+                break
+            }
+            // Respect an explicit opt-out when the wizard is run again.
+            if UserDefaults.standard.object(forKey: NotificationService.weeklyReviewEnabledKey) == nil {
+                UserDefaults.standard.set(true, forKey: NotificationService.weeklyReviewEnabledKey)
             }
             UserDefaults.standard.set(true, forKey: AppConstants.hasCompletedOnboardingKey)
             NotificationCenter.default.post(name: .profileDidChange, object: nil)

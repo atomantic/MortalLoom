@@ -1,0 +1,32 @@
+# Two-device iCloud release smoke test
+
+Run manually before release. Pull request CI uses local fixtures and cannot verify real iCloud delivery.
+
+## Prepare
+
+- Use matching signed builds on a test iPhone and Mac in the same iCloud environment. Start with clean app sandboxes, iCloud Drive enabled and an empty test Apple Account **A** on both devices. Reserve another empty test account **B** for the isolation check.
+- Use a disposable Mac login. Never switch personal accounts. Decline Apple Health access and use fictional answers. Omit `-sample-data` and `-fresh-start` because both bypass iCloud.
+- Store exports privately outside iCloud Drive. **Import JSON** and **Restore from File…** replace the active store. Stop if unexpected data appears.
+
+Time automatic delivery from save or reconnect until the other device reflects the change. If stalled, record the delay before trying **Settings → iCloud Sync → Sync with iCloud** (cloud arrows) or **Check Again** on the waiting screen. A locally verified revision alone cannot confirm delivery.
+
+## Run in order
+
+After each transfer, compare **Goals**, **Reflections** and fresh JSON exports on both devices. Check expected counts, titles, notes, stable IDs, one original reflection and both markers once added. Ignore JSON key order.
+
+- [ ] **First upload.** With the Mac app closed, finish iPhone setup with North Star `QA Star` and first reflection `QA Seed`. Open the Mac app. Verify both arrived without repeating setup.
+- [ ] **Unknown fields.** On Mac use **Settings → Data Export → Save Export…**. In a copy add `"qaRun": "release"` at the root and `"qaTag": "star"` inside the sole goal. Keep the ID and check-in. Use **Settings → Data Import → Import JSON** on the copy. Confirm both markers in the phone export.
+- [ ] **Offline save.** Disconnect phone Wi-Fi and cellular. Under **Goals**, select the North Star, change **Notes** to `QA Offline` and save. Check locally, reconnect and verify the Mac receives the note without another edit. If refused, verify the draft remains, reconnect and retry. Mark offline delivery blocked in that case.
+- [ ] **Foreground catch-up.** Background the phone. Add a standard goal `QA Mac` via **Goals → +** on Mac. Foreground the phone. Expect one new goal without relaunching.
+- [ ] **Disjoint edits.** Open the North Star editor on both devices. Enter notes `QA Merge` on Mac. Keep the draft open. Rename the goal `QA Shared` on the phone and save. Allow time for delivery, then save the Mac draft. Expect both changes together.
+- [ ] **Same-field conflict.** Repeat with two titles. Save `QA Phone` on the phone first. Allow delivery, then try saving `QA Conflict` on Mac. A silent overwrite fails. If refused, verify the draft remains, cancel and confirm `QA Phone`. If recovery opens, inspect **Browse Recovery Copies…** and choose **Use Current iCloud Copy…** only if the reviewed copy matches the phone. Stop if unresolved.
+- [ ] **Recovery.** Add a third goal `QA Third`. Verify three goals on both devices and keep a Mac export. Quit the Mac app. On the phone delete both standard goals, then the North Star, via each editor’s **Delete Goal**. Allow upload to finish. Reopen on Mac. The drop from three goals to zero should pause edits at **Can’t open your data**. Inspect **Browse Recovery Copies…**. Use **Restore from File… → Choose Backup…** with the three-goal export. Verify all three goals and markers on both devices after relaunch.
+- [ ] **Account isolation.** Quit the Mac app and switch the disposable login to **B**, retaining the app sandbox. Reopen and expect a different-account warning with writes blocked. Avoid restore and import. Return to **A** and verify the original dataset. Check **B** from a clean test login for unintended uploads.
+
+## Record results
+
+Record build, iOS and macOS versions, date and network conditions. Use one row per check. Mark untested paths **Blocked**. Exclude exports, identifiers, tokens and screenshots.
+
+| Check | Pass / Fail / Blocked | Automatic delivery (s) | Manual retry outcome | UI and export differences |
+| --- | --- | --- | --- | --- |
+| | | | | |

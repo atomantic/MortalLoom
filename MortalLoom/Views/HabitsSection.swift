@@ -120,6 +120,8 @@ struct HabitsSection: View {
     @State private var confirmDelete: Habit?
     @State private var apexGoal: Goal?
     @State private var showDailyNudge = false
+    @State private var savingNudge = false
+    @State private var showSaveFailure = false
     /// Rate-limits the daily nudge to once per calendar day. The stored
     /// value is a `YYYY-MM-DD` string so it auto-resets at midnight without
     /// any explicit clearing.
@@ -183,8 +185,7 @@ struct HabitsSection: View {
             Button("Delete", role: .destructive) {
                 if let h = confirmDelete {
                     Task {
-                        await DataStore.shared.removeHabit(id: h.id)
-                        await loadData()
+                        await refreshAfterSave(DataStore.shared.removeHabit(id: h.id))
                     }
                 }
                 confirmDelete = nil
@@ -192,6 +193,11 @@ struct HabitsSection: View {
             Button("Cancel", role: .cancel) { confirmDelete = nil }
         } message: {
             Text("This removes the habit and all its completions.")
+        }
+        .alert("Couldn’t save this change", isPresented: $showSaveFailure) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check the latest habit and try again after syncing.")
         }
         .toast($toastMessage)
         .overlay(alignment: .bottom) {
@@ -201,6 +207,7 @@ struct HabitsSection: View {
                     onRate: { logNudgeReflection(apex: apex, rating: $0) },
                     onDismiss: dismissNudge
                 )
+                .disabled(savingNudge)
                 .padding(.horizontal)
                 .padding(.bottom, 12)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -235,6 +242,8 @@ struct HabitsSection: View {
     }
 
     private func logNudgeReflection(apex: Goal, rating: Int) {
+        guard !savingNudge else { return }
+        savingNudge = true
         var updated = apex
         updated.checkIns.append(GoalCheckIn(
             progressPct: 0,
@@ -243,10 +252,10 @@ struct HabitsSection: View {
             promptAnswered: ReflectionPrompts.dailyNudge
         ))
         Task {
-            await DataStore.shared.updateGoal(updated, replacing: apex)
-            await loadData()
+            defer { savingNudge = false }
+            guard await refreshAfterSave(DataStore.shared.updateGoal(updated, replacing: apex)) else { return }
+            dismissNudge()
         }
-        dismissNudge()
     }
 
     private func dismissNudge() {
@@ -483,18 +492,23 @@ struct HabitsSection: View {
 
     // MARK: Actions
 
+    @discardableResult
+    private func refreshAfterSave(_ saved: Bool) async -> Bool {
+        await loadData()
+        if !saved { showSaveFailure = true }
+        return saved
+    }
+
     private func undoLastCompletion(_ habit: Habit, completion: HabitCompletion) {
         Task {
-            await DataStore.shared.removeHabitCompletion(habitId: habit.id, completionId: completion.id)
-            await loadData()
+            await refreshAfterSave(DataStore.shared.removeHabitCompletion(habitId: habit.id, completionId: completion.id))
         }
     }
 
     private func logCompletion(_ habit: Habit, on day: Date) {
         let completion = HabitCompletion(date: DateFormatting.dateString(day), count: 1, note: "")
         Task {
-            await DataStore.shared.logHabitCompletion(habitId: habit.id, completion: completion)
-            await loadData()
+            await refreshAfterSave(DataStore.shared.logHabitCompletion(habitId: habit.id, completion: completion))
         }
     }
 
@@ -507,8 +521,8 @@ struct HabitsSection: View {
         let todayStr = DateFormatting.todayString()
         let completion = HabitCompletion(date: todayStr, count: 1, note: "")
         Task {
-            await DataStore.shared.logHabitCompletion(habitId: habit.id, completion: completion)
-            await loadData()
+            let saved = await DataStore.shared.logHabitCompletion(habitId: habit.id, completion: completion)
+            guard await refreshAfterSave(saved) else { return }
             await MainActor.run {
                 // Shared toast (Theme.swift) auto-clears and shows a
                 // checkmark icon, so the message is just the habit name.

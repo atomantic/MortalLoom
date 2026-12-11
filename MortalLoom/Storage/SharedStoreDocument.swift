@@ -189,7 +189,18 @@ enum SharedStoreDocument: Codable, Equatable {
             let order = localOrder != baseOrder && cloudOrder == baseOrder
                 ? li.order + ri.order.filter { li.rows[$0] == nil }
                 : ri.order + li.order.filter { ri.rows[$0] == nil }
-            let merged = try order.compactMap { try mergeValue(bi.rows[$0], li.rows[$0], ri.rows[$0], key: nil) }
+            let merged = try order.compactMap { id -> Self? in
+                var localRow = li.rows[id]
+                // Two devices can independently create a sample for the same
+                // day. The date identifies it, so retain the published UUID
+                // while still checking every measurement for conflicts.
+                if key == "healthMetrics", bi.rows[id] == nil,
+                   var fields = localRow?.fields, let remoteID = ri.rows[id]?.fields?["id"] {
+                    fields["id"] = remoteID
+                    localRow = .object(fields)
+                }
+                return try mergeValue(bi.rows[id], localRow, ri.rows[id], key: nil)
+            }
             // A goal's latest check-in is consumed via .last, not just a set.
             if key == "checkIns" {
                 return .array(merged.enumerated().sorted { lhs, rhs in

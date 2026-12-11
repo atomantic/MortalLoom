@@ -462,7 +462,6 @@ struct ContentView: View {
         // finished last clobber the other's mutations, silently dropping
         // ~half the synced data each launch (issue #28).
         await HealthKitSync.shared.syncAll(throttled: throttled)
-        appLogger.info("✅ HealthKit sync complete")
     }
 
     private var iOSContent: some View {

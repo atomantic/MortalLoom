@@ -34,23 +34,42 @@ enum HabitEngine {
         containing date: Date,
         calendar: Calendar = .current
     ) -> Int {
-        switch habit.cadence.period {
-        case .daily:
-            let dateStr = DateFormatting.dateString(date)
-            return habit.completions
-                .filter { $0.date == dateStr }
-                .reduce(0) { $0 + $1.count }
-        case .weekly:
-            let weekStart = startOfWeek(date, calendar: calendar)
-            guard let weekEnd = calendar.date(byAdding: .day, value: 7, to: weekStart) else {
-                return 0
+        PeriodCounts(habit, now: date, calendar: calendar).count(periodsAgo: 0)
+    }
+
+    /// Index each completion once. Each period then needs at most seven
+    /// lookups, even when the habit has years of history.
+    private struct PeriodCounts {
+        let daysPerPeriod: Int
+        private let firstDay: Date
+        private let calendar: Calendar
+        private let byDay: [String: Int]
+
+        init(_ habit: Habit, now: Date, calendar: Calendar) {
+            self.calendar = calendar
+            let weekly = habit.cadence.period == .weekly
+            daysPerPeriod = weekly ? 7 : 1
+            firstDay = weekly ? HabitEngine.startOfWeek(now, calendar: calendar) : now
+            byDay = habit.completions.reduce(into: [:]) { counts, completion in
+                let previous = counts[completion.date, default: 0]
+                counts[completion.date] = Self.add(previous, completion.count)
             }
-            return habit.completions
-                .compactMap { c -> Int? in
-                    guard let d = DateFormatting.dateFromString(c.date) else { return nil }
-                    return (d >= weekStart && d < weekEnd) ? c.count : nil
-                }
-                .reduce(0, +)
+        }
+
+        // Decoded counts can bypass HabitCompletion's positive initializer.
+        // Keep even an oversized imported count from trapping the whole view.
+        private static func add(_ total: Int, _ count: Int) -> Int {
+            total + min(max(count, 0), Int.max - total)
+        }
+
+        func count(periodsAgo: Int) -> Int {
+            var total = 0
+            for day in 0..<daysPerPeriod {
+                let offset = day - periodsAgo * daysPerPeriod
+                guard let date = calendar.date(byAdding: .day, value: offset, to: firstDay) else { continue }
+                total = Self.add(total, byDay[DateFormatting.dateString(date), default: 0])
+            }
+            return total
         }
     }
 
@@ -98,38 +117,14 @@ enum HabitEngine {
         calendar: Calendar = .current
     ) -> Int {
         let target = habit.cadence.target
+        guard target > 0 else { return 0 }
+        let counts = PeriodCounts(habit, now: now, calendar: calendar)
+        // Each hit requires at least one completion in a distinct period.
         var streak = 0
-        var cursor = now
-        let maxLookback = 365 // hard cap to keep the loop bounded
-
-        for _ in 0..<maxLookback {
-            let count = completionsInPeriod(habit, containing: cursor, calendar: calendar)
-            if count >= target {
-                streak += 1
-                // Step back one period
-                guard let previous = steppedBackPeriod(
-                    from: cursor, period: habit.cadence.period, calendar: calendar
-                ) else { break }
-                cursor = previous
-            } else {
-                break
-            }
+        while streak < habit.completions.count && counts.count(periodsAgo: streak) >= target {
+            streak += 1
         }
         return streak
-    }
-
-    /// Move the cursor back by one period (1 day or 7 days).
-    private static func steppedBackPeriod(
-        from date: Date,
-        period: HabitCadencePeriod,
-        calendar: Calendar
-    ) -> Date? {
-        switch period {
-        case .daily:
-            return calendar.date(byAdding: .day, value: -1, to: date)
-        case .weekly:
-            return calendar.date(byAdding: .day, value: -7, to: date)
-        }
     }
 
     // MARK: Target-hit rate
@@ -138,8 +133,8 @@ enum HabitEngine {
     /// Returns 0.0–100.0. Used as the habit's alignment contribution.
     ///
     /// Example: a daily habit (target 1) over 14 days with 10 hits → ~71%.
-    /// A 3×/week habit over 28 days = 4 weeks × target 3 = 12 expected; if
-    /// the user completed 9, the rate is 75%.
+    /// A weekly habit that hits its target in 3 of 4 weeks scores 75% over
+    /// 28 days. A partial week in the requested window counts as one period.
     static func targetHitRate(
         _ habit: Habit,
         windowDays: Int = 30,
@@ -150,33 +145,13 @@ enum HabitEngine {
         let target = habit.cadence.target
         guard target > 0 else { return 0 }
 
-        switch habit.cadence.period {
-        case .daily:
-            var hit = 0
-            var total = 0
-            for offset in 0..<windowDays {
-                guard let day = calendar.date(byAdding: .day, value: -offset, to: now) else { continue }
-                let count = completionsInPeriod(habit, containing: day, calendar: calendar)
-                total += 1
-                if count >= target { hit += 1 }
-            }
-            return total > 0 ? (Double(hit) / Double(total)) * 100 : 0
-
-        case .weekly:
-            var hit = 0
-            var total = 0
-            // Walk week-by-week back from the current week
-            var weekCursor = now
-            let minDate = calendar.date(byAdding: .day, value: -windowDays, to: now) ?? now
-            while weekCursor >= minDate {
-                let count = completionsInPeriod(habit, containing: weekCursor, calendar: calendar)
-                total += 1
-                if count >= target { hit += 1 }
-                guard let previous = calendar.date(byAdding: .day, value: -7, to: weekCursor) else { break }
-                weekCursor = previous
-            }
-            return total > 0 ? (Double(hit) / Double(total)) * 100 : 0
+        let counts = PeriodCounts(habit, now: now, calendar: calendar)
+        let periods = 1 + (windowDays - 1) / counts.daysPerPeriod
+        var hits = 0
+        for offset in 0..<periods where counts.count(periodsAgo: offset) >= target {
+            hits += 1
         }
+        return Double(hits) / Double(periods) * 100
     }
 
     // MARK: Alignment contribution
@@ -209,24 +184,7 @@ enum HabitEngine {
         guard habit.isActive, consecutiveMisses > 0 else { return false }
         let target = habit.cadence.target
 
-        var misses = 0
-        var cursor = now
-        // Skip today's period if it isn't over yet for daily habits — missing
-        // "today" before the day is over isn't really stagnation.
-        // For simplicity we always start the check from today/this-week; if it
-        // was hit, streak is already > 0 and we return false immediately.
-        for _ in 0..<consecutiveMisses {
-            let count = completionsInPeriod(habit, containing: cursor, calendar: calendar)
-            if count < target {
-                misses += 1
-            } else {
-                return false
-            }
-            guard let previous = steppedBackPeriod(
-                from: cursor, period: habit.cadence.period, calendar: calendar
-            ) else { break }
-            cursor = previous
-        }
-        return misses >= consecutiveMisses
+        let counts = PeriodCounts(habit, now: now, calendar: calendar)
+        return (0..<consecutiveMisses).allSatisfy { counts.count(periodsAgo: $0) < target }
     }
 }

@@ -3,6 +3,7 @@ import os
 
 extension Notification.Name {
     static let dataDidSync = Notification.Name("dataDidSync")
+    static let cloudIdentityDidReset = Notification.Name("cloudIdentityDidReset")
     static let dataStoreNeedsRecovery = Notification.Name("dataStoreNeedsRecovery")
     /// Posted (at most once per launch) when the ubiquity container *resolves to
     /// a URL* but it cannot safely accept writes. A previously loaded store
@@ -91,6 +92,14 @@ actor DataStore {
         lastPublishedCloudBytes = nil
         isICloudReachable = nil
         didWarnICloudUnavailable = false
+        // Notify only after clearing the old account's cached container.
+        Task { @MainActor in
+            NotificationCenter.default.post(name: .cloudIdentityDidReset, object: nil)
+        }
+    }
+
+    func hasCloudContainer() -> Bool {
+        !sampleDataMode && iCloudURL != nil
     }
 
     private var data: AppData = .empty
@@ -106,6 +115,36 @@ actor DataStore {
 
     private enum CloudRevision: Equatable {
         case missing, present(Data)
+    }
+
+    enum DocumentSyncStatus: Sendable, Equatable {
+        case localOnly, noCloudCopy, waitingForDownload, pendingUpload, recoveryRequired
+        case verified(revision: String)
+    }
+
+    /// Inspect the current document without loading, merging or publishing it.
+    /// A verified revision identifies the bytes seen on this device only.
+    func documentSyncStatus() -> DocumentSyncStatus {
+        if needsRecovery { return .recoveryRequired }
+        if sampleDataMode { return .localOnly }
+        guard let url = iCloudURL else {
+            return waitingForCloud ? .waitingForDownload : .localOnly
+        }
+        if let rawDocument, cloudBaseline != .present(rawDocument),
+           let history = try? syncHistory(), history.isPendingLocal(rawDocument) {
+            return .pendingUpload
+        }
+        switch try? cloudStatus(at: url) {
+        case .conflicted: return .recoveryRequired
+        case .uploading: return .pendingUpload
+        case .notDownloaded, .downloaded, nil: return .waitingForDownload
+        case .current: break
+        }
+        guard case .present(let bytes) = cloudBaseline else {
+            return cloudBaseline == .missing ? .noCloudCopy : .waitingForDownload
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else { return .waitingForDownload }
+        return .verified(revision: String(SharedStoreDocument.signature(bytes).prefix(10)))
     }
 
     enum Startup: Sendable {
@@ -236,13 +275,14 @@ actor DataStore {
         )
     }
 
+    private var sampleGenome: String?
+
     private var localGenomeURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("genome-raw.txt")
+        localURL.deletingLastPathComponent().appendingPathComponent("genome-raw.txt")
     }
 
     private var iCloudGenomeURL: URL? {
-        ubiquityContainerURL?.appendingPathComponent("Documents/genome-raw.txt")
+        iCloudURL?.deletingLastPathComponent().appendingPathComponent("genome-raw.txt")
     }
 
     /// Timestamp formatter for backup filenames, cached to avoid allocating a
@@ -269,6 +309,7 @@ actor DataStore {
     /// bulk replace). Prunes to the last `maxBackups` entries.
     @discardableResult
     func backupCurrentFile(reason: String) -> URL? {
+        guard !sampleDataMode else { return nil }
         let fm = FileManager.default
         guard fm.fileExists(atPath: localURL.path) else {
             logger.info("💾 backup skipped — no local file yet (\(reason, privacy: .public))")
@@ -322,6 +363,7 @@ actor DataStore {
     /// List current backups (most recent first). Used by the Restore from
     /// Backup UI in Settings.
     func listBackups() -> [URL] {
+        guard !sampleDataMode else { return [] }
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: backupsDirectory,
@@ -341,6 +383,7 @@ actor DataStore {
     /// back one more step. Returns true on success.
     @discardableResult
     func restoreFromBackup(_ url: URL) -> Bool {
+        guard !sampleDataMode else { return false }
         guard let fileData = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(AppData.self, from: fileData) else {
             logger.error("💾 restore failed to decode backup at \(url.lastPathComponent, privacy: .public)")
@@ -405,6 +448,12 @@ actor DataStore {
             // published. An upload inherited from before launch (or another
             // writer) must settle before this process edits the cloud file.
             if status == .uploading && bytes != lastPublishedCloudBytes { return .waiting }
+            // A metadata update often just echoes our last write. Only reuse
+            // the decoded snapshot when it represents these exact bytes, with
+            // no pending local divergence. Always check freshness first.
+            if cloud, loaded, cloudBaseline == .present(bytes), rawDocument == bytes {
+                return .readable(data, bytes)
+            }
             return .readable(try JSONDecoder().decode(AppData.self, from: bytes), bytes)
         } catch let error as NSError {
             if error.domain == NSCocoaErrorDomain,
@@ -480,6 +529,7 @@ actor DataStore {
                         // Keep it even when cloud has a newer timestamp.
                         try history?.preserveCandidate(localBytes, as: "UnpublishedLocalCopy")
                         if previous == nil,
+                           history?.isPendingLocal(localBytes) == true ||
                            (FileManager.default.modificationDate(at: localURL) ?? .distantPast)
                              > (FileManager.default.modificationDate(at: cloudURL) ?? .distantPast) {
                             // We have no trustworthy common ancestor on the
@@ -557,22 +607,28 @@ actor DataStore {
         return loaded ? .ready(data) : .waitingForCloud
     }
 
-    /// Pull changed iCloud bytes into the local snapshot without publishing the
-    /// merge back, even when the download kept an equal or older timestamp.
+    /// Pull changed iCloud bytes regardless of timestamp and retry marked
+    /// edits when the cloud is current. Never initialize an unedited store.
     func reloadIfNeeded() -> Bool {
         if sampleDataMode || needsRecovery { return false }
         let wasLoaded = loaded
         _ = load()
-        guard !needsRecovery, loaded, let cloudURL = iCloudURL else { return false }
+        guard !needsRecovery, loaded else { return false }
+        guard let cloudURL = iCloudURL else { return !wasLoaded }
         switch readStoreFile(cloudURL, cloud: true) {
         case .readable(let remote, let bytes):
             if cloudBaseline == .present(bytes) {
-                return !wasLoaded || publishPendingEditIfNeeded(against: bytes)
+                return publishPendingEditIfNeeded(against: bytes) || !wasLoaded
             }
             guard reconcileRemote(remote, bytes: bytes) else { return false }
             _ = publishPendingEditIfNeeded(against: bytes)
             return true
-        case .missing, .waiting:
+        case .missing:
+            // Only retry a first upload. Never recreate a formerly verified
+            // file that has disappeared, or upload an unmarked local copy.
+            guard cloudBaseline == .missing else { return false }
+            return publishPendingEditIfNeeded(against: nil) || !wasLoaded
+        case .waiting:
             return false
         case .unavailable:
             blockWritesForRecovery()
@@ -583,12 +639,14 @@ actor DataStore {
     /// A pending edit is a real raw local divergence from the persisted
     /// common ancestor. Publish it once iCloud is current again under the
     /// same coordinated exact-revision check as a direct edit.
-    private func publishPendingEditIfNeeded(against baseline: Data) -> Bool {
+    private func publishPendingEditIfNeeded(against baseline: Data?) -> Bool {
         guard let rawDocument, rawDocument != baseline,
-              let history = try? syncHistory(), history.isPendingLocal(rawDocument),
-              let local = try? SharedStoreDocument.parse(rawDocument),
-              let cloud = try? SharedStoreDocument.parse(baseline), local != cloud else { return false }
-        return save(data)
+              let history = try? syncHistory(), history.isPendingLocal(rawDocument) else { return false }
+        if let baseline {
+            guard let local = try? SharedStoreDocument.parse(rawDocument),
+                  let cloud = try? SharedStoreDocument.parse(baseline), local != cloud else { return false }
+        }
+        return save(data, replacementBackupReason: nil, fromMonitor: true)
     }
 
     private func acceptsRemote(_ remote: AppData, bytes: Data, against previous: Data) -> Bool {
@@ -647,7 +705,8 @@ actor DataStore {
     func save(_ newData: AppData) -> Bool { save(newData, replacementBackupReason: nil) }
 
     private func save(_ newData: AppData, replacementBackupReason: String?, replacementBytes: Data? = nil,
-                      notifyIfReconciled: Bool = true) -> Bool {
+                      replayOnReconcile: Bool = false, fromMonitor: Bool = false) -> Bool {
+        guard newData.hasUniqueGoalIDs, (100...500).contains(newData.profile.levTargetAge) else { return false }
         if sampleDataMode {
             data = newData
             return true
@@ -687,15 +746,28 @@ actor DataStore {
         // by a whole local snapshot, even if the new cloud file decodes cleanly.
         var savedLocally = false
         var savedToCloud = false
+        var installedRemote = false
+        // The watcher will see our new baseline and suppress the next event.
+        // Refresh other screens even when a replacement was refused or the
+        // caller retries its mutation against an already-installed revision.
+        defer {
+            if installedRemote && !fromMonitor && !needsRecovery {
+                Task { @MainActor in
+                    NotificationCenter.default.post(name: .dataDidSync, object: self)
+                }
+            }
+        }
         let cloudURL = iCloudURL
         if let cloudURL {
             if ensureICloudReachable(cloudURL) {
                 let coordinator = NSFileCoordinator()
                 var error: NSError?
                 coordinator.coordinate(writingItemAt: cloudURL, options: [], error: &error) { url in
+                    var needsRebase = false
                     switch readStoreFile(url, cloud: true) {
                     case .readable(let remote, let bytes):
-                        if cloudBaseline != .present(bytes) {
+                        needsRebase = cloudBaseline != .present(bytes)
+                        if needsRebase {
                             do {
                                 let basis: Data
                                 switch cloudBaseline {
@@ -705,16 +777,16 @@ actor DataStore {
                                 }
                                 guard acceptsRemote(remote, bytes: bytes, against: basis) else { return }
                                 if replacementBackupReason != nil {
-                                    _ = reconcileRemote(remote, bytes: bytes)
+                                    installedRemote = reconcileRemote(remote, bytes: bytes)
                                     noteICloudDeferred()
                                     return
                                 }
                                 let rebased = try SharedStoreDocument.merge(base: basis, local: encoded, cloud: bytes)
-                                if !notifyIfReconciled {
+                                if replayOnReconcile {
                                     // HealthKit transformations are replayable,
                                     // but only after proving their draft and the
                                     // external revision do not conflict.
-                                    _ = reconcileRemote(remote, bytes: bytes)
+                                    installedRemote = reconcileRemote(remote, bytes: bytes)
                                     return
                                 }
                                 encoded = try SharedStoreDocument.withoutReplacementMarker(rebased)
@@ -755,6 +827,7 @@ actor DataStore {
                     }
                     if replacementBackupReason == nil {
                         guard writePendingLocal(encoded, history: history) else { return }
+                        installedRemote = needsRebase
                         savedLocally = true
                     }
                     do {
@@ -865,11 +938,55 @@ actor DataStore {
             guard (loaded || sampleDataMode), !needsRecovery else { return nil }
             let baseline = cloudBaseline
             let (persist, result) = body(&draft)
-            if !persist || save(draft, replacementBackupReason: nil, notifyIfReconciled: false) { return result }
+            if !persist || save(draft, replacementBackupReason: nil, replayOnReconcile: true) { return result }
             if cloudBaseline == baseline { return nil }
         }
         noteICloudDeferred()
         return nil
+    }
+
+    enum ProfileSaveResult: Sendable, Equatable {
+        case saved, conflict, refused
+    }
+
+    /// Commit the fields edited since the form opened, keeping any changes that
+    /// arrived from HealthKit, Settings or iCloud in the meantime. The optional
+    /// onboarding goal and its initial reflection belong to the same transaction.
+    func saveProfile(_ draft: HealthProfile, replacing original: HealthProfile,
+                     adding goal: Goal? = nil, replacingApex originalApex: Goal? = nil) -> ProfileSaveResult {
+        mutate { data -> (persist: Bool, result: ProfileSaveResult) in
+            guard let profile = Self.mergeDraft(draft, original: original, current: data.profile) else {
+                return (false, .conflict)
+            }
+            var changed = profile != data.profile
+            if let goal {
+                if let originalApex {
+                    guard goal.id == originalApex.id, data.goals.activeApex?.id == originalApex.id,
+                          let index = data.goals.firstIndex(where: { $0.id == goal.id }),
+                          let merged = Self.mergeDraft(goal, original: originalApex, current: data.goals[index]) else {
+                        return (false, .conflict)
+                    }
+                    changed = changed || merged != data.goals[index]
+                    data.goals[index] = merged
+                } else {
+                    guard data.goals.activeApex == nil else { return (false, .conflict) }
+                    data.goals.append(goal)
+                    changed = true
+                }
+            }
+            data.profile = profile
+            return (changed, .saved)
+        } ?? .refused
+    }
+
+    private static func mergeDraft<T: Codable & Equatable>(_ draft: T, original: T, current: T) -> T? {
+        if current == original { return draft }
+        guard let merged = try? SharedStoreDocument.merge(
+            base: SharedStoreDocument.encoded(original),
+            local: SharedStoreDocument.encoded(draft),
+            cloud: SharedStoreDocument.encoded(current)
+        ) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: merged)
     }
 
     @discardableResult
@@ -1113,25 +1230,11 @@ actor DataStore {
             noteICloudDeferred()
             return false
         }
-        let stored = d[keyPath: keyPath][idx]
-        if stored == original {
-            d[keyPath: keyPath][idx] = draft
-        } else {
-            do {
-                let merged = try SharedStoreDocument.merge(
-                    base: SharedStoreDocument.encoded(["record": original]),
-                    local: SharedStoreDocument.encoded(["record": draft]),
-                    cloud: SharedStoreDocument.encoded(["record": stored])
-                )
-                guard let result = try JSONDecoder().decode([String: T].self, from: merged)["record"] else {
-                    throw SharedStoreDocument.Conflict()
-                }
-                d[keyPath: keyPath][idx] = result
-            } catch {
-                noteICloudDeferred()
-                return false
-            }
+        guard let merged = Self.mergeDraft(draft, original: original, current: d[keyPath: keyPath][idx]) else {
+            noteICloudDeferred()
+            return false
         }
+        d[keyPath: keyPath][idx] = merged
         return save(d)
     }
 
@@ -1262,6 +1365,7 @@ actor DataStore {
     // MARK: - Genome File
 
     func saveGenomeFile(_ content: String) {
+        if sampleDataMode { sampleGenome = content; return }
         guard let data = content.data(using: .utf8) else { return }
         // Genome data is the most sensitive payload in the app — full data
         // protection while the device is locked.
@@ -1281,6 +1385,7 @@ actor DataStore {
     }
 
     func loadGenomeFile() -> String? {
+        if sampleDataMode { return sampleGenome }
         let url = bestGenomeURL()
         guard let data = try? Data(contentsOf: url),
               let content = String(data: data, encoding: .utf8) else { return nil }
@@ -1288,6 +1393,7 @@ actor DataStore {
     }
 
     func deleteGenomeFile() {
+        if sampleDataMode { sampleGenome = nil; return }
         try? FileManager.default.removeItem(at: localGenomeURL)
         if let url = iCloudGenomeURL { try? FileManager.default.removeItem(at: url) }
     }

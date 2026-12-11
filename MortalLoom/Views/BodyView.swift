@@ -30,6 +30,8 @@ private struct BPPoint: Identifiable {
 // MARK: - BodyView
 
 struct BodyView: View {
+    private enum EntrySaveState { case idle, saving, refused }
+
     @State private var eyeExams: [EyeExam] = []
     @State private var sortedEyeExams: [EyeExam] = []
     @State private var showingAddExam = false
@@ -68,6 +70,7 @@ struct BodyView: View {
     @State private var showingBPEntry = false
     @State private var manualBPSystolic = ""
     @State private var manualBPDiastolic = ""
+    @State private var pressureSave: EntrySaveState = .idle
 
     // Gait & activity
     @State private var gaitSummary: GaitEngine.GaitSummary?
@@ -80,6 +83,7 @@ struct BodyView: View {
     @State private var showingManualEntry = false
     @State private var manualWeight = ""
     @State private var manualBodyFat = ""
+    @State private var weightSave: EntrySaveState = .idle
 
     @State private var healthKit = HealthKitService.shared
     @State private var containerWidth: CGFloat = Layout.defaultContainerWidth
@@ -135,7 +139,10 @@ struct BodyView: View {
             await loadHealthKitData()
         }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
-            Task { await loadHealthKitData() }
+            Task {
+                await loadData()
+                await loadHealthKitData()
+            }
         }
     }
 
@@ -194,6 +201,7 @@ struct BodyView: View {
                 .font(.subheadline)
                 .foregroundColor(.accentColor)
             }
+            .disabled(weightSave == .saving)
             .accessibilityLabel(showingManualEntry ? "Hide manual weight entry form" : "Show manual weight entry form")
 
             if showingManualEntry {
@@ -202,6 +210,13 @@ struct BodyView: View {
         }
         .padding()
         .cardStyle()
+    }
+
+    private var manualMeasurements: (weight: Double, fat: Double?)? {
+        guard let weight = Double(manualWeight), weight.isFinite else { return nil }
+        let fat = Double(manualBodyFat)
+        guard manualBodyFat.isEmpty || fat?.isFinite == true else { return nil }
+        return (weight, fat)
     }
 
     private var manualEntryForm: some View {
@@ -238,8 +253,10 @@ struct BodyView: View {
                     .background(Color.accentColor)
                     .cornerRadius(8)
             }
-            .disabled(Double(manualWeight) == nil)
+            .disabled(manualMeasurements == nil)
+            if weightSave == .refused { SaveRefusedNotice() }
         }
+        .disabled(weightSave == .saving)
         .padding(12)
         .background(Color.bgInput)
         .cornerRadius(8)
@@ -585,6 +602,7 @@ struct BodyView: View {
                         .font(.title2)
                         .foregroundColor(.accentColor)
                 }
+                .disabled(pressureSave == .saving)
                 .accessibilityLabel(showingBPEntry ? "Hide blood pressure entry" : "Add blood pressure reading")
             }
 
@@ -663,6 +681,14 @@ struct BodyView: View {
         .cardStyle()
     }
 
+    private var manualPressure: (systolic: Double, diastolic: Double)? {
+        guard let systolic = Double(manualBPSystolic),
+              let diastolic = Double(manualBPDiastolic),
+              Int(exactly: systolic.rounded(.towardZero)) != nil,
+              Int(exactly: diastolic.rounded(.towardZero)) != nil else { return nil }
+        return (systolic, diastolic)
+    }
+
     private var bpEntryForm: some View {
         VStack(spacing: 10) {
             HStack {
@@ -697,8 +723,10 @@ struct BodyView: View {
                     .background(Color.accentColor)
                     .cornerRadius(8)
             }
-            .disabled(Double(manualBPSystolic) == nil || Double(manualBPDiastolic) == nil)
+            .disabled(manualPressure == nil)
+            if pressureSave == .refused { SaveRefusedNotice() }
         }
+        .disabled(pressureSave == .saving)
         .padding(12)
         .background(Color.bgInput)
         .cornerRadius(8)
@@ -1131,6 +1159,7 @@ struct BodyView: View {
         eyeExams = data.eyeExams
         sortedEyeExams = data.eyeExams.sorted(by: { $0.date > $1.date })
         userSex = data.profile.biologicalSex
+        userAge = 0
         if let birthStr = data.profile.birthDate,
            let birthDate = DateFormatting.dateFromString(birthStr) {
             userAge = Calendar.current.dateComponents([.year], from: birthDate, to: Date()).year ?? 0
@@ -1169,39 +1198,42 @@ struct BodyView: View {
 
         let (wd, lw, lf, ll, vo2, rhr, hrv, vo2h) = await (weightData, latestWeightResult, latestFatResult, latestLeanResult, vo2Result, rhrResult, hrvResult, vo2History)
 
-        weightPoints = wd.map { WeightPoint(date: $0.date, value: $0.value) }
-
-        if let w = lw {
-            latestWeight = w.value
-            weightDate = w.date
-        }
-        if let bf = lf {
-            latestBodyFat = bf.value * 100
-            bodyFatDate = bf.date
-        }
-        if let lm = ll {
-            latestLeanMass = lm.value
+        // Cardio recovery
+        if let rec = await healthKit.latestValue(for: .heartRateRecoveryOneMinute, unit: .count().unitDivided(by: .minute())) {
+            latestCardioRecovery = rec.value
+            cardioRecoveryDate = rec.date
         }
 
-        // Fall back to DataStore body entries when HealthKit is unavailable (macOS) or returns no data
         let data = await DataStore.shared.getData()
-        if latestWeight == nil || weightPoints.isEmpty {
-            let sortedEntries = data.bodyEntries.sorted { $0.date > $1.date }
-            if latestWeight == nil, let latest = sortedEntries.first(where: { $0.weightLbs != nil }) {
-                latestWeight = latest.weightLbs
-                weightDate = DateFormatting.dateFromString(latest.date)
-            }
-            if latestBodyFat == nil, let latest = sortedEntries.first(where: { $0.bodyFatPct != nil }) {
-                latestBodyFat = latest.bodyFatPct
-                bodyFatDate = DateFormatting.dateFromString(latest.date)
-            }
-            if weightPoints.isEmpty {
-                weightPoints = sortedEntries.compactMap { entry -> WeightPoint? in
-                    guard let w = entry.weightLbs, let d = DateFormatting.dateFromString(entry.date) else { return nil }
-                    return WeightPoint(date: d, value: w)
-                }
-            }
+        let weight = BodyEntry.latest(in: data.bodyEntries, value: \.weightLbs,
+                                      imported: \.weightFromHealthKit, live: lw)
+        let fat = BodyEntry.latest(in: data.bodyEntries, value: \.bodyFatPct,
+                                   imported: \.bodyFatFromHealthKit,
+                                   live: lf.map { ($0.value * 100, $0.date) })
+        latestWeight = weight?.value
+        weightDate = weight?.date
+        latestBodyFat = fat?.value
+        bodyFatDate = fat?.date
+        latestLeanMass = ll?.value
+
+        // Fill gaps in the HealthKit series and include manually logged days
+        // even when HealthKit returned readings for part of the chart.
+        let firstChartDay = Calendar.current.startOfDay(for: start)
+        let liveDays = Set(wd.map { DateFormatting.dateString($0.date) })
+        let manualDays = Set(data.bodyEntries.filter { $0.weightLbs != nil && $0.weightFromHealthKit != true }.map(\.date))
+        let livePoints = wd.compactMap { sample -> WeightPoint? in
+            guard !manualDays.contains(DateFormatting.dateString(sample.date)) else { return nil }
+            return WeightPoint(date: sample.date, value: sample.value)
         }
+        let storedPoints = data.bodyEntries.compactMap { entry -> WeightPoint? in
+            guard let w = entry.weightLbs, let d = DateFormatting.dateFromString(entry.date),
+                  wd.isEmpty || d >= firstChartDay else { return nil }
+            if entry.weightFromHealthKit == true && (liveDays.contains(entry.date) || manualDays.contains(entry.date)) {
+                return nil
+            }
+            return WeightPoint(date: d, value: w)
+        }
+        weightPoints = (livePoints + storedPoints).sorted { $0.date < $1.date }
 
         if weightPoints.isEmpty, let w = latestWeight, let d = weightDate {
             weightPoints = [WeightPoint(date: d, value: w)]
@@ -1226,17 +1258,13 @@ struct BodyView: View {
         }
         vo2MaxHistory = vo2h.map { CardioPoint(date: $0.date, value: $0.value) }
 
-        // Cardio recovery
-        if let rec = await healthKit.latestValue(for: .heartRateRecoveryOneMinute, unit: .count().unitDivided(by: .minute())) {
-            latestCardioRecovery = rec.value
-            cardioRecoveryDate = rec.date
-        }
-
         // Blood pressure & gait/activity from stored health metrics
         let metricsByDateDesc = data.healthMetrics.sorted { $0.date > $1.date }
         bpHistory = metricsByDateDesc.reversed().compactMap { m -> BPPoint? in
             guard let sys = m.bloodPressureSystolic,
                   let dia = m.bloodPressureDiastolic,
+                  Int(exactly: sys.rounded(.towardZero)) != nil,
+                  Int(exactly: dia.rounded(.towardZero)) != nil,
                   let d = DateFormatting.dateFromString(m.date) else { return nil }
             return BPPoint(date: d, systolic: sys, diastolic: dia)
         }
@@ -1267,55 +1295,56 @@ struct BodyView: View {
     }
 
     private func saveManualEntry() {
-        guard let weight = Double(manualWeight) else { return }
+        guard weightSave != .saving, let measurements = manualMeasurements else { return }
         let date = Date()
-        let dateStr = DateFormatting.dateString(date)
-        let bf = Double(manualBodyFat)
-
-        // Update local state immediately
-        let point = WeightPoint(date: date, value: weight)
-        weightPoints.append(point)
-        latestWeight = weight
-        weightDate = date
-
-        if let bf {
-            latestBodyFat = bf
-            bodyFatDate = date
-            latestLeanMass = weight * (1 - bf / 100)
+        let entry = BodyEntry(date: DateFormatting.dateString(date), weightLbs: measurements.weight,
+                              bodyFatPct: measurements.fat)
+        weightSave = .saving
+        Task {
+            guard await DataStore.shared.addBodyEntry(entry) else {
+                weightSave = .refused
+                return
+            }
+            weightPoints.append(WeightPoint(date: date, value: measurements.weight))
+            latestWeight = measurements.weight
+            weightDate = date
+            if let fat = measurements.fat {
+                latestBodyFat = fat
+                bodyFatDate = date
+            }
+            latestLeanMass = latestBodyFat.map { measurements.weight * (1 - $0 / 100) }
+            manualWeight = ""
+            manualBodyFat = ""
+            showingManualEntry = false
+            weightSave = .idle
         }
-
-        // Persist to DataStore
-        let entry = BodyEntry(date: dateStr, weightLbs: weight, bodyFatPct: bf)
-        Task { await DataStore.shared.addBodyEntry(entry) }
-
-        manualWeight = ""
-        manualBodyFat = ""
-        showingManualEntry = false
     }
 
     private func saveBPEntry() {
-        guard let sys = Double(manualBPSystolic),
-              let dia = Double(manualBPDiastolic) else { return }
+        guard pressureSave != .saving, let reading = manualPressure else { return }
         let date = Date()
-        let dateStr = DateFormatting.dateString(date)
-
-        let newPoint = BPPoint(date: date, systolic: sys, diastolic: dia)
-        if let idx = bpHistory.firstIndex(where: { $0.date > date }) {
-            bpHistory.insert(newPoint, at: idx)
-        } else {
-            bpHistory.append(newPoint)
-        }
-
         let entry = HealthMetricEntry(
-            date: dateStr,
-            bloodPressureSystolic: sys,
-            bloodPressureDiastolic: dia
+            date: DateFormatting.dateString(date),
+            bloodPressureSystolic: reading.systolic,
+            bloodPressureDiastolic: reading.diastolic
         )
-        Task { await DataStore.shared.upsertHealthMetric(entry) }
-
-        manualBPSystolic = ""
-        manualBPDiastolic = ""
-        showingBPEntry = false
+        pressureSave = .saving
+        Task {
+            guard await DataStore.shared.upsertHealthMetric(entry) else {
+                pressureSave = .refused
+                return
+            }
+            // The store has one metric per day. Mirror that upsert in the chart.
+            let calendar = Calendar.current
+            bpHistory.removeAll { calendar.isDate($0.date, inSameDayAs: date) }
+            let point = BPPoint(date: date, systolic: reading.systolic, diastolic: reading.diastolic)
+            let index = bpHistory.firstIndex { $0.date > date } ?? bpHistory.endIndex
+            bpHistory.insert(point, at: index)
+            manualBPSystolic = ""
+            manualBPDiastolic = ""
+            showingBPEntry = false
+            pressureSave = .idle
+        }
     }
 }
 

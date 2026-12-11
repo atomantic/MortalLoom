@@ -16,6 +16,8 @@ final class ICloudMonitor {
     private var query: NSMetadataQuery?
     private var debounceTask: Task<Void, Never>?
 
+    private var availabilityTask: Task<Void, Never>?
+    private let availability: @MainActor () async -> Bool
     private let debounceInterval: TimeInterval
     private let reload: @MainActor () async -> Bool
 
@@ -28,15 +30,21 @@ final class ICloudMonitor {
     var isMonitoring: Bool { query != nil }
 
     init(debounceInterval: TimeInterval = 2.0,
-         reload: @escaping @MainActor () async -> Bool = { await DataStore.shared.reloadIfNeeded() }) {
+         availability: (@MainActor () async -> Bool)? = nil,
+         reload: (@MainActor () async -> Bool)? = nil) {
         self.debounceInterval = debounceInterval
-        self.reload = reload
+        self.availability = availability ?? { await DataStore.shared.hasCloudContainer() }
+        self.reload = reload ?? { await DataStore.shared.reloadIfNeeded() }
     }
 
     func start() {
         guard query == nil else { return }
 
-        isICloud = FileManager.default.url(forUbiquityContainerIdentifier: CloudConfig.containerID) != nil
+        refreshAvailability()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(identityDidReset),
+            name: .cloudIdentityDidReset, object: nil
+        )
 
         let q = NSMetadataQuery()
         q.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
@@ -66,12 +74,30 @@ final class ICloudMonitor {
 
         q.start()
         query = q
-        logger.info("☁️ iCloud monitor started, isICloud=\(self.isICloud, privacy: .public)")
+        logger.info("☁️ iCloud monitor started")
+    }
+
+    private func refreshAvailability() {
+        availabilityTask?.cancel()
+        availabilityTask = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            let available = await availability()
+            guard !Task.isCancelled else { return }
+            isICloud = available
+        }
+    }
+
+    @objc private func identityDidReset(_ notification: Notification) {
+        stop()
+        start()
+        scheduleReload()
     }
 
     func stop() {
         query?.stop()
         query = nil
+        availabilityTask?.cancel()
+        isICloud = false
         debounceTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
@@ -120,6 +146,7 @@ final class ICloudMonitor {
     }
 
     private func applyReloadIfNeeded() async {
+        if isMonitoring { refreshAvailability() }
         let didChange = await reload()
         if didChange {
             // One notification per sync. A full reload refreshes the profile too,
