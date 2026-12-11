@@ -326,7 +326,7 @@ enum RecommendationEngine {
         if !hasGenomeData {
             recs.append(Recommendation(
                 id: "upload-genome",
-                icon: "dna",
+                icon: "allergens",
                 title: "Upload genome data",
                 detail: "Import 23andMe or AncestryDNA results to refine your life expectancy with genetic risk factors.",
                 yearsGained: 0,

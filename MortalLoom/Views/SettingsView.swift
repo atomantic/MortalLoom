@@ -545,7 +545,7 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundColor(.textSecondary)
 
-            Picker("Countdown Mode", selection: Binding(get: { countdownMode }, set: setCountdownMode)) {
+            Picker("Countdown Mode", selection: Binding(get: { countdownMode }, set: { setCountdownMode($0) })) {
                 ForEach(CountdownMode.allCases, id: \.self) { mode in
                     Text(mode.pickerLabel).tag(mode)
                 }
@@ -557,7 +557,7 @@ struct SettingsView: View {
                     Text("LEV target lifespan")
                         .font(.subheadline)
                     Spacer()
-                    Stepper(value: Binding(get: { levTargetAge }, set: setLEVAge), in: 100...500, step: 5) {
+                    Stepper {
                         HStack(spacing: 4) {
                             TextField("", text: $levTargetAgeText)
                                 .textFieldStyle(.plain)
@@ -578,6 +578,10 @@ struct SettingsView: View {
                                 .font(.subheadline)
                                 .foregroundColor(.textPrimary)
                         }
+                    } onIncrement: {
+                        setLEVAge(min(500, levTargetAge + 5))
+                    } onDecrement: {
+                        setLEVAge(max(100, levTargetAge - 5))
                     }
                 }
             }

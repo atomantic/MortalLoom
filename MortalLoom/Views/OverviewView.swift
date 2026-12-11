@@ -912,7 +912,7 @@ struct OverviewView: View {
         let apneaImpact = metrics.compactAverage(\.breathingDisturbances).map { SleepEngine.apneaLongevityImpact($0) } ?? 0.0
 
         let allFactors: [(name: String, icon: String, value: Double)] = [
-            ("Genome", "dna", DeathClockEngine.genomeAdjustment(vm.data.genomeScanRecord)),
+            ("Genome", "allergens", DeathClockEngine.genomeAdjustment(vm.data.genomeScanRecord)),
             ("Smoking", "nosign", DeathClockEngine.smokingImpact(lifestyle.smokingStatus)),
             ("Exercise", "figure.run", DeathClockEngine.exerciseImpact(lifestyle.exerciseMinutesPerWeek)),
             ("Sleep", "bed.double.fill", vm.cachedSleepImpact),
@@ -1436,7 +1436,7 @@ struct OverviewView: View {
         let latest = vm.sortedEpigeneticTests.first
 
         HealthSummaryTile(
-            icon: "dna",
+            icon: "allergens",
             iconColor: .purple,
             label: "Epigenetic",
             accessibilityLabel: "Epigenetic age: \(latest.map { String(format: "biological %.1f years, chronological %.1f years", $0.biologicalAge, $0.chronologicalAge) } ?? "no tests")",

@@ -47,7 +47,7 @@ struct EpigeneticAgeView: View {
 
     private var epigeneticEmptyState: some View {
         EmptyStateView(
-            icon: "dna",
+            icon: "allergens",
             title: "No epigenetic age tests recorded.",
             subtitle: "Tap + to add results from TruDiagnostic, GlycanAge, or similar services."
         )

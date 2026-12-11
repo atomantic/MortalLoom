@@ -260,7 +260,7 @@ struct GenomeScanView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: "dna")
+                Image(systemName: "allergens")
                     .font(.headline)
                     .foregroundColor(.accentColor)
                 Text("Your Genetic Markers")
