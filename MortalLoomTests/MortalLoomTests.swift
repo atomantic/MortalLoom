@@ -4143,6 +4143,8 @@ final class DeepLinkRouterTests: XCTestCase {
     /// half of the deep-link wiring.
     @MainActor
     func testSheetRoutesPostOpenRequests() {
+        // Keep the four synthetic requests out of the host app's live sheets.
+        let center = NotificationCenter()
         let goalId = UUID()
         let cases: [(DeepLinkRoute, Notification.Name, UUID?)] = [
             (.goalEdit(goalId), .openGoalEdit, goalId),
@@ -4152,12 +4154,12 @@ final class DeepLinkRouterTests: XCTestCase {
         ]
         for (route, name, expectedId) in cases {
             let expectation = expectation(description: "posts \(name.rawValue)")
-            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { notif in
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { notif in
                 XCTAssertEqual(notif.object as? UUID, expectedId, "wrong object for \(name.rawValue)")
                 expectation.fulfill()
             }
-            defer { NotificationCenter.default.removeObserver(token) }
-            route.applySideEffects()
+            defer { center.removeObserver(token) }
+            route.applySideEffects(center: center)
             wait(for: [expectation], timeout: 1.0)
         }
     }

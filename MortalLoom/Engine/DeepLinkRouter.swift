@@ -46,16 +46,16 @@ enum DeepLinkRoute: Equatable, Sendable {
     /// they navigate via `targetPage`, then call this. `parse(_:)` itself stays
     /// pure; the effects live here, at the call site.
     @MainActor
-    func applySideEffects() {
+    func applySideEffects(center: NotificationCenter = .default) {
         switch self {
         case .goalEdit(let id):
-            NotificationCenter.default.post(name: .openGoalEdit, object: id)
+            center.post(name: .openGoalEdit, object: id)
         case .goalReflect(let id):
-            NotificationCenter.default.post(name: .openGoalReflect, object: id)
+            center.post(name: .openGoalReflect, object: id)
         case .weeklyReview:
-            NotificationCenter.default.post(name: .openWeeklyReview, object: nil)
+            center.post(name: .openWeeklyReview, object: nil)
         case .monthlyRethink:
-            NotificationCenter.default.post(name: .openMonthlyRethink, object: nil)
+            center.post(name: .openMonthlyRethink, object: nil)
         case .substancesAlias:
             // Legacy mortalloom://substances alias — land on the alcohol tab.
             UserDefaults.standard.set(HabitTab.alcohol.rawValue, forKey: HabitTab.selectedKey)
