@@ -5,6 +5,8 @@ extension Notification.Name {
     static let dataDidSync = Notification.Name("dataDidSync")
     static let cloudIdentityDidReset = Notification.Name("cloudIdentityDidReset")
     static let dataStoreNeedsRecovery = Notification.Name("dataStoreNeedsRecovery")
+    static let cloudFileMissing = Notification.Name("cloudFileMissing")
+    static let cloudFileRecovered = Notification.Name("cloudFileRecovered")
     /// Posted (at most once per launch) when the ubiquity container *resolves to
     /// a URL* but it cannot safely accept writes. A previously loaded store
     /// can preserve edits locally if the container is unreachable. If the
@@ -47,6 +49,8 @@ actor DataStore {
     // the app sandbox or its iCloud account.
     private let fixtureURLs: (local: URL, cloud: URL?)?
     private let fixtureCloudStatus: (@Sendable () -> CloudStatus)?
+    private let renameGracePeriod: Duration
+    private var missingSince: ContinuousClock.Instant?
     // Writes the widget snapshot. Nil for fixture-backed stores unless a test
     // injects a recorder.
     private let widgetPublisher: (@Sendable (AppData) -> Void)?
@@ -57,8 +61,10 @@ actor DataStore {
 
     init(fixtureURLs: (local: URL, cloud: URL?)? = nil,
          fixtureCloudStatus: (@Sendable () -> CloudStatus)? = nil,
+         renameGracePeriod: Duration = .seconds(5),
          widgetPublisher: (@Sendable (AppData) -> Void)? = nil) {
         self.fixtureURLs = fixtureURLs
+        self.renameGracePeriod = renameGracePeriod
         if let widgetPublisher {
             self.widgetPublisher = widgetPublisher
         } else if fixtureURLs == nil {
@@ -85,7 +91,9 @@ actor DataStore {
     /// re-resolves for the current iCloud identity.
     private func invalidateICloudCaches() {
         cachedUbiquityURL = nil
+        missingSince = nil
         loaded = false
+        cloudWait = nil
         cloudBaseline = nil
         rawDocument = nil
         needsRecovery = false
@@ -111,14 +119,26 @@ actor DataStore {
     private var rawDocument: Data?
     private var recoveryReason: RecoveryReason = .unreadable
     private var lastPublishedCloudBytes: Data?
-    private var waitingForCloud = false
+    enum CloudWait: Sendable {
+        case updating, missingFile
+    }
+    // A verified local session can be loaded while we still await iCloud.
+    private var cloudWait: CloudWait? {
+        didSet {
+            if cloudWait == .missingFile {
+                if missingSince == nil { missingSince = .now }
+            } else {
+                missingSince = nil
+            }
+        }
+    }
 
     private enum CloudRevision: Equatable {
         case missing, present(Data)
     }
 
     enum DocumentSyncStatus: Sendable, Equatable {
-        case localOnly, noCloudCopy, waitingForDownload, pendingUpload, recoveryRequired
+        case localOnly, noCloudCopy, missingCloudFile, waitingForDownload, pendingUpload, recoveryRequired
         case verified(revision: String)
     }
 
@@ -127,13 +147,13 @@ actor DataStore {
     func documentSyncStatus() -> DocumentSyncStatus {
         if needsRecovery { return .recoveryRequired }
         if sampleDataMode { return .localOnly }
-        guard let url = iCloudURL else {
-            return waitingForCloud ? .waitingForDownload : .localOnly
-        }
+        if cloudWait == .missingFile { return .missingCloudFile }
         if let rawDocument, cloudBaseline != .present(rawDocument),
            let history = try? syncHistory(), history.isPendingLocal(rawDocument) {
             return .pendingUpload
         }
+        if cloudWait != nil { return .waitingForDownload }
+        guard let url = iCloudURL else { return .localOnly }
         switch try? cloudStatus(at: url) {
         case .conflicted: return .recoveryRequired
         case .uploading: return .pendingUpload
@@ -149,12 +169,13 @@ actor DataStore {
 
     enum Startup: Sendable {
         case ready(AppData)
+        case usingLocal(CloudWait)
         case waitingForCloud
         case needsRecovery
     }
 
     enum RecoveryReason: Sendable, Equatable {
-        case unreadable, unexpectedReduction, divergentEdits, accountChanged, historyUnavailable
+        case unreadable, unexpectedReduction, divergentEdits, accountChanged, historyUnavailable, missingCloudFile
     }
 
     func currentRecoveryReason() -> RecoveryReason { recoveryReason }
@@ -435,7 +456,9 @@ actor DataStore {
             let status = cloud ? try cloudStatus(at: url) : .current
             if cloud {
                 switch status {
-                case .current, .uploading: break
+                case .current: break
+                case .uploading:
+                    if lastPublishedCloudBytes == nil { return .waiting }
                 case .downloaded, .notDownloaded:
                     if fixtureURLs == nil { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
                     return .waiting
@@ -467,6 +490,7 @@ actor DataStore {
 
     private func blockWritesForRecovery(_ reason: RecoveryReason = .unreadable) {
         guard !needsRecovery else { return }
+        if reason == .missingCloudFile { cloudWait = .missingFile }
         recoveryReason = reason
         needsRecovery = true
         if fixtureURLs == nil {
@@ -481,17 +505,8 @@ actor DataStore {
     // establishes that iCloud has downloaded the latest version of the file.
     func load() -> AppData {
         if loaded || needsRecovery { return data }
-        waitingForCloud = false
+        cloudWait = nil
         let local = readStoreFile(localURL)
-        guard let cloudURL = iCloudURL else {
-            if fixtureURLs == nil && FileManager.default.ubiquityIdentityToken != nil {
-                waitingForCloud = true
-                return data
-            }
-            acceptLocal(local)
-            return data
-        }
-
         let history: StoreSyncHistory?
         do {
             history = try syncHistory()
@@ -501,6 +516,15 @@ actor DataStore {
             }
         } catch {
             blockWritesForRecovery(.historyUnavailable)
+            return data
+        }
+
+        guard let cloudURL = iCloudURL else {
+            if let history {
+                openWhileWaiting(.updating, local: local, history: history)
+            } else {
+                acceptLocal(local)
+            }
             return data
         }
 
@@ -540,29 +564,47 @@ actor DataStore {
                     }
                 }
                 try installRemote(candidate, baseline: bytes, history: history)
+                rememberNumberedCopies(beside: cloudURL, history: history)
                 loaded = true
             } catch {
                 blockWritesForRecovery(error is SharedStoreDocument.Conflict ? .divergentEdits : .historyUnavailable)
             }
         case .missing:
-            // Once known to exist, a vanished shared copy is never an automatic
-            // initialization. A rename/download may be in progress.
-            if history?.lastVerified() != nil {
-                waitingForCloud = true
+            guard ensureICloudReachable(cloudURL) else {
+                openWhileWaiting(.updating, local: local, history: history)
                 return data
             }
-            guard ensureICloudReachable(cloudURL) else {
-                waitingForCloud = true
+            // A rename can leave only numbered copies in the container. Don't
+            // start onboarding or create a competing document in that case.
+            let previous = history?.lastVerified()
+            guard let siblings = try? RenamedCloudDocument.siblings(of: cloudURL) else {
+                openWhileWaiting(.updating, local: local, history: history, previous: previous)
+                return data
+            }
+            if previous != nil || !siblings.isEmpty {
+                openWhileWaiting(.missingFile, local: local, history: history, previous: previous)
+                if !loaded { blockWritesForRecovery(.missingCloudFile) }
                 return data
             }
             cloudBaseline = .missing
             acceptLocal(local)
         case .waiting:
-            waitingForCloud = true
+            openWhileWaiting(.updating, local: local, history: history)
         case .unavailable:
             blockWritesForRecovery()
         }
         return data
+    }
+
+    /// Only expose the account's exact last verified copy or an edit we
+    /// explicitly queued against it. A readable partial download is not proof.
+    private func openWhileWaiting(_ reason: CloudWait, local: FileRead, history: StoreSyncHistory?, previous: Data? = nil) {
+        cloudWait = reason
+        guard let history, let base = previous ?? history.lastVerified(),
+              case .readable(_, let bytes) = local,
+              bytes == base || history.isPendingLocal(bytes) else { return }
+        cloudBaseline = .present(base)
+        acceptLocal(local)
     }
 
     private func acceptLocal(_ local: FileRead) {
@@ -588,48 +630,63 @@ actor DataStore {
         widgetPublisher(data)
     }
 
-    func ensureLoaded(retry: Bool = false) async -> Startup {
+    func ensureLoaded(retry: Bool = false) -> Startup {
         if retry && needsRecovery {
             needsRecovery = false
             loaded = false
             cloudBaseline = nil
         }
         _ = load()
-        if waitingForCloud && !needsRecovery {
-            for _ in 0..<10 {
-                try? await Task.sleep(for: .seconds(0.5))
-                if Task.isCancelled { break }
-                _ = load()
-                if loaded || needsRecovery { break }
-            }
-        }
         if needsRecovery { return .needsRecovery }
+        if loaded, let cloudWait { return .usingLocal(cloudWait) }
         return loaded ? .ready(data) : .waitingForCloud
     }
 
     /// Pull changed iCloud bytes regardless of timestamp and retry marked
     /// edits when the cloud is current. Never initialize an unedited store.
     func reloadIfNeeded() -> Bool {
-        if sampleDataMode || needsRecovery { return false }
+        if sampleDataMode { return false }
+        if needsRecovery {
+            // A device without a trusted local session can also benefit from
+            // another device repairing the name. Other recovery barriers stay up.
+            guard recoveryReason == .missingCloudFile, let url = iCloudURL else { return false }
+            if case .missing = readStoreFile(url, cloud: true) { attemptRenameRepair(at: url) }
+            guard case .readable = readStoreFile(url, cloud: true) else { return false }
+            needsRecovery = false
+            loaded = false
+        }
         let wasLoaded = loaded
+        let previousWait = cloudWait
         _ = load()
         guard !needsRecovery, loaded else { return false }
         guard let cloudURL = iCloudURL else { return !wasLoaded }
-        switch readStoreFile(cloudURL, cloud: true) {
+        var cloud = readStoreFile(cloudURL, cloud: true)
+        if case .missing = cloud, case .present = cloudBaseline {
+            enterMissingFileMode()
+            if attemptRenameRepair(at: cloudURL) {
+                cloud = readStoreFile(cloudURL, cloud: true)
+            }
+        }
+        switch cloud {
         case .readable(let remote, let bytes):
+            // Even an unchanged revision ends a local session. Notify the UI
+            // so it can dismiss the notice and resume automatic imports.
+            cloudWait = nil
             if cloudBaseline == .present(bytes) {
-                return publishPendingEditIfNeeded(against: bytes) || !wasLoaded
+                return publishPendingEditIfNeeded(against: bytes) || !wasLoaded || previousWait != nil
             }
             guard reconcileRemote(remote, bytes: bytes) else { return false }
             _ = publishPendingEditIfNeeded(against: bytes)
             return true
         case .missing:
-            // Only retry a first upload. Never recreate a formerly verified
-            // file that has disappeared, or upload an unmarked local copy.
-            guard cloudBaseline == .missing else { return false }
+            // Pending edits alone never authorize recreating a vanished file.
+            guard cloudBaseline == .missing else {
+                return !wasLoaded || previousWait == .updating
+            }
             return publishPendingEditIfNeeded(against: nil) || !wasLoaded
         case .waiting:
-            return false
+            if cloudWait != nil { cloudWait = .updating }
+            return !wasLoaded || previousWait != cloudWait
         case .unavailable:
             blockWritesForRecovery()
             return false
@@ -714,6 +771,10 @@ actor DataStore {
 
         _ = load()
         guard loaded, !needsRecovery else { return false }
+        if cloudWait != nil && replacementBackupReason != nil {
+            noteICloudDeferred()
+            return false
+        }
         if let reason = replacementBackupReason,
            FileManager.default.fileExists(atPath: localURL.path),
            backupCurrentFile(reason: reason) == nil { return false }
@@ -758,7 +819,16 @@ actor DataStore {
             }
         }
         let cloudURL = iCloudURL
-        if let cloudURL {
+        if cloudWait != nil {
+            // Keep user edits durable across launches without writing stale
+            // bytes to iCloud. Only a current, reconciled read ends this mode.
+            guard let history,
+                  case .present(let base) = cloudBaseline, history.lastVerified() == base else {
+                noteICloudDeferred()
+                return false
+            }
+            savedLocally = writePendingLocal(encoded, history: history)
+        } else if let cloudURL {
             if ensureICloudReachable(cloudURL) {
                 let coordinator = NSFileCoordinator()
                 var error: NSError?
@@ -810,8 +880,19 @@ actor DataStore {
                             return
                         }
                     case .missing:
-                        guard cloudBaseline == .missing else {
-                            blockWritesForRecovery()
+                        if case .present(let base) = cloudBaseline {
+                            enterMissingFileMode()
+                            guard replacementBackupReason == nil, let history,
+                                  history.lastVerified() == base else {
+                                noteICloudDeferred()
+                                return
+                            }
+                            savedLocally = writePendingLocal(encoded, history: history)
+                            return
+                        }
+                        guard cloudBaseline == .missing,
+                              (try? RenamedCloudDocument.siblings(of: url).isEmpty) == true else {
+                            blockWritesForRecovery(.missingCloudFile)
                             return
                         }
                     case .waiting:
@@ -885,8 +966,13 @@ actor DataStore {
 
     private func writePendingLocal(_ bytes: Data, history: StoreSyncHistory?) -> Bool {
         do {
+            let previous = rawDocument.flatMap { history?.isPendingLocal($0) == true ? $0 : nil }
             try history?.markPendingLocal(bytes)
-            return writeLocal(bytes)
+            if writeLocal(bytes) { return true }
+            // A failed second edit must not orphan the first, still on disk.
+            if let previous { try history?.markPendingLocal(previous) }
+            else { try history?.clearPendingLocal() }
+            return false
         } catch {
             blockWritesForRecovery(.historyUnavailable)
             return false
@@ -1426,10 +1512,146 @@ actor DataStore {
         let id: URL
         let label: String
         let date: Date?
+        let isNumberedCloudCopy: Bool
     }
 
-    /// Narrow allowlist of private recovery snapshots. Archiving unresolved
-    /// iCloud versions is a review-only operation and never resolves them.
+    private func enterMissingFileMode() {
+        guard cloudWait != .missingFile else { return }
+        cloudWait = .missingFile
+        if fixtureURLs == nil {
+            Task { @MainActor in
+                NotificationCenter.default.post(name: .cloudFileMissing, object: nil)
+            }
+        }
+    }
+
+    private func rememberNumberedCopies(beside main: URL, history: StoreSyncHistory?) {
+        do { try history?.rememberNumberedCopies(beside: main) }
+        catch { logger.warning("☁️ Could not inventory numbered iCloud copies") }
+    }
+
+    struct CloudCopyReview: Identifiable, Sendable {
+        let id: URL
+        let goals: Int
+        let habits: Int
+        let days: Int
+        fileprivate let scope: String
+        fileprivate let revision: String
+    }
+
+    /// Only a current, structurally valid cloud copy can be offered for use.
+    /// An evicted candidate gets a download request and is retried later.
+    func reviewNumberedCopy(_ url: URL) -> CloudCopyReview? {
+        guard !sampleDataMode, cloudWait == .missingFile,
+              !needsRecovery || recoveryReason == .missingCloudFile,
+              let main = iCloudURL, let history = try? syncHistory(),
+              (try? history.matchesLocalOwner()) == true,
+              (try? RenamedCloudDocument.siblings(of: main).contains(url)) == true,
+              RenamedCloudDocument.isRegularFile(url),
+              case .readable(let value, let bytes) = readStoreFile(url, cloud: true),
+              value.hasUserData, (try? SharedStoreDocument.parse(bytes)) != nil else { return nil }
+        return CloudCopyReview(id: url, goals: value.goals.count, habits: value.habits.count,
+                               days: value.healthMetrics.count, scope: history.scope,
+                               revision: SharedStoreDocument.signature(bytes))
+    }
+
+    /// Restore the last verified *cloud* bytes first. Pending device edits
+    /// must still pass the normal coordinated merge and publication checks.
+    @discardableResult
+    private func attemptRenameRepair(at main: URL) -> Bool {
+        guard let missingSince, missingSince.duration(to: .now) >= renameGracePeriod,
+              let history = try? syncHistory(), (try? history.matchesLocalOwner()) == true,
+              let base = history.lastVerified(),
+              let siblings = try? RenamedCloudDocument.siblings(of: main),
+              let url = RenamedCloudDocument.candidate(in: siblings),
+              (try? history.knownNumberedCopies().contains(url.lastPathComponent)) == false,
+              let review = reviewNumberedCopy(url),
+              review.revision == SharedStoreDocument.signature(base) else { return false }
+
+        return useNumberedCopy(review, automatically: true)
+    }
+
+    /// The user may explicitly choose a different revision in the app.
+    /// In either path, pin the source through the coordinated read and never
+    /// replace a returning main document, resolve conflicts or delete siblings.
+    func useNumberedCopy(_ review: CloudCopyReview, automatically: Bool = false) -> Bool {
+        guard !sampleDataMode, cloudWait == .missingFile,
+              !needsRecovery || recoveryReason == .missingCloudFile,
+              let main = iCloudURL, let history = try? syncHistory(),
+              review.scope == history.scope, (try? history.matchesLocalOwner()) == true else { return false }
+        var error: NSError?
+        var created = false
+        NSFileCoordinator().coordinate(readingItemAt: review.id, options: .withoutChanges,
+                                       writingItemAt: main, options: [], error: &error) { source, target in
+            do {
+                guard source.standardizedFileURL == review.id.standardizedFileURL,
+                      target.standardizedFileURL == main.standardizedFileURL,
+                      let current = try syncHistory(), current.scope == review.scope,
+                      try current.matchesLocalOwner(),
+                      case .missing = readStoreFile(target, cloud: true),
+                      RenamedCloudDocument.isRegularFile(source),
+                      try cloudStatus(at: source) == .current else { return }
+                let siblings = try RenamedCloudDocument.siblings(of: main)
+                guard siblings.contains(review.id) else { return }
+                let bytes = try Data(contentsOf: source)
+                guard SharedStoreDocument.signature(bytes) == review.revision else { return }
+                if automatically {
+                    guard RenamedCloudDocument.candidate(in: siblings) == review.id,
+                          try !current.knownNumberedCopies().contains(review.id.lastPathComponent),
+                          current.lastVerified() == bytes else { return }
+                    switch readStoreFile(localURL) {
+                    case .readable(_, let local):
+                        guard local == bytes || current.isPendingLocal(local) else { return }
+                    case .missing: guard !loaded else { return }
+                    default: return
+                    }
+                }
+                try RenamedCloudDocument.create(bytes, at: target)
+                lastPublishedCloudBytes = bytes
+                created = true
+            } catch {
+                logger.error("☁️ Could not restore the renamed iCloud document")
+            }
+        }
+        guard created, error == nil else { return false }
+        rememberNumberedCopies(beside: main, history: history)
+        if fixtureURLs == nil {
+            Task { @MainActor in
+                NotificationCenter.default.post(name: .cloudFileRecovered, object: nil)
+            }
+        }
+        return true
+    }
+
+    /// User-confirmed repair only. A returning cloud file wins the race,
+    /// even if it reappears after the user opened the confirmation dialog.
+    func recreateMissingCloudFile() -> Bool {
+        guard !sampleDataMode, loaded, !needsRecovery, cloudWait == .missingFile,
+              let url = iCloudURL, let rawDocument, case .present(let base) = cloudBaseline,
+              let history = try? syncHistory(), (try? history.matchesLocalOwner()) == true,
+              history.lastVerified() == base,
+              rawDocument == base || history.isPendingLocal(rawDocument),
+              (try? Data(contentsOf: localURL)) == rawDocument else { return false }
+
+        var error: NSError?
+        var created = false
+        NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &error) { target in
+            guard case .missing = readStoreFile(target, cloud: true) else { return }
+            do {
+                try RenamedCloudDocument.create(rawDocument, at: target)
+                lastPublishedCloudBytes = rawDocument
+                created = true
+            } catch {
+                logger.error("☁️ Could not recreate the missing iCloud file")
+            }
+        }
+        guard created, error == nil else { return false }
+        rememberNumberedCopies(beside: url, history: history)
+        return true
+    }
+
+    /// Only private snapshots and numbered siblings of a missing main file
+    /// can be exported. Reviewing iCloud versions never resolves them.
     func listSyncRecoveryCopies(archiveCloudConflicts: Bool = false) -> [SyncRecoveryCopy] {
         guard !sampleDataMode else { return [] }
         let fm = FileManager.default
@@ -1452,7 +1674,9 @@ actor DataStore {
         }
         let legacyDir = localURL.deletingLastPathComponent().appendingPathComponent("Recovery Backups", isDirectory: true)
         let legacyFolders = (try? fm.contentsOfDirectory(at: legacyDir, includingPropertiesForKeys: nil)) ?? []
-        let copies = (history?.snapshotURLs() ?? []) + legacyFolders.flatMap {
+        let numbered = cloudWait == .missingFile && recoveryReason != .accountChanged
+            ? iCloudURL.flatMap { try? RenamedCloudDocument.siblings(of: $0) } ?? [] : []
+        let copies = numbered + (history?.snapshotURLs() ?? []) + legacyFolders.flatMap {
             (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? []
         }
         return copies.compactMap { url in
@@ -1462,6 +1686,7 @@ actor DataStore {
             let name = url.deletingPathExtension().lastPathComponent
             let label: String
             switch name {
+            case _ where numbered.contains(url): label = "iCloud copy · " + url.lastPathComponent
             case "LastVerifiedCloud": label = "Last verified iCloud copy"
             case "PreviousVerifiedCloud": label = "Previous verified iCloud copy"
             case "Local": label = "Local before restore"
@@ -1474,13 +1699,19 @@ actor DataStore {
                 label = "Earlier local copy"
             default: return nil
             }
-            return SyncRecoveryCopy(id: url, label: label, date: values.contentModificationDate)
+            return SyncRecoveryCopy(id: url, label: label, date: values.contentModificationDate,
+                                    isNumberedCloudCopy: numbered.contains(url))
         }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
     func exportSyncRecoveryCopy(_ id: URL) -> Data? {
         guard listSyncRecoveryCopies().contains(where: { $0.id == id }) else { return nil }
-        return try? Data(contentsOf: id)
+        var bytes: Data?
+        var error: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: id, options: .withoutChanges, error: &error) { url in
+            bytes = try? Data(contentsOf: url)
+        }
+        return bytes
     }
 
     func canRecoverLastKnownGood() -> Bool { recoveryBytes() != nil }
@@ -1529,6 +1760,7 @@ actor DataStore {
         guard recoveryReason != .accountChanged,
               let history = try? syncHistory(), (try? history.matchesLocalOwner()) == true else { return nil }
         if let good = history.lastVerified() { return good }
+        guard recoveryReason != .missingCloudFile else { return nil }
         if case .readable(let value, let bytes) = readStoreFile(localURL), value.hasUserData { return bytes }
         return nil
     }
@@ -1560,6 +1792,11 @@ actor DataStore {
                 var writeError: Error?
                 coordinator.coordinate(writingItemAt: cloudURL, options: [], error: &coordinationError) { url in
                     do {
+                        if recoveryReason == .missingCloudFile {
+                            guard case .missing = readStoreFile(url, cloud: true) else {
+                                throw CocoaError(.fileWriteFileExists)
+                            }
+                        }
                         switch try cloudStatus(at: url) {
                         case .downloaded, .notDownloaded, .uploading:
                             if fixtureURLs == nil { try? fm.startDownloadingUbiquitousItem(at: url) }
@@ -1578,7 +1815,8 @@ actor DataStore {
                            SharedStoreDocument.suspiciousContraction(previous: prior, incoming: restored) {
                             restoredBytes = try SharedStoreDocument.explicitReplacement(backup, predecessor: preimage)
                         }
-                        try restoredBytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+                        let creation: Data.WritingOptions = recoveryReason == .missingCloudFile ? .withoutOverwriting : .atomic
+                        try restoredBytes.write(to: url, options: [creation, .completeFileProtectionUnlessOpen])
                         guard try Data(contentsOf: url) == restoredBytes else { throw CocoaError(.fileWriteUnknown) }
                         try restoredBytes.write(to: localURL, options: [.atomic, .completeFileProtection])
                         guard try Data(contentsOf: localURL) == restoredBytes else { throw CocoaError(.fileWriteUnknown) }

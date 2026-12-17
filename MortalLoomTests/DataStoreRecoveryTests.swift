@@ -247,6 +247,206 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: local), bytes)
     }
 
+    func testMissingFileOpensVerifiedCopyAndReconcilesQueuedEditsAfterRelaunch() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("MortalLoom.json")
+        let numbered = dir.appendingPathComponent("MortalLoom 8.json")
+        let initial = existingData()
+        let base = try SharedStoreDocument.encoded(initial)
+        try base.write(to: local)
+        try history(for: cloud).rememberCloud(base)
+        try SharedStoreDocument.encoded(AppData.empty).write(to: numbered)
+
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .usingLocal(.missingFile) = await store.ensureLoaded() else {
+            return XCTFail("A rename must not strand a returning user on the waiting screen")
+        }
+        let opened = await store.getData()
+        XCTAssertEqual(opened.goals.map(\.id), initial.goals.map(\.id))
+        let saved = await store.addGoal(Goal(title: "On the phone"))
+        XCTAssertTrue(saved)
+        let reset = await store.resetAllData()
+        let imported = await store.importData(from: base)
+        XCTAssertFalse(reset)
+        XCTAssertFalse(imported)
+        let pending = try Data(contentsOf: local)
+        XCTAssertTrue(history(for: cloud).isPendingLocal(pending))
+        XCTAssertEqual(history(for: cloud).lastVerified(), base)
+
+        let restarted = DataStore(fixtureURLs: (local, cloud))
+        guard case .usingLocal(.missingFile) = await restarted.ensureLoaded() else {
+            return XCTFail("A queued edit should survive a restart")
+        }
+        let waiting = await restarted.documentSyncStatus()
+        XCTAssertEqual(waiting, .missingCloudFile)
+        _ = await restarted.reloadIfNeeded()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cloud.path))
+        XCTAssertEqual(try Data(contentsOf: numbered), try SharedStoreDocument.encoded(AppData.empty))
+
+        var remote = initial
+        remote.goals[0].title = "Edited on Mac"
+        try SharedStoreDocument.encoded(remote).write(to: cloud)
+        let changed = await restarted.reloadIfNeeded()
+        XCTAssertTrue(changed)
+        guard case .ready(let merged) = await restarted.ensureLoaded() else {
+            return XCTFail("Expected automatic reconciliation")
+        }
+        XCTAssertEqual(merged.goals.map(\.title), ["Edited on Mac", "On the phone"])
+        let synced = try Data(contentsOf: cloud)
+        XCTAssertEqual(try Data(contentsOf: local), synced)
+        XCTAssertEqual(history(for: cloud).lastVerified(), synced)
+        XCTAssertFalse(history(for: cloud).isPendingLocal(synced))
+    }
+
+    func testStalledCloudUsesOnlyVerifiedLocalBytesAndSignalsUnchangedReturn() async throws {
+        for status in [DataStore.CloudStatus.downloaded, .notDownloaded, .uploading] {
+            let dir = try makeDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let local = dir.appendingPathComponent("local.json")
+            let cloud = dir.appendingPathComponent("cloud.json")
+            let current = dir.appendingPathComponent("current")
+            let base = try SharedStoreDocument.encoded(existingData())
+            try base.write(to: cloud)
+            try base.write(to: local)
+            try history(for: cloud).rememberCloud(base)
+            let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: {
+                FileManager.default.fileExists(atPath: current.path) ? .current : status
+            })
+            guard case .usingLocal(.updating) = await store.ensureLoaded() else {
+                return XCTFail("Expected a local session while iCloud is busy")
+            }
+            let stillWaiting = await store.reloadIfNeeded()
+            XCTAssertFalse(stillWaiting)
+            try Data().write(to: current)
+            let resumed = await store.reloadIfNeeded()
+            XCTAssertTrue(resumed, "Even identical bytes must end the local session")
+            guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected ready") }
+            let repeated = await store.reloadIfNeeded()
+            XCTAssertFalse(repeated)
+            XCTAssertEqual(try Data(contentsOf: cloud), base)
+        }
+    }
+
+    func testFailedSecondOfflineSaveKeepsFirstEditPendingAndRefusesAConflictingReturn() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        var value = existingData()
+        let base = try SharedStoreDocument.encoded(value)
+        try base.write(to: local)
+        let history = history(for: cloud)
+        try history.rememberCloud(base)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .usingLocal = await store.ensureLoaded() else { return XCTFail("Expected local") }
+        value.goals[0].title = "On this phone"
+        let first = await store.save(value)
+        XCTAssertTrue(first)
+        let pending = try Data(contentsOf: local)
+        let held = dir.appendingPathComponent("held.json")
+        try FileManager.default.moveItem(at: local, to: held)
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: false)
+        try Data().write(to: local.appendingPathComponent("prevent-replacement"))
+        let second = await store.addGoal(Goal(title: "Should fail"))
+        XCTAssertFalse(second)
+        XCTAssertTrue(history.isPendingLocal(pending))
+        try FileManager.default.removeItem(at: local)
+        try FileManager.default.moveItem(at: held, to: local)
+
+        let restarted = DataStore(fixtureURLs: (local, cloud))
+        guard case .usingLocal = await restarted.ensureLoaded() else { return XCTFail("Expected pending") }
+        value.goals[0].title = "On the Mac"
+        let remote = try SharedStoreDocument.encoded(value)
+        try remote.write(to: cloud)
+        _ = await restarted.reloadIfNeeded()
+        guard case .needsRecovery = await restarted.ensureLoaded() else { return XCTFail("Expected review") }
+        let reason = await restarted.currentRecoveryReason()
+        XCTAssertEqual(reason, .divergentEdits)
+        XCTAssertEqual(try Data(contentsOf: local), pending)
+        XCTAssertEqual(try Data(contentsOf: cloud), remote)
+        XCTAssertTrue(history.isPendingLocal(pending))
+    }
+
+    func testUnmarkedDivergenceAndOtherAccountsCannotStartLocalSession() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let other = dir.appendingPathComponent("other.json")
+        let base = try SharedStoreDocument.encoded(existingData())
+        try history(for: cloud).rememberCloud(base)
+        try SharedStoreDocument.encoded(AppData.empty).write(to: local)
+        let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: { .downloaded })
+        guard case .waitingForCloud = await store.ensureLoaded() else {
+            return XCTFail("An unmarked divergence must not become an editable baseline")
+        }
+        let saved = await store.save(existingData())
+        XCTAssertFalse(saved)
+
+        try base.write(to: local)
+        let switched = DataStore(fixtureURLs: (local, other), fixtureCloudStatus: { .notDownloaded })
+        guard case .needsRecovery = await switched.ensureLoaded() else {
+            return XCTFail("Must not open another account's copy")
+        }
+        let reason = await switched.currentRecoveryReason()
+        XCTAssertEqual(reason, .accountChanged)
+    }
+
+    func testNumberedCopiesAloneRequireReviewAndCannotReplaceAReturningFile() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("MortalLoom.json")
+        let numbered = dir.appendingPathComponent("MortalLoom 8.json")
+        let bytes = try SharedStoreDocument.encoded(existingData())
+        try bytes.write(to: numbered)
+        try bytes.write(to: dir.appendingPathComponent("MortalLoom test.json"))
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .needsRecovery = await store.ensureLoaded() else {
+            return XCTFail("Must not start fresh or pick a numbered copy automatically")
+        }
+        let reason = await store.currentRecoveryReason()
+        XCTAssertEqual(reason, .missingCloudFile)
+        let copies = await store.listSyncRecoveryCopies()
+        XCTAssertEqual(copies.map(\.id), [numbered])
+        let exported = await store.exportSyncRecoveryCopy(numbered)
+        XCTAssertEqual(exported, bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cloud.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: local.path))
+        let returning = try SharedStoreDocument.encoded(existingData())
+        try returning.write(to: cloud)
+        let restored = await store.recoverFromBackup(bytes)
+        XCTAssertFalse(restored)
+        XCTAssertEqual(try Data(contentsOf: cloud), returning)
+        guard case .ready = await store.ensureLoaded(retry: true) else { return XCTFail("Expected ready") }
+    }
+
+    func testExplicitRecreationOnlyCreatesAnAbsentFileFromTheTrustedDeviceCopy() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let bytes = try SharedStoreDocument.encoded(existingData())
+        try bytes.write(to: local)
+        try history(for: cloud).rememberCloud(bytes)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .usingLocal(.missingFile) = await store.ensureLoaded() else { return XCTFail("Expected local") }
+        let returning = try SharedStoreDocument.encoded(existingData())
+        try returning.write(to: cloud)
+        let refused = await store.recreateMissingCloudFile()
+        XCTAssertFalse(refused)
+        XCTAssertEqual(try Data(contentsOf: cloud), returning)
+        try FileManager.default.removeItem(at: cloud)
+        let created = await store.recreateMissingCloudFile()
+        XCTAssertTrue(created)
+        XCTAssertEqual(try Data(contentsOf: cloud), bytes)
+        let changed = await store.reloadIfNeeded()
+        XCTAssertTrue(changed)
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected ready") }
+    }
+
     func testPendingFirstUploadRequiresReviewWhenNewerCloudHasNoCommonAncestor() async throws {
         let dir = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -717,6 +717,7 @@ struct SettingsView: View {
         case nil: "Checking iCloud…"
         case .localOnly: "Local storage only"
         case .noCloudCopy: "No iCloud document verified yet"
+        case .missingCloudFile: "The iCloud file is missing. Changes are saved on this device."
         case .waitingForDownload: "Waiting for the iCloud document to download"
         case .pendingUpload: "Local changes waiting for iCloud upload"
         case .recoveryRequired: "Recovery required before syncing"
@@ -1452,12 +1453,13 @@ struct MortalLoomExportDocument: FileDocument {
 }
 
 
-/// Recovery snapshots remain in the local sandbox until the user selects a
-/// copy and destination using the system's document exporter.
+/// Only the selected local snapshot or numbered iCloud copy is exported.
 struct SyncRecoveryCopiesView: View {
     let archiveCloudConflicts: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var copies: [DataStore.SyncRecoveryCopy] = []
+    @State private var review: DataStore.CloudCopyReview?
+    @State private var showCopyConfirmation = false
     @State private var isLoading = true
     @State private var document: MortalLoomExportDocument?
     @State private var showExport = false
@@ -1477,16 +1479,24 @@ struct SyncRecoveryCopiesView: View {
                     ProgressView("Checking for recovery copies…")
                 } else if copies.isEmpty {
                     Text("No recovery copies are available.")
+                } else if copies.contains(where: \.isNumberedCloudCopy) {
+                    Text("Select an iCloud copy to review it. Other copies are available for export.")
+                        .font(.footnote)
                 }
                 ForEach(copies) { copy in
                     Button {
-                        Task {
-                            guard let bytes = await DataStore.shared.exportSyncRecoveryCopy(copy.id) else {
-                                exportError = "Couldn’t read the selected copy."
-                                return
+                        exportError = nil
+                        if copy.isNumberedCloudCopy {
+                            Task {
+                                review = await DataStore.shared.reviewNumberedCopy(copy.id)
+                                if review != nil {
+                                    showCopyConfirmation = true
+                                } else {
+                                    exportError = "This copy isn’t ready or couldn’t be verified. Check again after iCloud syncs."
+                                }
                             }
-                            document = MortalLoomExportDocument(data: bytes)
-                            showExport = true
+                        } else {
+                            export(copy.id)
                         }
                     } label: {
                         VStack(alignment: .leading) {
@@ -1508,9 +1518,34 @@ struct SyncRecoveryCopiesView: View {
             copies = await DataStore.shared.listSyncRecoveryCopies(archiveCloudConflicts: archiveCloudConflicts)
             isLoading = false
         }
+        .confirmationDialog("Use this iCloud copy?", isPresented: $showCopyConfirmation,
+                            titleVisibility: .visible, presenting: review) { copy in
+            Button("Use This Copy") {
+                Task {
+                    let created = await DataStore.shared.useNumberedCopy(copy)
+                    await ICloudMonitor.shared.syncNow()
+                    if created { dismiss() }
+                    else { exportError = "The files changed or couldn’t be verified. Review the copies again." }
+                }
+            }
+            Button("Export Copy…") { export(copy.id) }
+        } message: { copy in
+            Text("\(copy.id.lastPathComponent) contains \(copy.goals) goals, \(copy.habits) habits and \(copy.days) days of health data. Other devices will sync with this copy. Existing files will be kept.")
+        }
         .fileExporter(isPresented: $showExport, document: document, contentType: .json,
                       defaultFilename: "MortalLoom-recovery") { result in
             if case .failure = result { exportError = "Couldn’t export the selected copy." }
+        }
+    }
+
+    private func export(_ id: URL) {
+        Task {
+            guard let bytes = await DataStore.shared.exportSyncRecoveryCopy(id) else {
+                exportError = "Couldn’t read the selected copy."
+                return
+            }
+            document = MortalLoomExportDocument(data: bytes)
+            showExport = true
         }
     }
 }

@@ -154,6 +154,9 @@ struct ContentView: View {
     @State private var iCloudWarning: String?
     private enum StartupScreen { case checking, waiting, ready, recovery }
     @State private var startupScreen: StartupScreen = .checking
+    @State private var localSession: DataStore.CloudWait?
+    @State private var showRecreateConfirmation = false
+    @State private var recoveryNotice: String?
     @Environment(\.scenePhase) private var scenePhase
     @State private var showRecoveryConfirmation = false
     @State private var showRecoveryPicker = false
@@ -164,6 +167,11 @@ struct ContentView: View {
     @State private var canUseCurrentCloud = false
     @State private var showCurrentCloudConfirmation = false
     @State private var showSyncRecoveryCopies = false
+
+    private var waitingForCloud: Bool {
+        startupScreen == .waiting || (startupScreen == .ready && localSession != nil)
+            || (startupScreen == .recovery && recoveryReason == .missingCloudFile)
+    }
 
     // Bridge for OverviewView's Int-based selectedTab binding
     private var selectedTabBinding: Binding<Int> {
@@ -183,17 +191,14 @@ struct ContentView: View {
                 ContentUnavailableView {
                     Label("Waiting for iCloud", systemImage: "icloud.and.arrow.down")
                 } description: {
-                    Text("iCloud hasn’t made your current data available yet. No edits or imports will run while MortalLoom waits.")
+                    Text("MortalLoom can’t verify the saved data yet. It will keep checking iCloud automatically. Edits and imports are paused.")
                 } actions: {
-                    Button("Check Again") {
-                        startupScreen = .checking
-                        Task { await openDataStore() }
-                    }
-                    .buttonStyle(.borderedProminent)
+                    checkCloudButton.buttonStyle(.borderedProminent)
                 }
             case .recovery:
                 ContentUnavailableView {
-                    Label("Can’t open your data", systemImage: "externaldrive.badge.exclamationmark")
+                    Label(recoveryReason == .missingCloudFile ? "Checking iCloud copies" : "Can’t open your data",
+                          systemImage: "externaldrive.badge.exclamationmark")
                 } description: {
                     Text(recoveryExplanation)
                     if let recoveryMessage { Text(recoveryMessage) }
@@ -207,7 +212,9 @@ struct ContentView: View {
                         Button("Restore Last Verified Copy…") { showVerifiedRecoveryConfirmation = true }
                     }
                     Button("Restore from File…") { showRecoveryConfirmation = true }
-                    Button("Browse Recovery Copies…") { showSyncRecoveryCopies = true }
+                    Button(recoveryReason == .missingCloudFile ? "Review iCloud Copies…" : "Browse Recovery Copies…") {
+                        showSyncRecoveryCopies = true
+                    }
                     if canUseCurrentCloud {
                         Button("Use Current iCloud Copy…") { showCurrentCloudConfirmation = true }
                     }
@@ -219,6 +226,29 @@ struct ContentView: View {
                 iOSContent
                 #endif
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if startupScreen == .ready, let localSession {
+                localCopyNotice(localSession)
+            }
+        }
+        .task(id: waitingForCloud && scenePhase == .active) {
+            guard waitingForCloud, scenePhase == .active else { return }
+            await ICloudMonitor.shared.retryWhileWaiting()
+        }
+        .confirmationDialog("Create the missing iCloud file?", isPresented: $showRecreateConfirmation,
+                            titleVisibility: .visible) {
+            Button("Create from This Device") {
+                Task {
+                    let created = await DataStore.shared.recreateMissingCloudFile()
+                    await ICloudMonitor.shared.syncNow()
+                    if !created, case .usingLocal = await DataStore.shared.ensureLoaded() {
+                        showToast($iCloudWarning, message: "Couldn’t create the iCloud file. Your edits are still on this device.", duration: 5)
+                    }
+                }
+            }
+        } message: {
+            Text("Other devices will sync with this device’s saved copy. It may lack recent changes from other devices. Existing iCloud files will be left in place.")
         }
         .sheet(isPresented: $showSyncRecoveryCopies) {
             SyncRecoveryCopiesView(archiveCloudConflicts: true)
@@ -286,6 +316,14 @@ struct ContentView: View {
             }
         }
         .toast($iCloudWarning, icon: "icloud.slash", tint: .warning)
+        .toast($recoveryNotice)
+        .onReceive(NotificationCenter.default.publisher(for: .cloudFileRecovered)) { _ in
+            showToast($recoveryNotice, message: "Recovered the iCloud file. The original copy is still available.", duration: 5)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudFileMissing)) { _ in
+            guard startupScreen == .ready else { return }
+            Task { await openDataStore() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .iCloudWriteUnavailable)) { _ in
             showToast($iCloudWarning,
                       message: "iCloud is unavailable. Changes may not sync.",
@@ -305,7 +343,7 @@ struct ContentView: View {
             // Pull fresh Health data when returning to the app (throttled to
             // once per 15 min inside HealthKitSync; the cold-launch import
             // already covers the first activation).
-            if phase == .active && startupScreen == .ready && !showOnboarding {
+            if phase == .active && startupScreen == .ready && localSession == nil && !showOnboarding {
                 Task { await requestHealthKitAndSync(throttled: true) }
             }
         }
@@ -327,13 +365,16 @@ struct ContentView: View {
             Task { await showSyncRecovery() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
-            if startupScreen == .waiting {
-                startupScreen = .checking
-                Task { await openDataStore() }
-            }
+            guard waitingForCloud else { return }
+            Task { await openDataStore() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .showOnboarding)) { _ in
-            if startupScreen == .ready { showOnboarding = true }
+            guard startupScreen == .ready else { return }
+            if localSession == nil {
+                showOnboarding = true
+            } else {
+                showToast($iCloudWarning, message: "Setup will be available after iCloud syncs.")
+            }
         }
         #if os(iOS)
         // macOS routes through MacContentView's own selectedPage state —
@@ -385,6 +426,37 @@ struct ContentView: View {
         }
     }
 
+    private var checkCloudButton: some View {
+        Button(ICloudMonitor.shared.isSyncing ? "Checking…" : "Check Again") {
+            Task { await ICloudMonitor.shared.syncNow() }
+        }
+        .disabled(ICloudMonitor.shared.isSyncing)
+    }
+
+    private func localCopyNotice(_ reason: DataStore.CloudWait) -> some View {
+        VStack(spacing: 6) {
+            Text(reason == .missingFile
+                 ? "Checking iCloud copies automatically. Edits are saved on this device."
+                 : "Using saved data. Edits stay on this device until iCloud syncs.")
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 16) {
+                checkCloudButton
+                if reason == .missingFile {
+                    Menu("Recovery") {
+                        Button("Review iCloud Copies…") { showSyncRecoveryCopies = true }
+                        Button("Create from This Device…") { showRecreateConfirmation = true }
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+        }
+        .font(.footnote)
+        .padding(8)
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial)
+    }
+
     private var recoveryExplanation: String {
         switch recoveryReason {
         case .unreadable:
@@ -397,15 +469,19 @@ struct ContentView: View {
             "The local copy belongs to a different iCloud account. MortalLoom won’t upload it to this account automatically."
         case .historyUnavailable:
             "MortalLoom couldn’t save a verified recovery copy. Check your available storage before trying again."
+        case .missingCloudFile:
+            "The main file is missing. MortalLoom checks for a verified match automatically. You can also review saved copies and choose one here."
         }
     }
 
     private func showSyncRecovery() async {
         showOnboarding = false
+        localSession = nil
         recoveryReason = await DataStore.shared.currentRecoveryReason()
         hasVerifiedRecoveryCopy = await DataStore.shared.canRecoverLastKnownGood()
         canUseCurrentCloud = await DataStore.shared.canAcceptCurrentCloudForRecovery()
         startupScreen = .recovery
+        if recoveryReason == .missingCloudFile { ICloudMonitor.shared.start() }
     }
 
     private func openDataStore(retry: Bool = false) async {
@@ -413,7 +489,15 @@ struct ContentView: View {
         switch await DataStore.shared.ensureLoaded(retry: retry) {
         case .ready(let value):
             loaded = value
+            if waitingForCloud { showSyncRecoveryCopies = false }
+            localSession = nil
+        case .usingLocal(let reason):
+            localSession = reason
+            startupScreen = .ready
+            ICloudMonitor.shared.start()
+            return
         case .waitingForCloud:
+            localSession = nil
             startupScreen = .waiting
             ICloudMonitor.shared.start()
             return
@@ -446,6 +530,7 @@ struct ContentView: View {
     /// launches and from the onboarding cover's `onDismiss` on first launch, so
     /// the import isn't deferred to the next run when onboarding owns the prompt.
     private func requestHealthKitAndSync(throttled: Bool = false) async {
+        guard localSession == nil else { return }
         // Never touch HealthKit in the isolated debug modes. Sample-data and
         // fresh-start runs stay in-memory so screenshot / new-user flows can't
         // pull real health samples into the supposedly empty store. The startup

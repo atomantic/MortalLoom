@@ -22,16 +22,15 @@ final class ICloudMonitorTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        // Tear down any live query a lifecycle test left running so it can't
-        // post callbacks into a later, unrelated test, and reset the shared
-        // store so no merge could leak into another suite.
-        ICloudMonitor.shared.stop()
         await DataStore.shared.setInMemory(.empty)
         try await super.tearDown()
     }
 
     func testNotSyncingInitially() {
-        XCTAssertFalse(ICloudMonitor.shared.isSyncing)
+        // The host app may already be gathering metadata on its own monitor.
+        let monitor = ICloudMonitor()
+        XCTAssertFalse(monitor.isMonitoring)
+        XCTAssertFalse(monitor.isSyncing)
     }
 
     func testOneExternalEventImmediatelyAfterAnOwnWriteStillReloads() async {
@@ -52,9 +51,25 @@ final class ICloudMonitorTests: XCTestCase {
     }
 
     func testSyncNowResetsSyncingFlag() async {
-        await ICloudMonitor.shared.syncNow()
-        XCTAssertFalse(ICloudMonitor.shared.isSyncing,
+        let monitor = ICloudMonitor()
+        await monitor.syncNow()
+        XCTAssertFalse(monitor.isSyncing,
                        "syncNow must clear isSyncing once the reload attempt finishes")
+    }
+
+    func testWaitingRetriesWithoutMetadataEventsAndStopsOnCancellation() async {
+        var reads = 0
+        let monitor = ICloudMonitor(reload: {
+            reads += 1
+            return reads == 2
+        })
+        let resumed = expectation(forNotification: .dataDidSync, object: nil)
+        let task = Task { await monitor.retryWhileWaiting(initialDelay: .milliseconds(10)) }
+        await fulfillment(of: [resumed], timeout: 2)
+        task.cancel()
+        await task.value
+        XCTAssertEqual(reads, 2)
+        XCTAssertFalse(monitor.isSyncing)
     }
 
     private var accountAvailable = true
@@ -103,21 +118,22 @@ final class ICloudMonitorTests: XCTestCase {
     }
 
     func testStartIsIdempotentAndStopResets() {
-        ICloudMonitor.shared.start()
-        XCTAssertTrue(ICloudMonitor.shared.isMonitoring, "start() must arm the monitor")
+        let monitor = ICloudMonitor()
+        monitor.start()
+        XCTAssertTrue(monitor.isMonitoring, "start() must arm the monitor")
 
         // A second start() must be a guarded no-op — still monitoring, no crash.
-        ICloudMonitor.shared.start()
-        XCTAssertTrue(ICloudMonitor.shared.isMonitoring, "a redundant start() must leave the monitor armed")
+        monitor.start()
+        XCTAssertTrue(monitor.isMonitoring, "a redundant start() must leave the monitor armed")
 
-        ICloudMonitor.shared.stop()
-        XCTAssertFalse(ICloudMonitor.shared.isMonitoring, "stop() must disarm the monitor")
+        monitor.stop()
+        XCTAssertFalse(monitor.isMonitoring, "stop() must disarm the monitor")
 
         // After stop, start() re-arms — proves stop() cleared the query handle.
-        ICloudMonitor.shared.start()
-        XCTAssertTrue(ICloudMonitor.shared.isMonitoring, "start() after stop() must re-arm the monitor")
+        monitor.start()
+        XCTAssertTrue(monitor.isMonitoring, "start() after stop() must re-arm the monitor")
 
-        ICloudMonitor.shared.stop()
-        XCTAssertFalse(ICloudMonitor.shared.isMonitoring)
+        monitor.stop()
+        XCTAssertFalse(monitor.isMonitoring)
     }
 }

@@ -10,6 +10,7 @@ struct StoreSyncHistory {
     private var baseline: URL { scopedDirectory.appendingPathComponent("LastVerifiedCloud.json") }
     private var previous: URL { scopedDirectory.appendingPathComponent("PreviousVerifiedCloud.json") }
     private var pending: URL { scopedDirectory.appendingPathComponent("PendingLocalRevision") }
+    private var siblings: URL { scopedDirectory.appendingPathComponent("KnownNumberedCopies") }
     private var owner: URL { directory.appendingPathComponent("LocalCopyOwner") }
 
     func matchesLocalOwner() throws -> Bool {
@@ -18,6 +19,20 @@ struct StoreSyncHistory {
     }
 
     func lastVerified() -> Data? { verified(at: baseline) }
+
+    /// A copy that was already beside a healthy main document cannot prove
+    /// a later rename, even if its contents happen to be a byte-for-byte match.
+    func knownNumberedCopies() throws -> [String] {
+        do { return try JSONDecoder().decode([String].self, from: Data(contentsOf: siblings)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return [] }
+    }
+
+    func rememberNumberedCopies(beside main: URL) throws {
+        let names = try RenamedCloudDocument.siblings(of: main).map(\.lastPathComponent).sorted()
+        guard try names != knownNumberedCopies() else { return }
+        try createDirectory()
+        try write(JSONEncoder().encode(names), to: siblings)
+    }
 
     func rememberCloud(_ bytes: Data) throws {
         try createDirectory()

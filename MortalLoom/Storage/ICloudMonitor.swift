@@ -48,7 +48,10 @@ final class ICloudMonitor {
 
         let q = NSMetadataQuery()
         q.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
-        q.predicate = NSPredicate(format: "%K == %@", NSMetadataItemFSNameKey, "MortalLoom.json")
+        // A rename or a completed sibling download can be the only event.
+        // DataStore restricts recovery to numbered files next to the main one.
+        q.predicate = NSPredicate(format: "%K == %@ OR %K LIKE %@", NSMetadataItemFSNameKey,
+                                  "MortalLoom.json", NSMetadataItemFSNameKey, "MortalLoom *.json")
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(queryDidFinishGathering),
@@ -105,9 +108,19 @@ final class ICloudMonitor {
     /// Manual sync — force reload from iCloud.
     func syncNow() async {
         logger.info("☁️ manual sync triggered")
-        isSyncing = true
         await applyReloadIfNeeded()
-        isSyncing = false
+    }
+
+    /// A metadata change isn't guaranteed when the container becomes ready.
+    /// The foreground view owns this task and cancels it on sync or dismissal.
+    func retryWhileWaiting(initialDelay: Duration = .seconds(1)) async {
+        var delay = initialDelay
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled else { return }
+            if !isSyncing { await applyReloadIfNeeded() }
+            delay = min(delay * 2, .seconds(30))
+        }
     }
 
     @objc private func queryDidFinishGathering(_ notification: Notification) {
@@ -139,13 +152,13 @@ final class ICloudMonitor {
 
             // Exact revision comparison handles our own writes; don't
             // drop a real concurrent cloud event during a cooldown window.
-            isSyncing = true
             await applyReloadIfNeeded()
-            isSyncing = false
         }
     }
 
     private func applyReloadIfNeeded() async {
+        isSyncing = true
+        defer { isSyncing = false }
         if isMonitoring { refreshAvailability() }
         let didChange = await reload()
         if didChange {

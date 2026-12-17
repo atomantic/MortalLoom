@@ -23,6 +23,15 @@ After each transfer, compare **Goals**, **Reflections** and fresh JSON exports o
 - [ ] **Recovery.** Add a third goal `QA Third`. Verify three goals on both devices and keep a Mac export. Quit the Mac app. On the phone delete both standard goals, then the North Star, via each editor’s **Delete Goal**. Allow upload to finish. Reopen on Mac. The drop from three goals to zero should pause edits at **Can’t open your data**. Inspect **Browse Recovery Copies…**. Use **Restore from File… → Choose Backup…** with the three-goal export. Verify all three goals and markers on both devices after relaunch.
 - [ ] **Account isolation.** Quit the Mac app and switch the disposable login to **B**, retaining the app sandbox. Reopen and expect a different-account warning with writes blocked. Avoid restore and import. Return to **A** and verify the original dataset. Check **B** from a clean test login for unintended uploads.
 
+## Missing document on launch
+
+Use only the disposable account and fictional data from this test. Keep the exports above. Quit both apps before renaming the test document.
+
+- [ ] **Automatic repair.** Verify both devices have the same revision. Rename the test account’s `MortalLoom.json` to an unused name such as `MortalLoom 8.json`. Once the rename reaches the phone, open MortalLoom. Leave it active without tapping anything. Expect the saved goals immediately, then automatic recovery after the five-second grace period and the next sync check. Verify the numbered file is intact and the main file returns with both markers.
+- [ ] **Edit during recovery.** Repeat with a new numbered name while the app is open. Save a note before recovery. Confirm the note reaches the Mac and the numbered original stays unchanged.
+- [ ] **Ambiguous copies.** With both apps closed, rename the main file again and put a more recently modified, different test export under another numbered name. Verify no automatic creation. On the phone, choose **Recovery → Review iCloud Copies…**, inspect the counts and cancel. Return the original filename on the Mac. The notice should disappear on the phone without a tap.
+- [ ] **Clean device.** Repeat the rename with a clean sandbox on the receiving device. Verify no onboarding or automatic writes. Select **Review iCloud Copies…**, choose the expected test copy and confirm **Use This Copy**. Verify the main file returns, the chosen original remains intact and no export or file picker was required.
+
 ## Record results
 
 Record build, iOS and macOS versions, date and network conditions. Use one row per check. Mark untested paths **Blocked**. Exclude exports, identifiers, tokens and screenshots.
