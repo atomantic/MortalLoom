@@ -39,6 +39,74 @@ final class DataStoreConcurrencyTests: XCTestCase {
         await DataStore.shared.setInMemory(.empty)
     }
 
+    func testStalledGenomeReadAllowsExportAndAutomaticRepair() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let cloud = folder.appendingPathComponent("Cloud")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let local = folder.appendingPathComponent("local.json")
+        let main = cloud.appendingPathComponent("MortalLoom.json")
+        let renamed = cloud.appendingPathComponent("MortalLoom 8.json")
+        var value = AppData.empty
+        value.goals = [Goal(title: "Test")]
+        let bytes = try SharedStoreDocument.encoded(value)
+        try bytes.write(to: main)
+        let genome = cloud.appendingPathComponent("genome-raw.txt")
+        try Data("fixture".utf8).write(to: genome)
+
+        let started = expectation(description: "Reading the optional file")
+        let release = DispatchSemaphore(value: 0)
+        let store = DataStore(fixtureURLs: (local, main), renameGracePeriod: .zero, readGenomeData: { url in
+            XCTAssertEqual(url, genome)
+            started.fulfill()
+            XCTAssertEqual(release.wait(timeout: .now() + 5), .success, "The store blocked behind the file read")
+            return try? Data(contentsOf: url)
+        })
+        // Establish a verified baseline, then relaunch after the rename.
+        _ = await DataStore(fixtureURLs: (local, main)).ensureLoaded()
+        try FileManager.default.moveItem(at: main, to: renamed)
+        guard case .usingLocal(.missingFile) = await store.ensureLoaded() else {
+            return XCTFail("Expected the app to open the verified local copy")
+        }
+        let reading = Task { await store.loadGenomeFile() }
+        await fulfillment(of: [started], timeout: 2)
+        let exported = await store.exportData()
+        let changed = await store.reloadIfNeeded()
+        let status = await store.documentSyncStatus()
+        release.signal()
+        let result = await reading.value
+
+        XCTAssertEqual(exported, bytes)
+        XCTAssertTrue(changed)
+        guard case .verified = status else { return XCTFail("Expected a verified revision") }
+        XCTAssertEqual(try Data(contentsOf: main), bytes)
+        XCTAssertEqual(try Data(contentsOf: renamed), bytes)
+        XCTAssertEqual(result, "fixture")
+    }
+
+    func testDeletedGenomeCannotReturnFromAnEarlierRead() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let local = folder.appendingPathComponent("local.json")
+        let started = expectation(description: "Captured original bytes")
+        let release = DispatchSemaphore(value: 0)
+        let store = DataStore(fixtureURLs: (local, nil), readGenomeData: { url in
+            let bytes = try? Data(contentsOf: url)
+            XCTAssertEqual(bytes, Data("original".utf8))
+            started.fulfill()
+            XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+            return bytes
+        })
+        await store.saveGenomeFile("original")
+        let reading = Task { await store.loadGenomeFile() }
+        await fulfillment(of: [started], timeout: 2)
+        await store.deleteGenomeFile()
+        release.signal()
+        let result = await reading.value
+        XCTAssertNil(result)
+    }
+
     // MARK: - The fix: concurrent atomic mutations all survive
 
     /// Pre-populate bodyEntries, then concurrently append to bodyEntries (the

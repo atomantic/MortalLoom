@@ -49,6 +49,7 @@ actor DataStore {
     // the app sandbox or its iCloud account.
     private let fixtureURLs: (local: URL, cloud: URL?)?
     private let fixtureCloudStatus: (@Sendable () -> CloudStatus)?
+    private let readGenomeData: @Sendable (URL) -> Data?
     private let renameGracePeriod: Duration
     private var missingSince: ContinuousClock.Instant?
     // Writes the widget snapshot. Nil for fixture-backed stores unless a test
@@ -62,9 +63,11 @@ actor DataStore {
     init(fixtureURLs: (local: URL, cloud: URL?)? = nil,
          fixtureCloudStatus: (@Sendable () -> CloudStatus)? = nil,
          renameGracePeriod: Duration = .seconds(5),
+         readGenomeData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) },
          widgetPublisher: (@Sendable (AppData) -> Void)? = nil) {
         self.fixtureURLs = fixtureURLs
         self.renameGracePeriod = renameGracePeriod
+        self.readGenomeData = readGenomeData
         if let widgetPublisher {
             self.widgetPublisher = widgetPublisher
         } else if fixtureURLs == nil {
@@ -90,6 +93,7 @@ actor DataStore {
     /// Reset the cached iCloud container URL + reachability so the next access
     /// re-resolves for the current iCloud identity.
     private func invalidateICloudCaches() {
+        invalidateGenomeRead()
         cachedUbiquityURL = nil
         missingSince = nil
         loaded = false
@@ -213,6 +217,7 @@ actor DataStore {
     /// Debug-only: switch this store into in-memory mode so writes don't
     /// touch disk or iCloud. Irreversible for the process lifetime.
     func enableSampleDataMode() {
+        invalidateGenomeRead()
         sampleDataMode = true
     }
 
@@ -297,6 +302,8 @@ actor DataStore {
     }
 
     private var sampleGenome: String?
+    private var genomeRead: Task<String?, Never>?
+    private var genomeRevision = 0
 
     private var localGenomeURL: URL {
         localURL.deletingLastPathComponent().appendingPathComponent("genome-raw.txt")
@@ -1452,6 +1459,7 @@ actor DataStore {
 
     func saveGenomeFile(_ content: String) {
         if sampleDataMode { sampleGenome = content; return }
+        invalidateGenomeRead()
         guard let data = content.data(using: .utf8) else { return }
         // Genome data is the most sensitive payload in the app — full data
         // protection while the device is locked.
@@ -1470,22 +1478,47 @@ actor DataStore {
         }
     }
 
-    func loadGenomeFile() -> String? {
+    /// iCloud can stall a synchronous read even when it reports the file as
+    /// current. Share one read and leave the store free to sync, edit and export.
+    func loadGenomeFile() async -> String? {
         if sampleDataMode { return sampleGenome }
-        let url = bestGenomeURL()
-        guard let data = try? Data(contentsOf: url),
-              let content = String(data: data, encoding: .utf8) else { return nil }
+        guard !Task.isCancelled else { return nil }
+        let revision = genomeRevision
+        let read: Task<String?, Never>
+        if let genomeRead {
+            read = genomeRead
+        } else {
+            let local = localGenomeURL
+            let cloud = iCloudGenomeURL
+            read = Task { [readGenomeData] in
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .utility).async {
+                        let url = FileManager.default.newerOf(cloud: cloud, local: local)
+                        let content = readGenomeData(url).flatMap { String(data: $0, encoding: .utf8) }
+                        continuation.resume(returning: content)
+                    }
+                }
+            }
+            genomeRead = read
+        }
+        let content = await read.value
+        if genomeRead == read { genomeRead = nil }
+        guard revision == genomeRevision, !Task.isCancelled else { return nil }
         return content
+    }
+
+    /// Check the revision for every waiter, including those that resume after
+    /// the first waiter has already cleared the shared task.
+    private func invalidateGenomeRead() {
+        genomeRevision += 1
+        genomeRead = nil
     }
 
     func deleteGenomeFile() {
         if sampleDataMode { sampleGenome = nil; return }
+        invalidateGenomeRead()
         try? FileManager.default.removeItem(at: localGenomeURL)
         if let url = iCloudGenomeURL { try? FileManager.default.removeItem(at: url) }
-    }
-
-    private func bestGenomeURL() -> URL {
-        FileManager.default.newerOf(cloud: iCloudGenomeURL, local: localGenomeURL)
     }
 
     func exportData() -> Data? {

@@ -6,15 +6,16 @@ import Foundation
 enum RenamedCloudDocument {
     static func siblings(of main: URL) throws -> [URL] {
         let stem = main.deletingPathExtension().lastPathComponent + " "
-        return try FileManager.default.contentsOfDirectory(
-            at: main.deletingLastPathComponent(),
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
-        ).filter { url in
-            let name = url.deletingPathExtension().lastPathComponent
-            let suffix = name.dropFirst(stem.count)
-            return url.pathExtension == main.pathExtension && name.hasPrefix(stem)
-                && suffix.first != "0" && suffix.allSatisfy { $0.isASCII && $0.isNumber }
-                && (Int(suffix) ?? 0) >= 2
+        let directory = main.deletingLastPathComponent()
+        let ext = "." + main.pathExtension
+        // URL enumeration can rewrite /var to /private/var on macOS. Preserve
+        // the main file's parent for exact review and export identity checks.
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { name in
+            guard name.hasPrefix(stem), name.hasSuffix(ext) else { return nil }
+            let suffix = name.dropFirst(stem.count).dropLast(ext.count)
+            guard suffix.first != "0", suffix.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  (Int(suffix) ?? 0) >= 2 else { return nil }
+            return directory.appendingPathComponent(name, isDirectory: false)
         }
     }
 
