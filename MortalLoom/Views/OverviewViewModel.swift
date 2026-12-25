@@ -332,6 +332,20 @@ final class OverviewViewModel {
         await genomeLoadTask?.value
     }
 
+    /// Immediately invalidates cached ClinVar hits and cancels any scan started
+    /// against the previous ClinVar index when ClinVar is synced or removed.
+    func handleClinVarIndexChanged() {
+        cancelInFlightGenomeLoad()
+        if !cachedClinVarHits.isEmpty || lastClinVarSyncedAt != nil {
+            cachedClinVarHits = []
+            lastClinVarSyncedAt = nil
+            recomputeGenomeRecommendations()
+        }
+        Task { @MainActor [weak self] in
+            await self?.loadGenomeInputsIfNeeded()
+        }
+    }
+
     /// Refresh the cached raw genome scan summary and ClinVar hits when the
     /// persisted genome scan record or on-disk ClinVar index has changed.
     /// Heavy parsing/indexing runs off the main actor; once landed, priorities

@@ -54,6 +54,9 @@ struct OverviewView: View {
         .onReceive(NotificationCenter.default.publisher(for: .profileDidChange)) { _ in
             Task { await loadData() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .clinvarDidChange)) { _ in
+            vm.handleClinVarIndexChanged()
+        }
         // Deep links from the weekly-review / monthly-rethink reminder
         // notifications (mortalloom://review/weekly|monthly). Overview is the
         // owning page for both sheets, so it opens them directly on request.

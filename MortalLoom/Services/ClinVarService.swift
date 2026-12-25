@@ -443,3 +443,7 @@ enum ClinVarError: Error, LocalizedError {
         }
     }
 }
+
+extension Notification.Name {
+    static let clinvarDidChange = Notification.Name("MortalLoom.clinvarDidChange")
+}

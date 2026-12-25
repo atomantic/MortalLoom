@@ -443,9 +443,12 @@ actor DataStore {
             }
             if contents.isEmpty {
                 removePrunedItem(url, label: "empty recovery backup")
-            } else if contents.contains(where: Self.isRestorableRecoveryBackupFile) {
+                continue
+            }
+            let classifications = contents.map(Self.classifyRecoveryBackupFile)
+            if classifications.contains(.restorable) {
                 usableFolders.append(url)
-            } else {
+            } else if !classifications.contains(.unreadable) {
                 unusableFolders.append(url)
             }
         }
@@ -454,11 +457,25 @@ actor DataStore {
         pruneSortedEntries(unusableFolders, keeping: maxBackups, label: "non-restorable recovery backup")
     }
 
-    private static func isRestorableRecoveryBackupFile(_ url: URL) -> Bool {
-        guard syncRecoveryCopyLabel(for: url) != nil,
-              let bytes = try? Data(contentsOf: url) else { return false }
-        return (try? SharedStoreDocument.parse(bytes)) != nil
-            && (try? JSONDecoder().decode(AppData.self, from: bytes)) != nil
+    private enum RecoveryBackupFileClassification {
+        case restorable
+        case nonRestorable
+        case unreadable
+    }
+
+    private static func classifyRecoveryBackupFile(_ url: URL) -> RecoveryBackupFileClassification {
+        guard syncRecoveryCopyLabel(for: url) != nil else { return .nonRestorable }
+        let bytes: Data
+        do {
+            bytes = try Data(contentsOf: url)
+        } catch {
+            return .unreadable
+        }
+        guard (try? SharedStoreDocument.parse(bytes)) != nil,
+              (try? JSONDecoder().decode(AppData.self, from: bytes)) != nil else {
+            return .nonRestorable
+        }
+        return .restorable
     }
 
     private func pruneDirectory(_ directory: URL, keeping limit: Int, label: String) {

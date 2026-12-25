@@ -687,6 +687,7 @@ final class GenomeViewModel {
                     self.hasClinVarFiles = ClinVarService.hasAnyFiles()
                     self.isSyncingClinVar = false
                     self.runClinVarScan()
+                    NotificationCenter.default.post(name: .clinvarDidChange, object: nil)
                 }
             } catch {
                 await MainActor.run {
@@ -719,15 +720,17 @@ final class GenomeViewModel {
         } else {
             clinvarDeleteFailed = true
             clinvarError = "Couldn’t remove all ClinVar files. Please try again."
-            if !actualStatus.synced {
-                clinvarHits = []
-                themeDisplayLimits = [:]
-                expandedThemes = []
-                if case .clinvar = selectedFinding {
-                    selectedFinding = nil
-                }
-                recomputePriorities()
+            clinvarHits = []
+            themeDisplayLimits = [:]
+            expandedThemes = []
+            if case .clinvar = selectedFinding {
+                selectedFinding = nil
+            }
+            recomputePriorities()
+            if actualStatus.synced {
+                runClinVarScan()
             }
         }
+        NotificationCenter.default.post(name: .clinvarDidChange, object: nil)
     }
 }
