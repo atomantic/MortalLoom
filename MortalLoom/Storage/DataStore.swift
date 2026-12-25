@@ -52,9 +52,10 @@ actor DataStore {
     private let readGenomeData: @Sendable (URL) -> Data?
     private let renameGracePeriod: Duration
     private var missingSince: ContinuousClock.Instant?
-    // Writes the widget snapshot. Nil for fixture-backed stores unless a test
-    // injects a recorder.
+    // Writes or clears the widget snapshot. Nil for fixture-backed stores
+    // unless a test injects a recorder.
     private let widgetPublisher: (@Sendable (AppData) -> Void)?
+    private let widgetClearer: (@Sendable () -> Bool)?
 
     enum CloudStatus: Sendable {
         case current, downloaded, notDownloaded, conflicted, uploading
@@ -64,7 +65,8 @@ actor DataStore {
          fixtureCloudStatus: (@Sendable () -> CloudStatus)? = nil,
          renameGracePeriod: Duration = .seconds(5),
          readGenomeData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) },
-         widgetPublisher: (@Sendable (AppData) -> Void)? = nil) {
+         widgetPublisher: (@Sendable (AppData) -> Void)? = nil,
+         widgetClearer: (@Sendable () -> Bool)? = nil) {
         self.fixtureURLs = fixtureURLs
         self.renameGracePeriod = renameGracePeriod
         self.readGenomeData = readGenomeData
@@ -74,6 +76,13 @@ actor DataStore {
             self.widgetPublisher = Self.publishToWidget
         } else {
             self.widgetPublisher = nil
+        }
+        if let widgetClearer {
+            self.widgetClearer = widgetClearer
+        } else if fixtureURLs == nil {
+            self.widgetClearer = Self.clearWidget
+        } else {
+            self.widgetClearer = nil
         }
         self.fixtureCloudStatus = fixtureCloudStatus
         guard fixtureURLs == nil else { return }
@@ -91,9 +100,12 @@ actor DataStore {
     }
 
     /// Reset the cached iCloud container URL + reachability so the next access
-    /// re-resolves for the current iCloud identity.
-    private func invalidateICloudCaches() {
+    /// re-resolves for the current iCloud identity. Also purges in-memory data
+    /// and the App Group widget snapshot so the previous account's goals do
+    /// not linger after a mid-session sign-out or account switch.
+    func invalidateICloudCaches() {
         invalidateGenomeRead()
+        if !sampleDataMode { data = .empty }
         cachedUbiquityURL = nil
         missingSince = nil
         loaded = false
@@ -104,9 +116,14 @@ actor DataStore {
         lastPublishedCloudBytes = nil
         isICloudReachable = nil
         didWarnICloudUnavailable = false
-        // Notify only after clearing the old account's cached container.
-        Task { @MainActor in
-            NotificationCenter.default.post(name: .cloudIdentityDidReset, object: nil)
+        clearWidgetSnapshot()
+        // Clear prior-account notifications before notifying observers so any
+        // subsequent reload for the new identity reconciles after cleanup.
+        if fixtureURLs == nil {
+            Task { @MainActor in
+                await NotificationService.shared.clearGoalAndDeliveredNotifications()
+                NotificationCenter.default.post(name: .cloudIdentityDidReset, object: nil)
+            }
         }
     }
 
@@ -117,6 +134,7 @@ actor DataStore {
     private var data: AppData = .empty
     private var loaded = false
     private var needsRecovery = false
+    private var pendingWidgetClear = false
     // Exact bytes of the cloud snapshot incorporated into the current state.
     // A timestamp can stay the same across different iCloud revisions.
     private var cloudBaseline: CloudRevision?
@@ -499,6 +517,10 @@ actor DataStore {
     private func blockWritesForRecovery(_ reason: RecoveryReason = .unreadable) {
         guard !needsRecovery else { return }
         if reason == .missingCloudFile { cloudWait = .missingFile }
+        if reason == .accountChanged {
+            data = .empty
+            clearWidgetSnapshot()
+        }
         recoveryReason = reason
         needsRecovery = true
         if fixtureURLs == nil {
@@ -512,6 +534,9 @@ actor DataStore {
     // HealthKit-only data is valid JSON and counts as user data; neither fact
     // establishes that iCloud has downloaded the latest version of the file.
     func load() -> AppData {
+        if pendingWidgetClear, clearWidgetSnapshot(), loaded, !needsRecovery {
+            publishWidgetSnapshot()
+        }
         if loaded || needsRecovery { return data }
         cloudWait = nil
         let local = readStoreFile(localURL)
@@ -627,15 +652,30 @@ actor DataStore {
         publishWidgetSnapshot()
     }
 
-    /// Rewrites the widget snapshot from in-memory data. Skipped in sample-data
-    /// mode, while recovery is pending, or before data has loaded.
+    /// Rewrites or clears the widget snapshot from in-memory data. Both
+    /// enqueue synchronously onto `WidgetBridge`'s serial queue in actor order
+    /// so an older write can never overwrite a later reset or clear. Skipped
+    /// in sample-data mode or while recovery is pending (for publishes).
     private static let publishToWidget: @Sendable (AppData) -> Void = { data in
-        Task.detached { WidgetBridge.update(data: data) }
+        WidgetBridge.update(data: data)
+    }
+
+    private static let clearWidget: @Sendable () -> Bool = {
+        WidgetBridge.clear()
     }
 
     func publishWidgetSnapshot() {
         guard let widgetPublisher, !sampleDataMode, !needsRecovery else { return }
+        if pendingWidgetClear, !clearWidgetSnapshot() { return }
         widgetPublisher(data)
+    }
+
+    @discardableResult
+    private func clearWidgetSnapshot() -> Bool {
+        guard let widgetClearer else { return true }
+        let cleared = widgetClearer()
+        pendingWidgetClear = !cleared
+        return cleared
     }
 
     func ensureLoaded(retry: Bool = false) -> Startup {
@@ -1682,14 +1722,34 @@ actor DataStore {
         return save(imported, replacementBackupReason: "import", replacementBytes: jsonData)
     }
 
+    struct ResetResult: Sendable, Equatable {
+        let storeCleared: Bool
+        let genomeDeleted: Bool
+        let widgetCleared: Bool
+        var succeeded: Bool { storeCleared && genomeDeleted && widgetCleared }
+    }
+
     /// False if the store could not be replaced (genome files are then left
-    /// alone) or if a genome file survived the reset.
+    /// alone), if the widget snapshot could not be cleared, or if a genome
+    /// file survived the reset.
     func resetAllData() -> Bool {
+        resetAllDataDetailed().succeeded
+    }
+
+    /// Reports store erasure, widget cleanup, and genome-file deletion
+    /// separately so callers can still purge derived local state
+    /// (notifications, UserDefaults) once the empty store is committed even
+    /// if a secondary cleanup step fails.
+    func resetAllDataDetailed() -> ResetResult {
         _ = load()
         var empty = AppData.empty
         empty.genomeDataRemovedAt = nextGenomeRemovalMarker()
-        guard save(empty, replacementBackupReason: "reset") else { return false }
-        return deleteGenomeFile()
+        guard save(empty, replacementBackupReason: "reset") else {
+            return ResetResult(storeCleared: false, genomeDeleted: false, widgetCleared: false)
+        }
+        let widgetCleared = clearWidgetSnapshot()
+        let genomeDeleted = deleteGenomeFile()
+        return ResetResult(storeCleared: true, genomeDeleted: genomeDeleted, widgetCleared: widgetCleared)
     }
 
     /// Explicit recovery only. Do not let an ordinary save, reset, or
