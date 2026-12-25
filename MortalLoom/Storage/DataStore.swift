@@ -662,7 +662,7 @@ actor DataStore {
 
     func publishWidgetSnapshot() {
         guard let widgetPublisher, !sampleDataMode, !needsRecovery else { return }
-        pendingWidgetClear = false
+        if pendingWidgetClear { clearWidgetSnapshot(allowInSampleMode: true) }
         widgetPublisher(data)
     }
 

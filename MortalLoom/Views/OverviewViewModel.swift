@@ -70,6 +70,10 @@ final class OverviewViewModel {
     /// Guards against re-running the genome scan on every recalculate(); only
     /// resets when the underlying scan record changes (or the user clears it).
     private var lastScannedAt: Date?
+    /// Notification reconciliation generation captured when `data` was fetched,
+    /// so recalculations on pre-reset or pre-account-switch data cannot re-add
+    /// stale stagnation alerts after cleanup advances the generation.
+    private var dataGeneration: UInt64 = 0
 
     // MARK: - Derived convenience
 
@@ -90,8 +94,10 @@ final class OverviewViewModel {
     /// the engine orchestration. The single entry point the view's `.task` and
     /// sync/profile-change handlers call.
     func load() async {
+        let generation = NotificationService.shared.currentReconciliationGeneration
         let loaded = await DataStore.shared.getData()
         data = loaded
+        dataGeneration = generation
         sortedBloodTests = loaded.bloodTests.sorted(by: { $0.date > $1.date })
         sortedEpigeneticTests = loaded.epigeneticTests.sorted(by: { $0.date > $1.date })
         sortedEyeExams = loaded.eyeExams.sorted(by: { $0.date > $1.date })
@@ -150,7 +156,7 @@ final class OverviewViewModel {
         // Reconcile local notifications against the latest signals so the
         // user isn't nagged about stagnation that no longer exists.
         let signalsSnapshot = cachedStagnationSignals
-        let generation = NotificationService.shared.currentReconciliationGeneration
+        let generation = dataGeneration
         Task { @MainActor in
             await NotificationService.shared.reconcileStagnationAlerts(signalsSnapshot, generation: generation)
         }
