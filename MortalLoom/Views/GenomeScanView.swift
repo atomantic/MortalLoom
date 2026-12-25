@@ -43,7 +43,7 @@ struct GenomeScanView: View {
                     EmptyStateView(
                         icon: "doc.text",
                         title: "Upload raw genome data from 23andMe or AncestryDNA",
-                        subtitle: "Supports .txt files with rsID, chromosome, position, and genotype columns. Data stays on your device."
+                        subtitle: "Supports .txt files with rsID, chromosome, position, and genotype columns. Data stays on your device and in your personal iCloud."
                     )
 
                     Button(action: { showingFileImporter = true }) {
