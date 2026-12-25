@@ -545,15 +545,20 @@ final class GenomeViewModel {
                 importError = "No valid variants found. Expected tab-separated 23andMe or AncestryDNA format with rsID, chromosome, position, and genotype columns."
             } else {
                 importError = nil
+                let marker = removalMarker
                 importTask = Task {
-                    let written = await DataStore.shared.saveGenomeFile(cleaned)
-                    guard written.saved else {
+                    switch await DataStore.shared.saveGenomeFile(cleaned, removalMarker: marker) {
+                    case .saved: break
+                    case .failed:
                         importError = "MortalLoom couldn’t save the genome file. Free up storage and try again."
+                        return
+                    case .superseded:
+                        importError = "Genome data was removed while this file was importing. Import it again to keep it."
+                        await load()
                         return
                     }
                     // A reset since the write has already deleted this import.
-                    guard await DataStore.shared.getData().genomeDataRemovedAt == written.removalMarker else { return }
-                    removalMarker = written.removalMarker
+                    guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
                     genomeGeneration += 1
                     hasStoredGenomeData = true
                     totalVariantCount = parseResult.variants.count

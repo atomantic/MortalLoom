@@ -1466,15 +1466,22 @@ actor DataStore {
 
     // MARK: - Genome File
 
-    /// `saved` is false when no copy could be written. `removalMarker` is
-    /// `genomeDataRemovedAt` as of this write, for the scan that follows.
+    enum GenomeWrite: Sendable, Equatable {
+        /// `failed`: no copy could be written. `superseded`: genome data was
+        /// deleted after this import started, so nothing was written.
+        case saved, failed, superseded
+    }
+
+    /// `removalMarker` is `genomeDataRemovedAt` as it was when the import
+    /// started. An import queued behind a deletion must not undo it.
     @discardableResult
-    func saveGenomeFile(_ content: String) -> (saved: Bool, removalMarker: Int?) {
-        if sampleDataMode { sampleGenome = content; return (true, data.genomeDataRemovedAt) }
+    func saveGenomeFile(_ content: String, removalMarker: Int?) -> GenomeWrite {
+        if sampleDataMode { sampleGenome = content; return .saved }
+        let removedAt = load().genomeDataRemovedAt
+        guard removedAt == removalMarker else { return .superseded }
         invalidateGenomeRead()
         // A new import must always read as newer than the last deletion, even
         // within the same millisecond or behind another device's clock.
-        let removedAt = load().genomeDataRemovedAt
         let earliest = removedAt.map { Date(timeIntervalSince1970: (Double($0) + 2) / 1000) }
         let modified = max(Date(), earliest ?? .distantPast)
         // A copy left with an older time would be purged, so it isn't saved.
@@ -1482,7 +1489,7 @@ actor DataStore {
             try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
         }
         var saved = false
-        guard let data = content.data(using: .utf8) else { return (saved, removedAt) }
+        guard let data = content.data(using: .utf8) else { return .failed }
         // Genome data is the most sensitive payload in the app — full data
         // protection while the device is locked.
         do {
@@ -1502,7 +1509,7 @@ actor DataStore {
                 noteICloudUnavailable()
             }
         }
-        return (saved, removedAt)
+        return saved ? .saved : .failed
     }
 
     /// iCloud can stall a synchronous read even when it reports the file as
@@ -1570,7 +1577,7 @@ actor DataStore {
             // Signed in but without a container: a cloud copy may survive.
             return removedLocal && (fixtureURLs != nil || FileManager.default.ubiquityIdentityToken == nil)
         }
-        return removeCloudGenomeCopy(cloudURL) && removedLocal
+        return removeCloudGenomeCopy(cloudURL, removedAt: data.genomeDataRemovedAt) && removedLocal
     }
 
     enum GenomeRemoval: Sendable, Equatable {
@@ -1594,7 +1601,9 @@ actor DataStore {
         let copies = [localGenomeURL, iCloudGenomeURL].compactMap { $0 }
             .compactMap { FileManager.default.modificationDate(at: $0) }
         let previous = data.genomeDataRemovedAt ?? 0
-        return (copies + [Date()]).reduce(previous + 1) { max($0, Self.genomeMarker(for: $1)) }
+        let next = (copies + [Date()]).reduce(previous + 1) { max($0, Self.genomeMarker(for: $1)) }
+        // A marker at the limit would be ignored when the store is next read.
+        return min(next, AppData.genomeRemovalMarkerLimit - 1)
     }
 
     private static func genomeMarker(for date: Date) -> Int {
@@ -1616,7 +1625,7 @@ actor DataStore {
         guard let cloudURL = iCloudGenomeURL else { return }
         if Self.isRemovedGenomeCopy(cloudURL, removedAt: removedAt) {
             invalidateGenomeRead()
-            _ = removeCloudGenomeCopy(cloudURL, onlyIfRemovedAt: removedAt)
+            _ = removeCloudGenomeCopy(cloudURL, removedAt: removedAt)
         } else if fixtureURLs == nil,
                   FileManager.default.fileExists(atPath: Self.iCloudPlaceholder(for: cloudURL).path) {
             // A placeholder's age is unknown, and it may be a newer import.
@@ -1630,15 +1639,17 @@ actor DataStore {
         url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
     }
 
-    /// `onlyIfRemovedAt` rechecks the age under coordination, so a copy that was
-    /// just replaced by a newer import is left alone.
-    private func removeCloudGenomeCopy(_ url: URL, onlyIfRemovedAt: Int? = nil) -> Bool {
+    /// Rechecks the age under coordination, so a copy that another device just
+    /// replaced with a newer import is left alone. That counts as a success:
+    /// the deleted copy is gone. A placeholder has no known age and is removed.
+    private func removeCloudGenomeCopy(_ url: URL, removedAt: Int?) -> Bool {
         guard ensureICloudReachable(url) else { return false }
         var error: NSError?
         var removed = false
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &error) { target in
-            if let onlyIfRemovedAt, !Self.isRemovedGenomeCopy(target, removedAt: onlyIfRemovedAt) { return }
-            removed = removeGenomeItem(at: target)
+            let isNewerImport = removedAt != nil && FileManager.default.fileExists(atPath: target.path)
+                && !Self.isRemovedGenomeCopy(target, removedAt: removedAt)
+            removed = isNewerImport || removeGenomeItem(at: target)
         }
         return removed && error == nil
     }

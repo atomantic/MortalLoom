@@ -830,7 +830,7 @@ final class DataStoreRecoveryTests: XCTestCase {
                                     cloudGenome: cloudDir.appendingPathComponent("genome-raw.txt"),
                                     store: DataStore(fixtureURLs: (local, cloud)))
         guard case .ready = await fixture.store.ensureLoaded() else { throw CocoaError(.fileReadCorruptFile) }
-        await fixture.store.saveGenomeFile("raw genome")
+        await fixture.store.saveGenomeFile("raw genome", removalMarker: nil)
         let saved = await fixture.store.saveGenomeScanRecord(fixture.record, removalMarker: nil)
         XCTAssertTrue(saved)
         return fixture
@@ -861,7 +861,8 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(published.genomeVisitNotes.map(\.body), ["Keep my note"])
 
         // Importing again right away must not be mistaken for the old file.
-        await f.store.saveGenomeFile("second import")
+        let marker = await f.store.getData().genomeDataRemovedAt
+        await f.store.saveGenomeFile("second import", removalMarker: marker)
         let content = await f.store.loadGenomeFile()
         XCTAssertEqual(content, "second import")
     }
@@ -982,8 +983,47 @@ final class DataStoreRecoveryTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("genome-raw.txt"),
                                                 withIntermediateDirectories: false)
         let store = DataStore(fixtureURLs: (dir.appendingPathComponent("local.json"), nil))
-        let written = await store.saveGenomeFile("raw genome")
-        XCTAssertFalse(written.saved)
+        let written = await store.saveGenomeFile("raw genome", removalMarker: nil)
+        XCTAssertEqual(written, .failed)
+    }
+
+    func testImportStartedBeforeAResetIsRefused() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let reset = await f.store.resetAllData()
+        XCTAssertTrue(reset)
+        let written = await f.store.saveGenomeFile("queued import", removalMarker: nil)
+        XCTAssertEqual(written, .superseded)
+        await assertNoGenomeFiles(f)
+    }
+
+    func testDeletionSparesANewerCloudImport() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let cleared = await f.store.clearGenomeData()
+        XCTAssertEqual(cleared, .removed)
+        // Another device imports after seeing the marker, before the delete.
+        try Data("other device".utf8).write(to: f.cloudGenome)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
+                                              ofItemAtPath: f.cloudGenome.path)
+        let deleted = await f.store.deleteGenomeFile()
+        XCTAssertTrue(deleted)
+        let content = await f.store.loadGenomeFile()
+        XCTAssertEqual(content, "other device")
+    }
+
+    func testDeletionMarkerStaysReadableAtItsLimit() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let last = AppData.genomeRemovalMarkerLimit - 1
+        var edited = await f.store.getData()
+        edited.genomeDataRemovedAt = last
+        let saved = await f.store.save(edited)
+        XCTAssertTrue(saved)
+        let cleared = await f.store.clearGenomeData()
+        XCTAssertEqual(cleared, .removed)
+        let published = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: f.cloud))
+        XCTAssertEqual(published.genomeDataRemovedAt, last)
     }
 
     func testRecoveryBlockedStoreKeepsGenomeFiles() async throws {

@@ -98,7 +98,7 @@ final class DataStoreConcurrencyTests: XCTestCase {
             XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
             return bytes
         })
-        await store.saveGenomeFile("original")
+        await store.saveGenomeFile("original", removalMarker: nil)
         let reading = Task { await store.loadGenomeFile() }
         await fulfillment(of: [started], timeout: 2)
         await store.deleteGenomeFile()
@@ -119,7 +119,7 @@ final class DataStoreConcurrencyTests: XCTestCase {
             XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
             return bytes
         })
-        await store.saveGenomeFile("original")
+        await store.saveGenomeFile("original", removalMarker: nil)
         let reading = Task { await store.loadGenomeFile() }
         await fulfillment(of: [started], timeout: 2)
         // The file is already gone, so only the marker tells of the deletion.
