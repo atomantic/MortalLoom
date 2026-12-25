@@ -86,7 +86,7 @@ func genomeDetailSheet(
         onSnooze: { vm.snoozeAllActions(for: finding) },
         onDismiss: { vm.dismissAllActions(for: finding) },
         onSaveVisitNote: { note in
-            await vm.addVisitNote(note)
+            await vm.addVisitNote(note, actionIds: vm.actionsForFinding(finding).map(\.id))
         },
         onCloseSheet: { vm.selectedFinding = nil }
     )

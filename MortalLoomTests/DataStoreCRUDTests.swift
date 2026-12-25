@@ -564,17 +564,44 @@ final class DataStoreCRUDTests: XCTestCase {
                        "the discussed action must link back to the note")
     }
 
+    func testAddVisitNoteAutoDiscussesUntouchedActionsAndPreservesNonPendingStates() async {
+        let store = DataStore.shared
+        await store.setGenomeActionStatus(rsid: "rs123", actionId: "started", status: .inProgress)
+        await store.setGenomeActionStatus(rsid: "rs123", actionId: "done", status: .done)
+        let untouchedKey = GenomeActionState.key(rsid: "rs123", actionId: "untouched")
+        let startedKey = GenomeActionState.key(rsid: "rs123", actionId: "started")
+        let doneKey = GenomeActionState.key(rsid: "rs123", actionId: "done")
+        let before = await store.getData()
+        XCTAssertNil(before.genomeActionStates[untouchedKey])
+
+        let note = VisitNote(findingKey: "rs123", body: "Discussed at annual physical")
+        let saved = await store.addVisitNote(
+            note, actionIds: ["untouched", "started", "done"], autoDiscussPending: true
+        )
+
+        XCTAssertTrue(saved)
+        let after = await store.getData()
+        XCTAssertEqual(after.genomeVisitNotes.first?.id, note.id)
+        XCTAssertEqual(after.genomeActionStates[untouchedKey]?.status, .discussed)
+        XCTAssertEqual(after.genomeActionStates[untouchedKey]?.linkedVisitNoteId, note.id)
+        XCTAssertEqual(before.genomeActionStates[startedKey]?.status, .inProgress)
+        XCTAssertEqual(before.genomeActionStates[doneKey]?.status, .done)
+        XCTAssertEqual(after.genomeActionStates[startedKey], before.genomeActionStates[startedKey])
+        XCTAssertEqual(after.genomeActionStates[doneKey], before.genomeActionStates[doneKey])
+    }
+
     func testAddVisitNoteWithoutAutoDiscussLeavesPending() async {
         await DataStore.shared.setGenomeActionStatus(rsid: "rs123", actionId: "act1", status: .pending)
         await DataStore.shared.addVisitNote(
             VisitNote(findingKey: "rs123", body: "Visit Mode checklist note"),
-            autoDiscussPending: false
+            actionIds: ["act1", "untouched"], autoDiscussPending: false
         )
 
         let data = await DataStore.shared.getData()
         let key = GenomeActionState.key(rsid: "rs123", actionId: "act1")
         XCTAssertEqual(data.genomeActionStates[key]?.status, .pending,
                        "Visit Mode (autoDiscussPending:false) must not auto-complete a deliberately-pending action")
+        XCTAssertNil(data.genomeActionStates[GenomeActionState.key(rsid: "rs123", actionId: "untouched")])
     }
 
     func testUpdateAndRemoveVisitNote() async {
