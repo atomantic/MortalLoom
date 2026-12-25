@@ -22,6 +22,9 @@ struct AppData: Codable, Sendable {
     var genomeActionStates: [String: GenomeActionState]
     /// Doctor-visit notes captured against individual genome findings.
     var genomeVisitNotes: [VisitNote]
+    /// When the user last deleted their genome data (ms since 1970). Synced, so
+    /// every device discards `genome-raw.txt` copies no newer than this.
+    var genomeDataRemovedAt: Int?
 
     static let empty = AppData(
         profile: HealthProfile(birthDate: nil, biologicalSex: nil, lifestyle: .default),
@@ -106,7 +109,7 @@ struct AppData: Codable, Sendable {
         case profile, alcoholDrinks, alcoholPresets, nicotineEntries, nicotinePresets
         case bloodTests, bloodDonations, eyeExams, epigeneticTests, bodyEntries, healthMetrics, goals, habits
         case genomeScanRecord, saunaSessions, saunaPresets
-        case genomeActionStates, genomeVisitNotes
+        case genomeActionStates, genomeVisitNotes, genomeDataRemovedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -131,6 +134,7 @@ struct AppData: Codable, Sendable {
         saunaPresets = try c.decodeIfPresent([SaunaPreset].self, forKey: .saunaPresets) ?? SaunaPreset.defaults
         genomeActionStates = try c.decodeIfPresent([String: GenomeActionState].self, forKey: .genomeActionStates) ?? [:]
         genomeVisitNotes = try c.decodeIfPresent([VisitNote].self, forKey: .genomeVisitNotes) ?? []
+        genomeDataRemovedAt = try c.decodeIfPresent(Int.self, forKey: .genomeDataRemovedAt)
         guard hasUniqueGoalIDs else {
             throw DecodingError.dataCorruptedError(forKey: .goals, in: c,
                                                    debugDescription: "Duplicate goal or milestone identifier")

@@ -1422,7 +1422,8 @@ struct SettingsView: View {
     private func resetAllData() async {
         guard await DataStore.shared.resetAllData() else {
             importSuccess = false
-            importMessage = "Reset paused. MortalLoom couldn’t safely save its data."
+            importMessage = "Reset paused. MortalLoom couldn’t safely save or delete all of its data."
+            NotificationCenter.default.post(name: .dataDidSync, object: nil)
             return
         }
         exportDocument = nil

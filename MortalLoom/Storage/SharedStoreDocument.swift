@@ -169,6 +169,10 @@ enum SharedStoreDocument: Codable, Equatable {
     private static func mergeValue(_ base: Self?, _ local: Self?, _ remote: Self?, key: String?) throws -> Self? {
         if local == base { return remote }
         if remote == base || local == remote { return local }
+        // Two devices deleting genome data is agreement; the later one wins.
+        if key == "genomeDataRemovedAt", case .number(let l)? = local, case .number(let r)? = remote {
+            return .number(max(l, r))
+        }
         if let left = local?.fields, let right = remote?.fields, base == nil || base?.fields != nil {
             let previous = base?.fields ?? [:]
             var merged: [String: Self] = [:]
