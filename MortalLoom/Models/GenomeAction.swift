@@ -67,13 +67,14 @@ struct GenomeAction: Sendable, Identifiable {
             .replacingOccurrences(of: "[medication]", with: medication)
     }
 
-    /// Extract medication names from ClinVar drug-response condition labels
-    /// (e.g. `"clopidogrel response"` -> `"clopidogrel"`), ignoring non-drug
-    /// condition labels and falling back to `"a new medication"`.
+    /// Extract confirmed medication names from ClinVar drug-response condition
+    /// labels (e.g. `"clopidogrel response"` -> `"clopidogrel"`), ignoring
+    /// non-medication conditions and deduplicating case-insensitively while
+    /// preserving first-seen display casing. Falls back to `"a new medication"`.
     private static func resolvedMedication(from conditions: [String]) -> String {
         let suffixes = [" response", " sensitivity", " hypersensitivity", " toxicity"]
-        let genericPrefixes: Set<String> = ["drug", "medication", "medications"]
         var medications: [String] = []
+        var seenLowercased: Set<String> = []
         for raw in conditions {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
@@ -81,9 +82,9 @@ struct GenomeAction: Sendable, Identifiable {
             for suffix in suffixes where lower.hasSuffix(suffix) {
                 let candidate = String(trimmed.dropLast(suffix.count))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !candidate.isEmpty,
-                   !genericPrefixes.contains(candidate.lowercased()),
-                   !medications.contains(candidate) {
+                let normalized = candidate.lowercased()
+                if knownPharmacogenomicMedications.contains(normalized),
+                   seenLowercased.insert(normalized).inserted {
                     medications.append(candidate)
                 }
                 break
@@ -91,6 +92,31 @@ struct GenomeAction: Sendable, Identifiable {
         }
         return medications.isEmpty ? "a new medication" : medications.joined(separator: ", ")
     }
+
+    private static let knownPharmacogenomicMedications: Set<String> = [
+        "abacavir", "acenocoumarol", "allopurinol", "amitriptyline", "aripiprazole",
+        "atazanavir", "atomoxetine", "atorvastatin", "azathioprine",
+        "capecitabine", "carbamazepine", "celecoxib", "cisplatin", "citalopram",
+        "clomipramine", "clopidogrel", "codeine",
+        "dapsone", "daunorubicin", "desflurane", "doxepin", "doxorubicin",
+        "efavirenz", "eliglustat", "enflurane", "escitalopram",
+        "fluorouracil", "fluoxetine", "flurbiprofen", "fluvastatin", "fluvoxamine",
+        "haloperidol", "halothane", "hydralazine", "hydrocodone",
+        "ibuprofen", "imipramine", "irinotecan", "isoflurane", "isoniazid", "ivacaftor",
+        "lansoprazole", "lovastatin",
+        "meloxicam", "mercaptopurine", "methotrexate", "metoprolol", "morphine",
+        "nortriptyline",
+        "omeprazole", "ondansetron", "oxcarbazepine", "oxycodone",
+        "pantoprazole", "paroxetine", "phenprocoumon", "phenytoin", "pimozide",
+        "piroxicam", "prasugrel", "pravastatin", "primaquine", "propranolol",
+        "rasburicase", "risperidone", "rosuvastatin",
+        "sertraline", "sevoflurane", "simvastatin", "siponimod", "succinylcholine",
+        "tacrolimus", "tafenoquine", "tamoxifen", "thioguanine", "ticagrelor",
+        "tramadol", "trimipramine",
+        "venlafaxine", "voriconazole", "vortioxetine",
+        "warfarin",
+        "zuclopenthixol"
+    ]
 }
 
 enum GenomeActionKind: String, Sendable, Codable {

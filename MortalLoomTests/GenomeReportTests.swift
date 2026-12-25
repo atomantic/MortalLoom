@@ -119,7 +119,13 @@ final class GenomeReportTests: XCTestCase {
             entry: ClinVarEntry(
                 gene: "CYP2C19",
                 severity: "drug_response",
-                conditions: ["clopidogrel response", "Acute coronary syndrome", "not provided"],
+                conditions: [
+                    "clopidogrel response",
+                    "Clopidogrel sensitivity",
+                    "non-celiac gluten sensitivity",
+                    "Acute coronary syndrome",
+                    "not provided"
+                ],
                 reviewStars: 3,
                 significance: "",
                 submissions: 1
@@ -130,7 +136,10 @@ final class GenomeReportTests: XCTestCase {
             .compactMap { $0.resolvedTalkingPoint(for: source) }
 
         XCTAssertTrue(points.contains {
-            $0.contains("Before prescribing clopidogrel,") && !$0.contains("Acute coronary syndrome")
+            $0.contains("Before prescribing clopidogrel,")
+                && !$0.contains("Clopidogrel")
+                && !$0.contains("non-celiac gluten")
+                && !$0.contains("Acute coronary syndrome")
         })
     }
 
