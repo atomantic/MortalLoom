@@ -463,9 +463,11 @@ final class GenomeViewModel {
         return saved
     }
 
-    func removeEpigeneticTest(id: UUID) async {
-        await DataStore.shared.removeEpigeneticTest(id: id)
+    @discardableResult
+    func removeEpigeneticTest(id: UUID) async -> Bool {
+        let removed = await DataStore.shared.removeEpigeneticTest(id: id)
         await load()
+        return removed
     }
 
     @discardableResult
