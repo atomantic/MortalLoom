@@ -41,16 +41,22 @@ extension FileManager {
         return cloudDate >= localDate ? cloud : local
     }
 
-    /// Creates a private directory with owner-only (`0o700`) permissions and
-    /// excludes it from iOS device backups (iCloud Device Backup / Finder).
-    func createPrivateExcludedDirectory(at url: URL) throws {
-        try createDirectory(at: url, withIntermediateDirectories: true,
-                            attributes: [.posixPermissions: 0o700])
+    /// Applies owner-only (`0o700`) permissions and excludes an existing
+    /// directory from iOS device backups (iCloud Device Backup / Finder).
+    func hardenPrivateExcludedDirectory(at url: URL) throws {
         try setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         var mutableURL = url
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try mutableURL.setResourceValues(values)
+    }
+
+    /// Creates a private directory with owner-only (`0o700`) permissions and
+    /// excludes it from iOS device backups (iCloud Device Backup / Finder).
+    func createPrivateExcludedDirectory(at url: URL) throws {
+        try createDirectory(at: url, withIntermediateDirectories: true,
+                            attributes: [.posixPermissions: 0o700])
+        try hardenPrivateExcludedDirectory(at: url)
     }
 
     /// Removes the item at `url` if it exists, ignoring missing-file errors.
@@ -234,6 +240,7 @@ actor DataStore {
     /// Guards `iCloudWriteUnavailable` so the failure toast fires at most once
     /// per launch instead of on every save while iCloud stays unreachable.
     private var didWarnICloudUnavailable = false
+    private var didHardenSnapshotDirectories = false
 
     /// Debug-only: switch this store into in-memory mode so writes don't
     /// touch disk or iCloud. Irreversible for the process lifetime.
@@ -449,7 +456,7 @@ actor DataStore {
             if let history = try syncHistory() {
                 try history.purgeArchivedSnapshots()
             } else {
-                try fm.removeItemIfPresent(at: syncHistoryDirectory)
+                try StoreSyncHistory.purgeAllSnapshotsPreservingOwner(in: syncHistoryDirectory)
             }
         } catch {
             logger.error("💾 failed to purge sync history snapshots: \(error.localizedDescription, privacy: .private)")
@@ -457,6 +464,23 @@ actor DataStore {
         }
 
         return succeeded
+    }
+
+    /// Applies owner-only (`0o700`) permissions and `isExcludedFromBackup = true`
+    /// to any pre-existing local snapshot directories (for installs upgrading
+    /// from versions that created them without those attributes).
+    private func hardenExistingSnapshotDirectoriesIfNeeded() {
+        guard !sampleDataMode, !didHardenSnapshotDirectories else { return }
+        didHardenSnapshotDirectories = true
+        let fm = FileManager.default
+        for directory in [backupsDirectory, recoveryBackupsDirectory, syncHistoryDirectory] {
+            guard fm.fileExists(atPath: directory.path) else { continue }
+            do {
+                try fm.hardenPrivateExcludedDirectory(at: directory)
+            } catch {
+                logger.warning("💾 Could not harden \(directory.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .private)")
+            }
+        }
     }
 
     /// List current backups (most recent first). Used by the Restore from
@@ -582,6 +606,7 @@ actor DataStore {
     // HealthKit-only data is valid JSON and counts as user data; neither fact
     // establishes that iCloud has downloaded the latest version of the file.
     func load() -> AppData {
+        hardenExistingSnapshotDirectoriesIfNeeded()
         if loaded || needsRecovery { return data }
         cloudWait = nil
         let local = readStoreFile(localURL)
@@ -1934,6 +1959,7 @@ actor DataStore {
             }
         } catch {
             logger.error("💾 Explicit recovery could not complete: \(error.localizedDescription, privacy: .private)")
+            cleanupFailedRecoveryFolder(folder)
             return false
         }
         pruneRecoveryBackups()
@@ -1943,6 +1969,17 @@ actor DataStore {
         // Only this exact recovery upload may be read while still in flight.
         lastPublishedCloudBytes = cloudURL == nil ? nil : restoredBytes
         return true
+    }
+
+    private func cleanupFailedRecoveryFolder(_ folder: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: folder.path) else { return }
+        let contents = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        if contents.isEmpty {
+            try? fm.removeItemIfPresent(at: folder)
+        } else {
+            pruneRecoveryBackups()
+        }
     }
 
     private func preserveRecoveryCopy(at source: URL, in folder: URL, as name: String) throws {

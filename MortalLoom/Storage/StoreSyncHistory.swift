@@ -6,12 +6,14 @@ struct StoreSyncHistory {
     let directory: URL
     let scope: String
 
+    private static let ownerFilename = "LocalCopyOwner"
+
     private var scopedDirectory: URL { directory.appendingPathComponent(scope, isDirectory: true) }
     private var baseline: URL { scopedDirectory.appendingPathComponent("LastVerifiedCloud.json") }
     private var previous: URL { scopedDirectory.appendingPathComponent("PreviousVerifiedCloud.json") }
     private var pending: URL { scopedDirectory.appendingPathComponent("PendingLocalRevision") }
     private var siblings: URL { scopedDirectory.appendingPathComponent("KnownNumberedCopies") }
-    private var owner: URL { directory.appendingPathComponent("LocalCopyOwner") }
+    private var owner: URL { directory.appendingPathComponent(Self.ownerFilename) }
 
     func matchesLocalOwner() throws -> Bool {
         do { return try String(contentsOf: owner, encoding: .utf8) == scope }
@@ -114,6 +116,30 @@ struct StoreSyncHistory {
                 guard isDirectory else { continue }
                 try fm.removeItemIfPresent(at: entry)
             }
+        }
+    }
+
+    /// Removes all sync-history scope directories when no iCloud account is
+    /// currently active, preserving `LocalCopyOwner` if present so a future
+    /// account sign-in still detects ownership of the local store.
+    static func purgeAllSnapshotsPreservingOwner(in directory: URL) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: directory.path) else { return }
+        let entries = try fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )
+        var keptOwner = false
+        for entry in entries {
+            if entry.lastPathComponent == ownerFilename {
+                keptOwner = true
+                continue
+            }
+            try fm.removeItemIfPresent(at: entry)
+        }
+        if !keptOwner {
+            try fm.removeItemIfPresent(at: directory)
         }
     }
 
