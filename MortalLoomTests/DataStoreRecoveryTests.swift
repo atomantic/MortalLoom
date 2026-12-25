@@ -955,8 +955,9 @@ final class DataStoreRecoveryTests: XCTestCase {
         let marker = await f.store.getData().genomeDataRemovedAt
         let imported = await f.store.importData(from: older)
         XCTAssertTrue(imported)
-        let after = await f.store.getData().genomeDataRemovedAt
-        XCTAssertEqual(after, marker)
+        let after = await f.store.getData()
+        XCTAssertEqual(after.genomeDataRemovedAt, marker)
+        XCTAssertNil(after.genomeScanRecord, "The export's scan came from the deleted file")
     }
 
     func testRecoveryBlockedStoreKeepsGenomeFiles() async throws {

@@ -152,6 +152,7 @@ enum SharedStoreDocument: Codable, Equatable {
         guard let marker, var fields = try parse(bytes).fields,
               fields[genomeRemovalKey]?.number ?? 0 < Decimal(marker) else { return bytes }
         fields[genomeRemovalKey] = .number(Decimal(marker))
+        fields["genomeScanRecord"] = nil
         return try encoded(Self.object(fields))
     }
 

@@ -1584,7 +1584,7 @@ actor DataStore {
     private func nextGenomeRemovalMarker() -> Int {
         let copies = [localGenomeURL, iCloudGenomeURL].compactMap { $0 }
             .compactMap { FileManager.default.modificationDate(at: $0) }
-        let previous = min(data.genomeDataRemovedAt ?? 0, Int.max - 1)
+        let previous = data.genomeDataRemovedAt ?? 0
         return (copies + [Date()]).reduce(previous + 1) { max($0, Self.genomeMarker(for: $1)) }
     }
 
@@ -1607,7 +1607,7 @@ actor DataStore {
         guard let cloudURL = iCloudGenomeURL else { return }
         if Self.isRemovedGenomeCopy(cloudURL, removedAt: removedAt) {
             invalidateGenomeRead()
-            _ = removeCloudGenomeCopy(cloudURL)
+            _ = removeCloudGenomeCopy(cloudURL, onlyIfRemovedAt: removedAt)
         } else if fixtureURLs == nil,
                   FileManager.default.fileExists(atPath: Self.iCloudPlaceholder(for: cloudURL).path) {
             // A placeholder's age is unknown, and it may be a newer import.
@@ -1621,11 +1621,14 @@ actor DataStore {
         url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
     }
 
-    private func removeCloudGenomeCopy(_ url: URL) -> Bool {
+    /// `onlyIfRemovedAt` rechecks the age under coordination, so a copy that was
+    /// just replaced by a newer import is left alone.
+    private func removeCloudGenomeCopy(_ url: URL, onlyIfRemovedAt: Int? = nil) -> Bool {
         guard ensureICloudReachable(url) else { return false }
         var error: NSError?
         var removed = false
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &error) { target in
+            if let onlyIfRemovedAt, !Self.isRemovedGenomeCopy(target, removedAt: onlyIfRemovedAt) { return }
             removed = removeGenomeItem(at: target)
         }
         return removed && error == nil

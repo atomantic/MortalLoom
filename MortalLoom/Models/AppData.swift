@@ -134,7 +134,9 @@ struct AppData: Codable, Sendable {
         saunaPresets = try c.decodeIfPresent([SaunaPreset].self, forKey: .saunaPresets) ?? SaunaPreset.defaults
         genomeActionStates = try c.decodeIfPresent([String: GenomeActionState].self, forKey: .genomeActionStates) ?? [:]
         genomeVisitNotes = try c.decodeIfPresent([VisitNote].self, forKey: .genomeVisitNotes) ?? []
+        // Ignore an absurd (year 2100+) marker: later removals must exceed it.
         genomeDataRemovedAt = try c.decodeIfPresent(Int.self, forKey: .genomeDataRemovedAt)
+            .flatMap { $0 < 4_102_444_800_000 ? $0 : nil }
         guard hasUniqueGoalIDs else {
             throw DecodingError.dataCorruptedError(forKey: .goals, in: c,
                                                    debugDescription: "Duplicate goal or milestone identifier")
