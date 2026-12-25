@@ -220,7 +220,9 @@ enum SharedStoreDocument: Codable, Equatable {
     }
 
     private static func overlay(_ raw: Self?, _ before: Self?, _ after: Self?, key: String?) throws -> Self? {
-        if before == after { return raw }
+        let needsLegacyHealthMetricsFold = key == "healthMetrics"
+            && raw?.rows.map({ indexed($0, by: key) == nil }) == true
+        if before == after && !needsLegacyHealthMetricsFold { return raw }
         guard let after else { return nil }
         if let now = after.fields, let old = before?.fields {
             var result = raw?.fields ?? [:]

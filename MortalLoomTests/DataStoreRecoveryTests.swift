@@ -1306,4 +1306,56 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(addedRow["steps"] as? Double, 8500)
     }
 
+    func testLegacyDuplicateDateHealthMetricsSelfHealOnUnrelatedSave() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+
+        let firstID = UUID()
+        let secondID = UUID()
+        let baseBytes = try JSONEncoder().encode(existingData())
+        var doc = try XCTUnwrap(JSONSerialization.jsonObject(with: baseBytes) as? [String: Any])
+        doc["healthMetrics"] = [
+            [
+                "id": firstID.uuidString,
+                "date": "2026-04-01",
+                "steps": 5000,
+                "portOSOrigin": "legacy-import"
+            ],
+            [
+                "id": secondID.uuidString,
+                "date": "2026-04-01",
+                "hrv": 62,
+                "portOSDevice": "apple-watch"
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: doc).write(to: cloud)
+
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await store.ensureLoaded() else {
+            return XCTFail("Expected legacy duplicate-date file to load cleanly")
+        }
+
+        // Save an unrelated profile change without touching healthMetrics.
+        var updated = await store.getData()
+        updated.profile.countdownMode = .lev
+        let saved = await store.save(updated)
+        XCTAssertTrue(saved)
+        guard case .ready = await store.ensureLoaded() else {
+            return XCTFail("Expected store to remain ready after unrelated save")
+        }
+
+        let savedDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cloud)) as? [String: Any])
+        let savedMetrics = try XCTUnwrap(savedDoc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(savedMetrics.count, 1)
+        let healedRow = try XCTUnwrap(savedMetrics.first)
+        XCTAssertEqual(healedRow["id"] as? String, firstID.uuidString)
+        XCTAssertEqual(healedRow["date"] as? String, "2026-04-01")
+        XCTAssertEqual(healedRow["steps"] as? Double, 5000)
+        XCTAssertEqual(healedRow["hrv"] as? Double, 62)
+        XCTAssertEqual(healedRow["portOSOrigin"] as? String, "legacy-import")
+        XCTAssertEqual(healedRow["portOSDevice"] as? String, "apple-watch")
+    }
+
 }
