@@ -156,6 +156,9 @@ enum ClinVarService {
 
         let gzData = try Data(contentsOf: tempFileURL, options: .mappedIfSafe)
         let index = try streamDecompressAndBuildIndex(gzData, limits: limits, onProgress: onProgress)
+        // An intact file with nothing usable in it (empty, or a changed format) must not
+        // replace a working index
+        guard !index.isEmpty else { throw ClinVarError.parseError }
         return (index, sizeMB)
     }
 

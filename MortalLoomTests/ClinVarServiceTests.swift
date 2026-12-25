@@ -201,6 +201,8 @@ final class ClinVarServiceTests: XCTestCase {
             (valid, 200, .init(), true),
             (valid, 500, .init(), false),
             (valid, 200, .init(maxDownloadBytes: valid.count - 1), false),
+            (gzip(header + "\n"), 200, .init(), false),
+            (gzip("Unexpected\tColumns\n" + row(1) + "\n"), 200, .init(), false),
             (Data("not gzip".utf8), 200, .init(), false)
         ]
 
