@@ -21,6 +21,7 @@ struct GenomeDetailSheet: View {
     let onDismiss: () -> Void
     let onRestore: () -> Void
     let actionError: String?
+    let isSavingFindingState: Bool
     /// The detail sheet hosts its own VisitNote form to avoid SwiftUI's
     /// "only one .sheet per view" constraint when chained off the detail
     /// sheet itself. Parent just receives the saved note.
@@ -399,6 +400,7 @@ struct GenomeDetailSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+                    .disabled(isSavingFindingState)
                 }
             } else {
                 HStack(spacing: 12) {
@@ -408,6 +410,7 @@ struct GenomeDetailSheet: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .disabled(isSavingFindingState)
                     Spacer()
                     Button(role: .destructive, action: onDismiss) {
                         Label("Not relevant — dismiss", systemImage: "xmark.circle")
@@ -415,6 +418,7 @@ struct GenomeDetailSheet: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .disabled(isSavingFindingState)
                 }
             }
         }

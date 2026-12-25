@@ -85,6 +85,7 @@ func genomeDetailSheet(
         onDismiss: { vm.dismissAllActions(for: finding) },
         onRestore: { vm.restoreFinding(finding) },
         actionError: vm.actionError,
+        isSavingFindingState: vm.isSavingFindingState,
         onSaveVisitNote: { note in
             await vm.addVisitNote(note)
         },

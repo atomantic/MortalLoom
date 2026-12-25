@@ -83,6 +83,7 @@ final class GenomeViewModel {
         }
     }
     var actionError: String?
+    private(set) var isSavingFindingState = false
     private var selectedFindingGeneration = 0
     /// Whether the full-screen Genome Visit Mode (`GenomeVisitModeView`) is
     /// presented. Lives here — like `selectedFinding` — so the deep-in-the-tree
@@ -436,9 +437,12 @@ final class GenomeViewModel {
     }
 
     func snoozeAllActions(for finding: PriorityFindingSource) {
+        guard !isSavingFindingState else { return }
+        isSavingFindingState = true
         actionError = nil
         let generation = selectedFindingGeneration
         Task {
+            defer { isSavingFindingState = false }
             let saved = await DataStore.shared.setGenomeActionStatus(
                 rsid: finding.findingKey,
                 actionId: GenomeActionState.findingSentinelActionId,
@@ -458,9 +462,12 @@ final class GenomeViewModel {
     }
 
     func dismissAllActions(for finding: PriorityFindingSource) {
+        guard !isSavingFindingState else { return }
+        isSavingFindingState = true
         actionError = nil
         let generation = selectedFindingGeneration
         Task {
+            defer { isSavingFindingState = false }
             let saved = await DataStore.shared.setGenomeActionStatus(
                 rsid: finding.findingKey,
                 actionId: GenomeActionState.findingSentinelActionId,
@@ -480,10 +487,13 @@ final class GenomeViewModel {
     }
 
     func restoreFinding(_ finding: PriorityFindingSource) {
+        guard !isSavingFindingState else { return }
+        isSavingFindingState = true
         actionError = nil
         let generation = selectedFindingGeneration
         let actionIds = actionsForFinding(finding).map(\.id)
         Task {
+            defer { isSavingFindingState = false }
             let saved = await DataStore.shared.restoreGenomeFinding(
                 rsid: finding.findingKey,
                 actionIds: actionIds
