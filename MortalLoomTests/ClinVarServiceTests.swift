@@ -108,6 +108,10 @@ final class ClinVarServiceTests: XCTestCase {
         assertParseError(Data())
     }
 
+    func testRejectsReservedFlagBits() {
+        assertParseError(gzip(header + "\n" + row(1) + "\n", flags: 0x20))
+    }
+
     func testRejectsOversizedExtraField() {
         assertParseError(gzip([UInt8](repeating: 1, count: 16), flags: 0x04, fields: [0xff, 0x00]))
     }
@@ -168,11 +172,16 @@ final class ClinVarServiceTests: XCTestCase {
         assertParseError(data, limits: .init(maxIndexEntries: 1))
     }
 
-    func testRejectsOverLongLines() {
+    func testRejectsOverLongLines() throws {
         let limits = ClinVarService.Limits(maxLineBytes: 128)
 
-        assertParseError(gzip(deflate(header + "\n" + String(repeating: "a", count: 129))), limits: limits)
-        assertParseError(gzip(deflate(header + "\n" + String(repeating: "a", count: 129) + "\n")), limits: limits)
+        for newline in ["", "\n"] {
+            let atLimit = header + "\n" + String(repeating: "a", count: 128) + newline
+            let overLimit = header + "\n" + String(repeating: "a", count: 129) + newline
+
+            XCTAssertNoThrow(try index(gzip(atLimit), limits: limits))
+            assertParseError(gzip(overLimit), limits: limits)
+        }
     }
 
     func testRejectsOverLimitDecompressedSize() throws {

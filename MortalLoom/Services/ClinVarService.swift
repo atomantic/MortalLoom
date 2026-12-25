@@ -269,6 +269,7 @@ enum ClinVarService {
 
         let trailerStart = gzip.count - 8  // CRC32 + ISIZE
         let flags = gzip[3]
+        guard flags & 0xe0 == 0 else { throw ClinVarError.parseError } // reserved bits
         var offset = 10
 
         func skip(_ count: Int) throws {
