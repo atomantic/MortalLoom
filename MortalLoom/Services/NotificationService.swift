@@ -30,6 +30,10 @@ final class NotificationService {
     /// repeatedly with the same input (Overview's recalculate fires every
     /// data-sync, even when nothing goal-related changed).
     private var lastReconciledSet: Set<String> = []
+    /// Incremented whenever stagnation alerts are cleared (reset / account
+    /// switch) so any in-flight `reconcileStagnationAlerts` call aborts across
+    /// suspension points instead of re-adding prior-account alerts.
+    private var reconciliationGeneration: UInt64 = 0
 
     // MARK: Keys
 
@@ -274,8 +278,11 @@ final class NotificationService {
         // we want to reconcile even with an unchanged set.
         if enabled && activeIds == lastReconciledSet { return }
 
+        let generation = reconciliationGeneration
+
         // Pull the current pending set so we know what to prune.
         let existing = await center.pendingNotificationRequests()
+        guard generation == reconciliationGeneration else { return }
         let existingStagnationIds = existing
             .map(\.identifier)
             .filter { $0.hasPrefix(Self.stagnationPrefix) }
@@ -295,14 +302,17 @@ final class NotificationService {
         // Schedule any new ones that don't already have a pending request.
         let existingSet = Set(existingStagnationIds)
         for signal in activeSignals {
+            guard generation == reconciliationGeneration else { return }
             let id = Self.identifier(for: signal)
             guard !existingSet.contains(id) else { continue }
-            await scheduleStagnationAlert(signal, id: id)
+            await scheduleStagnationAlert(signal, id: id, generation: generation)
         }
-        lastReconciledSet = activeIds
+        if generation == reconciliationGeneration {
+            lastReconciledSet = activeIds
+        }
     }
 
-    private func scheduleStagnationAlert(_ signal: StagnationSignal, id: String) async {
+    private func scheduleStagnationAlert(_ signal: StagnationSignal, id: String, generation: UInt64) async {
         let content = UNMutableNotificationContent()
         content.title = signal.title
         content.body = signal.detail
@@ -320,6 +330,11 @@ final class NotificationService {
         let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
         do {
             try await UNUserNotificationCenter.current().add(request)
+            if generation != reconciliationGeneration {
+                // A reset or account switch occurred while `add` was in flight;
+                // immediately remove the stale alert we just registered.
+                UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+            }
         } catch {
             notificationLogger.error("🔔 failed to schedule stagnation alert: \(error.localizedDescription, privacy: .private)")
         }
@@ -344,6 +359,7 @@ final class NotificationService {
     /// notifications from Notification Center. Called on Reset All Data and
     /// iCloud account switches so deleted or prior-account titles do not linger.
     func clearGoalAndDeliveredNotifications() async {
+        reconciliationGeneration &+= 1
         lastReconciledSet = []
         let center = UNUserNotificationCenter.current()
         let existing = await center.pendingNotificationRequests()

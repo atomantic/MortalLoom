@@ -181,11 +181,14 @@ enum WidgetBridge: Sendable {
     private static func removeSnapshot(at url: URL, reload: () -> Void) {
         do {
             try FileManager.default.removeItem(at: url)
+            reload()
         } catch let error as CocoaError where error.code == .fileNoSuchFile {
-            // Already absent — still reload timelines below.
+            // Already absent — still reload timelines.
+            reload()
         } catch {
-            widgetLogger.error("⚠️ WidgetBridge.clear failed to remove snapshot: \(error.localizedDescription, privacy: .private)")
+            widgetLogger.error("⚠️ WidgetBridge.clear failed to remove snapshot: \(error.localizedDescription, privacy: .private); overwriting with empty snapshot")
+            // Fallback so prior goal titles do not remain on disk if unlink fails.
+            writeSnapshot(data: .empty, to: url, reload: reload)
         }
-        reload()
     }
 }
