@@ -1,5 +1,6 @@
 import Foundation
 import Compression
+import zlib
 
 // MARK: - ClinVar Download & Index Service
 
@@ -31,6 +32,17 @@ enum ClinVarService {
         "criteria provided, conflicting classifications": 1,
         "criteria provided, single submitter": 1
     ]
+
+    // MARK: - Resource Limits
+
+    /// Ceilings on the untrusted download. In December 2026 the NCBI file was 440MB compressed,
+    /// 4.1GB decompressed, with lines up to 20KB, so these leave several years of growth.
+    struct Limits: Sendable {
+        var maxDownloadBytes = 2 << 30       // 2 GiB compressed
+        var maxDecompressedBytes = 32 << 30  // 32 GiB of TSV
+        var maxLineBytes = 1 << 20           // 1 MiB per TSV line
+        var maxIndexEntries = 1_000_000      // distinct rsids held in memory
+    }
 
     // MARK: - File Paths
 
@@ -90,19 +102,7 @@ enum ClinVarService {
         // Download gzipped file to temp location
         guard let url = downloadURL else { throw ClinVarError.downloadFailed }
         let (tempFileURL, response) = try await URLSession.shared.download(from: url)
-
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            throw ClinVarError.downloadFailed
-        }
-
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: tempFileURL.path)[.size] as? Int) ?? 0
-        let sizeMB = Double(fileSize) / 1_048_576.0
-
-        onProgress("Parsing ClinVar data (\(String(format: "%.0f", sizeMB))MB)...")
-
-        // Stream-decompress and build index without holding full TSV in memory
-        let gzData = try Data(contentsOf: tempFileURL)
-        let index = try streamDecompressAndBuildIndex(gzData, onProgress: onProgress)
+        let (index, sizeMB) = try indexDownload(at: tempFileURL, response: response, onProgress: onProgress)
 
         let encoder = JSONEncoder()
         let indexData = try encoder.encode(index)
@@ -126,107 +126,171 @@ enum ClinVarService {
             try? metaData.write(to: cloud.appendingPathComponent(metaFileName), options: [.atomic, .completeFileProtectionUnlessOpen])
         }
 
-        // Cleanup temp file
-        try? FileManager.default.removeItem(at: tempFileURL)
-
         onProgress("Done — \(index.count) actionable variants indexed")
         return meta
+    }
+
+    // MARK: - Index Downloaded File
+
+    /// Validate and index a finished download. Always deletes `tempFileURL`, on success or failure.
+    static func indexDownload(
+        at tempFileURL: URL,
+        response: URLResponse,
+        limits: Limits = Limits(),
+        onProgress: @Sendable @escaping (String) -> Void
+    ) throws -> (index: [String: ClinVarEntry], sizeMB: Double) {
+        defer { try? FileManager.default.removeItem(at: tempFileURL) }
+
+        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            throw ClinVarError.downloadFailed
+        }
+
+        // Check the size before the file is brought into memory
+        let attributes = try FileManager.default.attributesOfItem(atPath: tempFileURL.path)
+        guard let fileSize = attributes[.size] as? Int, fileSize <= limits.maxDownloadBytes else {
+            throw ClinVarError.parseError
+        }
+        let sizeMB = Double(fileSize) / 1_048_576.0
+
+        onProgress("Parsing ClinVar data (\(String(format: "%.0f", sizeMB))MB)...")
+
+        let gzData = try Data(contentsOf: tempFileURL, options: .mappedIfSafe)
+        let index = try streamDecompressAndBuildIndex(gzData, limits: limits, onProgress: onProgress)
+        return (index, sizeMB)
     }
 
     // MARK: - Streaming Decompress + Index Build
     //
     // Decompresses gzip data in 64KB chunks, extracts lines from a rolling buffer,
-    // and feeds each line to the index builder — never holding the full ~1GB TSV in memory.
+    // and feeds each line to the index builder — never holding the full TSV in memory.
 
-    private static func streamDecompressAndBuildIndex(
+    static func streamDecompressAndBuildIndex(
         _ data: Data,
+        limits: Limits = Limits(),
         onProgress: @Sendable @escaping (String) -> Void
     ) throws -> [String: ClinVarEntry] {
-        // Parse gzip header to find the deflate stream start
-        guard data.count > 18, data[0] == 0x1f, data[1] == 0x8b else { throw ClinVarError.parseError }
+        // `withUnsafeBytes` is zero-based even when `data` is a slice
+        try data.withUnsafeBytes { gzip in
+            let deflate = gzip[try deflateRange(in: gzip)].bindMemory(to: UInt8.self)
+            guard let source = deflate.baseAddress else { throw ClinVarError.parseError }
 
+            let chunkSize = 65536
+            let dstBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+            defer { dstBuffer.deallocate() }
+
+            // libcompression requires the same struct for init, process and destroy
+            let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+            defer { stream.deallocate() }
+            let initStatus = compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+            guard initStatus == COMPRESSION_STATUS_OK else { throw ClinVarError.parseError }
+            defer { compression_stream_destroy(stream) }
+
+            stream.pointee.src_ptr = source
+            stream.pointee.src_size = deflate.count
+
+            var index: [String: ClinVarEntry] = [:]
+            var headerColumns: [String: Int] = [:]
+            var lineCount = 0
+            var line: [UInt8] = []  // bytes of the line still being assembled
+            var decompressedBytes = 0
+            var checksum = crc32(0, nil, 0)
+
+            func appendToLine(_ bytes: Slice<UnsafeBufferPointer<UInt8>>) throws {
+                guard bytes.count <= limits.maxLineBytes - line.count else { throw ClinVarError.parseError }
+                line.append(contentsOf: bytes)
+            }
+
+            func finishLine() throws {
+                lineCount += 1
+                processLine(String(decoding: line, as: UTF8.self), lineCount: lineCount, headerColumns: &headerColumns, index: &index)
+                line.removeAll(keepingCapacity: true)
+                guard index.count <= limits.maxIndexEntries else { throw ClinVarError.parseError }
+
+                if lineCount % 500_000 == 0 {
+                    onProgress("Processed \(lineCount / 1_000_000)M lines...")
+                }
+            }
+
+            onProgress("Filtering actionable variants...")
+
+            var status = COMPRESSION_STATUS_OK
+            while status != COMPRESSION_STATUS_END {
+                stream.pointee.dst_ptr = dstBuffer
+                stream.pointee.dst_size = chunkSize
+                let remaining = stream.pointee.src_size
+
+                status = compression_stream_process(stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                guard status != COMPRESSION_STATUS_ERROR else { throw ClinVarError.parseError }
+
+                let produced = chunkSize - stream.pointee.dst_size
+                // No progress without reaching the end means a truncated or stuck stream
+                guard status == COMPRESSION_STATUS_END || produced > 0 || stream.pointee.src_size < remaining else {
+                    throw ClinVarError.parseError
+                }
+
+                decompressedBytes += produced
+                guard decompressedBytes <= limits.maxDecompressedBytes else { throw ClinVarError.parseError }
+
+                checksum = crc32(checksum, dstBuffer, uInt(produced))
+
+                let chunk = UnsafeBufferPointer(start: dstBuffer, count: produced)
+                var start = 0
+                while let newline = chunk[start...].firstIndex(of: UInt8(ascii: "\n")) {
+                    try appendToLine(chunk[start..<newline])
+                    try finishLine()
+                    start = newline + 1
+                }
+                try appendToLine(chunk[start...])
+            }
+
+            // Final line without a trailing newline
+            if !line.isEmpty { try finishLine() }
+
+            // The trailer holds the CRC32 and length (mod 2^32) of the decompressed data. Checking the
+            // input's last 8 bytes also rejects trailing junk or a second member, which were not indexed
+            // (libcompression reports such input as consumed, so `src_size` can't detect it).
+            func trailerWord(_ offset: Int) -> UInt32 {
+                UInt32(littleEndian: gzip.loadUnaligned(fromByteOffset: gzip.count - offset, as: UInt32.self))
+            }
+            guard trailerWord(8) == UInt32(checksum),
+                  trailerWord(4) == UInt32(truncatingIfNeeded: decompressedBytes) else {
+                throw ClinVarError.parseError
+            }
+
+            return index
+        }
+    }
+
+    /// Locate the deflate stream inside a gzip member (RFC 1952), bounds-checking every header field.
+    private static func deflateRange(in gzip: UnsafeRawBufferPointer) throws -> Range<Int> {
+        guard gzip.count > 18, gzip[0] == 0x1f, gzip[1] == 0x8b, gzip[2] == 0x08 else {
+            throw ClinVarError.parseError
+        }
+
+        let trailerStart = gzip.count - 8  // CRC32 + ISIZE
+        let flags = gzip[3]
+        guard flags & 0xe0 == 0 else { throw ClinVarError.parseError } // reserved bits
         var offset = 10
-        let flags = data[3]
+
+        func skip(_ count: Int) throws {
+            guard count <= trailerStart - offset else { throw ClinVarError.parseError }
+            offset += count
+        }
+        func skipCString() throws {
+            guard let nul = gzip[offset..<trailerStart].firstIndex(of: 0) else { throw ClinVarError.parseError }
+            offset = nul + 1
+        }
+
         if flags & 0x04 != 0 { // FEXTRA
-            let xlen = Int(data[offset]) | (Int(data[offset + 1]) << 8)
-            offset += 2 + xlen
+            try skip(2)
+            try skip(Int(gzip[offset - 2]) | (Int(gzip[offset - 1]) << 8))
         }
-        if flags & 0x08 != 0 { // FNAME
-            while offset < data.count && data[offset] != 0 { offset += 1 }
-            offset += 1
-        }
-        if flags & 0x10 != 0 { // FCOMMENT
-            while offset < data.count && data[offset] != 0 { offset += 1 }
-            offset += 1
-        }
-        if flags & 0x02 != 0 { offset += 2 } // FHCRC
+        if flags & 0x08 != 0 { try skipCString() } // FNAME
+        if flags & 0x10 != 0 { try skipCString() } // FCOMMENT
+        if flags & 0x02 != 0 { try skip(2) }       // FHCRC
 
-        let deflateData = data[offset..<(data.count - 8)] // strip 8-byte gzip trailer
-        let sourceSize = deflateData.count
-
-        let chunkSize = 65536
-        let srcBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: sourceSize)
-        defer { srcBuffer.deallocate() }
-        deflateData.copyBytes(to: srcBuffer, count: sourceSize)
-
-        let streamPtr = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
-        defer { streamPtr.deallocate() }
-        let initStatus = compression_stream_init(streamPtr, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
-        guard initStatus == COMPRESSION_STATUS_OK else { throw ClinVarError.parseError }
-        defer { compression_stream_destroy(streamPtr) }
-        var stream = streamPtr.pointee
-
-        stream.src_ptr = UnsafePointer(srcBuffer)
-        stream.src_size = sourceSize
-
-        let dstBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
-        defer { dstBuffer.deallocate() }
-
-        var index: [String: ClinVarEntry] = [:]
-        var headerColumns: [String: Int] = [:]
-        var lineCount = 0
-        var leftover = ""
-
-        onProgress("Filtering actionable variants...")
-
-        repeat {
-            stream.dst_ptr = dstBuffer
-            stream.dst_size = chunkSize
-
-            let status = compression_stream_process(&stream, stream.src_size == 0 ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0)
-
-            let have = chunkSize - stream.dst_size
-            if have > 0 {
-                let chunk = String(decoding: UnsafeBufferPointer(start: dstBuffer, count: have), as: UTF8.self)
-
-                let text = leftover + chunk
-                var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-
-                // Last element is incomplete unless chunk ended with newline
-                leftover = String(lines.removeLast())
-
-                for line in lines {
-                    lineCount += 1
-                    processLine(String(line), lineCount: lineCount, headerColumns: &headerColumns, index: &index)
-
-                    if lineCount % 500_000 == 0 {
-                        onProgress("Processed \(lineCount / 1_000_000)M lines...")
-                    }
-                }
-            }
-
-            if status == COMPRESSION_STATUS_END {
-                // Process any remaining leftover
-                if !leftover.isEmpty {
-                    lineCount += 1
-                    processLine(leftover, lineCount: lineCount, headerColumns: &headerColumns, index: &index)
-                }
-                break
-            }
-            if status == COMPRESSION_STATUS_ERROR { throw ClinVarError.parseError }
-        } while stream.src_size > 0 || stream.dst_size == 0
-
-        return index
+        guard offset < trailerStart else { throw ClinVarError.parseError }
+        return offset..<trailerStart
     }
 
     // MARK: - Process Single TSV Line
