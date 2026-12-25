@@ -520,7 +520,7 @@ enum Clipboard {
             item.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
         }
         let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
+        // prepareForNewContents clears the existing contents itself.
         pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.writeObjects([item])
         #endif
