@@ -99,7 +99,7 @@ final class CalendarService {
 
         do {
             try store.save(event, span: .thisEvent)
-            calendarLogger.info("📅 Scheduled work block for '\(goalTitle, privacy: .public)' at \(startDate)")
+            calendarLogger.info("📅 Scheduled work block for '\(goalTitle, privacy: .private)' at \(startDate)")
             return event.eventIdentifier
         } catch {
             calendarLogger.error("⚠️ Failed to schedule work block: \(error.localizedDescription, privacy: .private)")
@@ -162,7 +162,7 @@ final class CalendarService {
 
         do {
             try store.save(event, span: .futureEvents)
-            calendarLogger.info("📅 Scheduled recurring \(recurrence.label, privacy: .public) work block for '\(goalTitle, privacy: .public)'")
+            calendarLogger.info("📅 Scheduled recurring \(recurrence.label, privacy: .public) work block for '\(goalTitle, privacy: .private)'")
             return event.eventIdentifier
         } catch {
             calendarLogger.error("⚠️ Failed to schedule recurring work block: \(error.localizedDescription, privacy: .private)")
