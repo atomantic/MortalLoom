@@ -83,6 +83,7 @@ func genomeDetailSheet(
         onMarkDone: { action in vm.markActionStatus(finding: finding, action: action, status: .done) },
         onSnooze: { vm.snoozeAllActions(for: finding) },
         onDismiss: { vm.dismissAllActions(for: finding) },
+        onRestore: { vm.restoreFinding(finding) },
         onSaveVisitNote: { note in
             await vm.addVisitNote(note)
         },

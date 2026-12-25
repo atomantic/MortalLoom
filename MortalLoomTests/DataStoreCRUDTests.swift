@@ -447,6 +447,31 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertEqual(states[key]?.note, "discuss with doc", "nil note must coalesce to the existing note")
     }
 
+    func testSetGenomeActionStatusesAndRestoreFinding() async {
+        // Pre-mark act2 as done so we can verify restore preserves non-hidden statuses.
+        await DataStore.shared.setGenomeActionStatus(rsid: "rs555", actionId: "act2", status: .done)
+        await DataStore.shared.setGenomeActionStatuses(
+            rsid: "rs555",
+            actionIds: ["act1", GenomeActionState.findingSentinelActionId],
+            status: .dismissed
+        )
+
+        let sentinelKey = GenomeActionState.sentinelKey(for: "rs555")
+        let act1Key = GenomeActionState.key(rsid: "rs555", actionId: "act1")
+        let act2Key = GenomeActionState.key(rsid: "rs555", actionId: "act2")
+
+        var states = await DataStore.shared.getData().genomeActionStates
+        XCTAssertEqual(states[sentinelKey]?.status, .dismissed)
+        XCTAssertEqual(states[act1Key]?.status, .dismissed)
+        XCTAssertEqual(states[act2Key]?.status, .done)
+
+        await DataStore.shared.restoreGenomeFinding(rsid: "rs555", actionIds: ["act1", "act2"])
+        states = await DataStore.shared.getData().genomeActionStates
+        XCTAssertNil(states[sentinelKey], "restore must remove the finding sentinel entry")
+        XCTAssertEqual(states[act1Key]?.status, .pending, "dismissed action must reset to pending")
+        XCTAssertEqual(states[act2Key]?.status, .done, "done action must be preserved on restore")
+    }
+
     func testSampleModeIsolatesGenomeAndBackupsFromDisk() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let cloudFolder = dir.appendingPathComponent("Cloud")

@@ -427,29 +427,38 @@ final class GenomeViewModel {
     }
 
     func snoozeAllActions(for finding: PriorityFindingSource) {
+        let actionIds = actionsForFinding(finding).map(\.id) + [GenomeActionState.findingSentinelActionId]
         Task {
-            for action in actionsForFinding(finding) {
-                await DataStore.shared.setGenomeActionStatus(
-                    rsid: finding.findingKey,
-                    actionId: action.id,
-                    status: .snoozed
-                )
-            }
+            await DataStore.shared.setGenomeActionStatuses(
+                rsid: finding.findingKey,
+                actionIds: actionIds,
+                status: .snoozed
+            )
             selectedFinding = nil
             await load()
         }
     }
 
     func dismissAllActions(for finding: PriorityFindingSource) {
+        let actionIds = actionsForFinding(finding).map(\.id) + [GenomeActionState.findingSentinelActionId]
         Task {
-            for action in actionsForFinding(finding) {
-                await DataStore.shared.setGenomeActionStatus(
-                    rsid: finding.findingKey,
-                    actionId: action.id,
-                    status: .dismissed
-                )
-            }
+            await DataStore.shared.setGenomeActionStatuses(
+                rsid: finding.findingKey,
+                actionIds: actionIds,
+                status: .dismissed
+            )
             selectedFinding = nil
+            await load()
+        }
+    }
+
+    func restoreFinding(_ finding: PriorityFindingSource) {
+        let actionIds = actionsForFinding(finding).map(\.id)
+        Task {
+            await DataStore.shared.restoreGenomeFinding(
+                rsid: finding.findingKey,
+                actionIds: actionIds
+            )
             await load()
         }
     }

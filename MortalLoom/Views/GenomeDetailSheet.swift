@@ -19,6 +19,7 @@ struct GenomeDetailSheet: View {
     let onMarkDone: (GenomeAction) -> Void
     let onSnooze: () -> Void
     let onDismiss: () -> Void
+    let onRestore: () -> Void
     /// The detail sheet hosts its own VisitNote form to avoid SwiftUI's
     /// "only one .sheet per view" constraint when chained off the detail
     /// sheet itself. Parent just receives the saved note.
@@ -377,25 +378,44 @@ struct GenomeDetailSheet: View {
         }
     }
 
+    @ViewBuilder
     private var snoozeDismissSection: some View {
-        HStack(spacing: 12) {
-            Button(action: onSnooze) {
-                Label("Snooze 6 months", systemImage: "moon.zzz")
+        if let hiddenState = findingHiddenState {
+            HStack(spacing: 12) {
+                Label(hiddenStateLabel(for: hiddenState), systemImage: hiddenStateIcon(for: hiddenState))
                     .font(.caption)
+                    .foregroundColor(.textMuted)
+                Spacer()
+                Button(action: onRestore) {
+                    Label("Restore to priorities", systemImage: "arrow.uturn.backward")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            Spacer()
-            Button(role: .destructive, action: onDismiss) {
-                Label("Not relevant — dismiss", systemImage: "xmark.circle")
-                    .font(.caption)
+            .padding(.horizontal, 4)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        } else {
+            HStack(spacing: 12) {
+                Button(action: onSnooze) {
+                    Label("Snooze 6 months", systemImage: "moon.zzz")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Spacer()
+                Button(role: .destructive, action: onDismiss) {
+                    Label("Not relevant — dismiss", systemImage: "xmark.circle")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .padding(.horizontal, 4)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
-        .padding(.horizontal, 4)
-        .padding(.top, 8)
-        .padding(.bottom, 24)
     }
 
     // MARK: - Helpers
@@ -468,6 +488,30 @@ struct GenomeDetailSheet: View {
 
     private var relevantActions: [GenomeAction] {
         GenomePriorityEngine.actions(for: finding)
+    }
+
+    private var findingHiddenState: FindingHiddenState? {
+        GenomePriorityEngine.hiddenState(
+            for: finding,
+            actions: relevantActions,
+            states: actionStates
+        )
+    }
+
+    private func hiddenStateLabel(for state: FindingHiddenState) -> String {
+        switch state {
+        case .dismissed:
+            "Dismissed from priorities"
+        case .snoozed(let daysRemaining):
+            "Snoozed · \(DateFormatting.formatDuration(daysRemaining)) left"
+        }
+    }
+
+    private func hiddenStateIcon(for state: FindingHiddenState) -> String {
+        switch state {
+        case .dismissed: "eye.slash"
+        case .snoozed: "moon.zzz"
+        }
     }
 
     private var relevantVisitNotes: [VisitNote] {
