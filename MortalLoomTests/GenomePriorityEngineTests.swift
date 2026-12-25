@@ -678,14 +678,14 @@ final class OverviewGenomePriorityTests: XCTestCase {
         )
 
         var data = makeBaseAppData(sex: .male, scannedAt: scannedAt)
-        let vm = OverviewViewModel()
-        vm.apply(data: data)
+        let vm = OverviewViewModel(loadClinVarSyncedAt: { nil })
         vm.applyGenomeScan(
             summary: summary,
             clinvarHits: [],
             scannedAt: scannedAt,
-            clinvarSyncedAt: ClinVarService.getStatus().syncedAt
+            clinvarSyncedAt: nil
         )
+        vm.apply(data: data)
 
         // Initial male state: APOE recommendation present with findingKey, breast marker excluded.
         let initialApoeRec = vm.cachedRecommendations.first(where: { $0.targetGenomeFindingKey == "apoe" })
@@ -931,10 +931,13 @@ final class OverviewGenomePriorityTests: XCTestCase {
         }
 
         // Probe 3 starts after ClinVar syncs, returns syncedAt immediately, and kicks off the scan.
-        await vm.loadGenomeInputsIfNeeded()
+        let newerProbeTask = Task { @MainActor in
+            await vm.loadGenomeInputsIfNeeded()
+        }
         guard await coordinator.waitForScanStarted() else {
             await coordinator.releasePendingContinuations()
             await staleProbeTask.value
+            await newerProbeTask.value
             return XCTFail("Timed out waiting for newer ClinVar scan to start")
         }
 
@@ -944,6 +947,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
 
         // Probe 3's scan finishes and commits the ClinVar finding.
         await coordinator.finishScan(with: (summary, [clinvarHit], syncedAt))
+        await newerProbeTask.value
         await vm.waitForInFlightGenomeLoad()
         await coordinator.releasePendingContinuations()
 

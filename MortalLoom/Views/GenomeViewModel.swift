@@ -627,6 +627,26 @@ final class GenomeViewModel {
         hasClinVarFiles = ClinVarService.hasAnyFiles()
         if clinvarStatus.synced {
             runClinVarScan()
+        } else {
+            clearClinVarResults()
+        }
+    }
+
+    private func clearClinVarResults() {
+        clinvarScanTask?.cancel()
+        clinvarScanTask = nil
+        let hadState = !clinvarHits.isEmpty || !themeDisplayLimits.isEmpty || !expandedThemes.isEmpty || {
+            if case .clinvar = selectedFinding { return true }
+            return false
+        }()
+        clinvarHits = []
+        themeDisplayLimits = [:]
+        expandedThemes = []
+        if case .clinvar = selectedFinding {
+            selectedFinding = nil
+        }
+        if hadState {
+            recomputePriorities()
         }
     }
 
@@ -691,6 +711,8 @@ final class GenomeViewModel {
                 }
             } catch {
                 await MainActor.run {
+                    self.clinvarStatus = ClinVarService.getStatus()
+                    self.hasClinVarFiles = ClinVarService.hasAnyFiles()
                     self.clinvarError = "ClinVar sync failed: \(error.localizedDescription)"
                     self.isSyncingClinVar = false
                 }
@@ -707,26 +729,13 @@ final class GenomeViewModel {
         clinvarStatus = actualStatus
         hasClinVarFiles = ClinVarService.hasAnyFiles()
         clinvarProgress = ""
+        clearClinVarResults()
         if removed && !actualStatus.synced && !hasClinVarFiles {
-            clinvarHits = []
             clinvarError = nil
             clinvarDeleteFailed = false
-            themeDisplayLimits = [:]
-            expandedThemes = []
-            if case .clinvar = selectedFinding {
-                selectedFinding = nil
-            }
-            recomputePriorities()
         } else {
             clinvarDeleteFailed = true
             clinvarError = "Couldn’t remove all ClinVar files. Please try again."
-            clinvarHits = []
-            themeDisplayLimits = [:]
-            expandedThemes = []
-            if case .clinvar = selectedFinding {
-                selectedFinding = nil
-            }
-            recomputePriorities()
             if actualStatus.synced {
                 runClinVarScan()
             }
