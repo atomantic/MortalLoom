@@ -97,7 +97,7 @@ enum SharedStoreDocument: Codable, Equatable {
     /// Apply only the semantic native change. If the writer did not edit a
     /// field, keep its original raw representation (including an omitted key).
     static func applyingNativeChange(from before: Data, to after: Data, over raw: Data) throws -> Data {
-        guard var result = try overlay(parse(raw), parse(before), parse(after), key: nil)?.fields else {
+        guard var result = try overlay(parse(raw), parse(before), parse(after))?.fields else {
             throw Conflict()
         }
         // A previous explicit marker must not authorize the contraction of
@@ -134,7 +134,7 @@ enum SharedStoreDocument: Codable, Equatable {
                 r[key] = nil
             }
         }
-        guard var result = try mergeValue(.object(b), .object(l), .object(r), key: nil)?.fields else {
+        guard var result = try mergeValue(.object(b), .object(l), .object(r))?.fields else {
             throw Conflict()
         }
         // The remote marker describes an actual remote replacement. It is not
@@ -163,64 +163,133 @@ enum SharedStoreDocument: Codable, Equatable {
         return try encoded(Self.object(fields))
     }
 
-    private static func identity(_ row: Self, by key: String?) -> String? {
-        if key == "healthMetrics" { return row.fields?["date"]?.string }
+    private static func isTopLevelHealthMetrics(_ path: [String]) -> Bool {
+        path == ["healthMetrics"]
+    }
+
+    private static func identity(_ row: Self, by path: [String]) -> String? {
+        if isTopLevelHealthMetrics(path) { return row.fields?["date"]?.string }
         guard let id = row.fields?["id"]?.string, let uuid = UUID(uuidString: id) else { return nil }
         return uuid.uuidString
     }
 
     /// Only arrays with unique, stable identities may be merged item by item.
     /// Positional arrays, duplicates and unknown shapes are handled atomically.
-    private static func indexed(_ rows: [Self], by key: String?) -> (order: [String], rows: [String: Self])? {
+    private static func indexed(_ rows: [Self], by path: [String]) -> (order: [String], rows: [String: Self])? {
         var order: [String] = []
         var index: [String: Self] = [:]
         for row in rows {
-            guard let id = identity(row, by: key), index[id] == nil else { return nil }
+            guard let id = identity(row, by: path), index[id] == nil else { return nil }
             index[id] = row
             order.append(id)
         }
         return (order, index)
     }
 
-    private static func overlay(_ raw: Self?, _ before: Self?, _ after: Self?, key: String?) throws -> Self? {
-        if before == after { return raw }
+    /// Fold duplicate legacy `healthMetrics` rows left-to-right by `"date"`,
+    /// mirroring `HealthMetricEntry.deduplicatedByDate(_:)` for known native
+    /// fields while preserving unknown extension fields losslessly (rejecting
+    /// incompatible values for the same unknown field).
+    private static func foldedHealthMetrics(_ rows: [Self]) -> (order: [String], rows: [String: Self])? {
+        var order: [String] = []
+        var index: [String: Self] = [:]
+        for row in rows {
+            guard let fields = row.fields, let date = fields["date"]?.string else { return nil }
+            if var existing = index[date]?.fields {
+                for (field, value) in fields {
+                    if field == "id", let existingID = existing["id"], existingID != .null {
+                        continue
+                    }
+                    if HealthMetricEntry.codingFieldNames.contains(field) {
+                        if value != .null || existing[field] == nil {
+                            existing[field] = value
+                        }
+                    } else if let prior = existing[field] {
+                        guard prior == value else { return nil }
+                    } else {
+                        existing[field] = value
+                    }
+                }
+                index[date] = .object(existing)
+            } else {
+                index[date] = row
+                order.append(date)
+            }
+        }
+        return (order, index)
+    }
+
+    private static func indexedOrFolded(_ rows: [Self], by path: [String]) -> (order: [String], rows: [String: Self])? {
+        indexed(rows, by: path) ?? (isTopLevelHealthMetrics(path) ? foldedHealthMetrics(rows) : nil)
+    }
+
+    private static func sameHealthMetrics(_ lhs: Self?, _ rhs: Self?) -> Bool {
+        if lhs == rhs { return true }
+        guard let l = lhs?.rows, let r = rhs?.rows,
+              let li = indexedOrFolded(l, by: ["healthMetrics"]),
+              let ri = indexedOrFolded(r, by: ["healthMetrics"]) else { return false }
+        return li.rows == ri.rows
+    }
+
+    private static func overlay(_ raw: Self?, _ before: Self?, _ after: Self?, path: [String] = []) throws -> Self? {
+        let isHealthMetrics = isTopLevelHealthMetrics(path)
+        if before == after || (isHealthMetrics && sameHealthMetrics(before, after)) {
+            if isHealthMetrics, let rawRows = raw?.rows, indexed(rawRows, by: path) == nil,
+               let folded = foldedHealthMetrics(rawRows) {
+                return .array(folded.order.compactMap { folded.rows[$0] })
+            }
+            return raw
+        }
         guard let after else { return nil }
         if let now = after.fields, let old = before?.fields {
             var result = raw?.fields ?? [:]
             for field in Set(old.keys).union(now.keys) {
-                result[field] = try overlay(result[field], old[field], now[field], key: field)
+                result[field] = try overlay(result[field], old[field], now[field], path: path + [field])
             }
             return .object(result)
         }
         if let a = after.rows, let b = before?.rows, let raw = raw?.rows,
-           let ai = indexed(a, by: key), let bi = indexed(b, by: key) {
-            // Don't normalize away ambiguous loaded identities on a save.
-            guard let ri = indexed(raw, by: key) else { throw Conflict() }
+           let ai = indexed(a, by: path), let bi = indexed(b, by: path) {
+            // Don't normalize away ambiguous loaded identities on a save,
+            // except legacy duplicate-date healthMetrics which AppData already
+            // deduplicates on load.
+            guard let ri = indexedOrFolded(raw, by: path) else { throw Conflict() }
             // Retain extensions on matching rows but don't resurrect deleted
             // rows. New native rows use the typed encoder's representation.
-            return .array(try ai.order.compactMap { try overlay(ri.rows[$0], bi.rows[$0], ai.rows[$0], key: nil) })
+            return .array(try ai.order.compactMap { try overlay(ri.rows[$0], bi.rows[$0], ai.rows[$0], path: path + ["*"]) })
         }
         return after
     }
 
-    private static func mergeValue(_ base: Self?, _ local: Self?, _ remote: Self?, key: String?) throws -> Self? {
-        if local == base { return remote }
-        if remote == base || local == remote { return local }
+    private static func mergeValue(_ base: Self?, _ local: Self?, _ remote: Self?, path: [String] = []) throws -> Self? {
+        if local == base && remote == base { return remote }
+        let isHealthMetrics = isTopLevelHealthMetrics(path)
+        let hasTopLevelHealthMetricsDiff = path.isEmpty && (
+            local?.fields?["healthMetrics"] != base?.fields?["healthMetrics"]
+            || remote?.fields?["healthMetrics"] != base?.fields?["healthMetrics"]
+        )
+        if !isHealthMetrics && !hasTopLevelHealthMetricsDiff {
+            if local == base { return remote }
+            if remote == base || local == remote { return local }
+        }
         if let left = local?.fields, let right = remote?.fields, base == nil || base?.fields != nil {
             let previous = base?.fields ?? [:]
             var merged: [String: Self] = [:]
             for field in Set(previous.keys).union(left.keys).union(right.keys) {
-                merged[field] = try mergeValue(previous[field], left[field], right[field], key: field)
+                merged[field] = try mergeValue(previous[field], left[field], right[field], path: path + [field])
             }
             return .object(merged)
         }
         if let l = local?.rows, let r = remote?.rows, base == nil || base?.rows != nil,
-           let li = indexed(l, by: key), let ri = indexed(r, by: key), let bi = indexed(base?.rows ?? [], by: key) {
+           let li = indexedOrFolded(l, by: path),
+           let ri = indexedOrFolded(r, by: path),
+           let bi = indexedOrFolded(base?.rows ?? [], by: path) {
             let common = Set(bi.order).intersection(li.order).intersection(ri.order)
             let baseOrder = bi.order.filter { common.contains($0) }
             let localOrder = li.order.filter { common.contains($0) }
             let cloudOrder = ri.order.filter { common.contains($0) }
-            if localOrder != baseOrder && cloudOrder != baseOrder && localOrder != cloudOrder {
+            if !isHealthMetrics,
+               localOrder != baseOrder && cloudOrder != baseOrder && localOrder != cloudOrder {
                 throw Conflict()
             }
             let order = localOrder != baseOrder && cloudOrder == baseOrder
@@ -231,15 +300,16 @@ enum SharedStoreDocument: Codable, Equatable {
                 // Two devices can independently create a sample for the same
                 // day. The date identifies it, so retain the published UUID
                 // while still checking every measurement for conflicts.
-                if key == "healthMetrics", bi.rows[id] == nil,
+                if isHealthMetrics, bi.rows[id] == nil,
                    var fields = localRow?.fields, let remoteID = ri.rows[id]?.fields?["id"] {
                     fields["id"] = remoteID
                     localRow = .object(fields)
                 }
-                return try mergeValue(bi.rows[id], localRow, ri.rows[id], key: nil)
+                return try mergeValue(bi.rows[id], localRow, ri.rows[id], path: path + ["*"])
             }
             // A goal's latest check-in is consumed via .last, not just a set.
-            if key == "checkIns" {
+            // Health metrics are a date-keyed set with no user-defined order.
+            if path.last == "checkIns" || isHealthMetrics {
                 return .array(merged.enumerated().sorted { lhs, rhs in
                     let a = lhs.element.fields?["date"]?.string ?? ""
                     let b = rhs.element.fields?["date"]?.string ?? ""
@@ -247,6 +317,10 @@ enum SharedStoreDocument: Codable, Equatable {
                 }.map(\.element))
             }
             return .array(merged)
+        }
+        if isHealthMetrics {
+            if sameHealthMetrics(local, base) { return remote }
+            if sameHealthMetrics(remote, base) || sameHealthMetrics(local, remote) { return local }
         }
         throw Conflict()
     }
