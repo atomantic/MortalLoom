@@ -933,6 +933,13 @@ final class DataStoreRecoveryTests: XCTestCase {
                                                     apoeHaplotype: "e3/e4", apoeStatus: nil, categoryRisks: [:])
         var deleted = AppData.empty
         deleted.genomeDataRemovedAt = 2
+        var bogus = scanned
+        bogus.genomeDataRemovedAt = Int.max
+        let guarded = try SharedStoreDocument.merge(base: SharedStoreDocument.encoded(AppData.empty),
+                                                    local: SharedStoreDocument.encoded(bogus),
+                                                    cloud: SharedStoreDocument.encoded(deleted))
+        XCTAssertNil(try JSONDecoder().decode(AppData.self, from: guarded).genomeScanRecord)
+
         // Both against a base with no scan, and one with an earlier scan.
         for base in [AppData.empty, scanned] {
             for (local, cloud) in [(scanned, deleted), (deleted, scanned)] {

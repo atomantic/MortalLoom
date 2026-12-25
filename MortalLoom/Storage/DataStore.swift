@@ -1476,8 +1476,9 @@ actor DataStore {
         let removedAt = load().genomeDataRemovedAt
         let earliest = removedAt.map { Date(timeIntervalSince1970: (Double($0) + 2) / 1000) }
         let modified = max(Date(), earliest ?? .distantPast)
-        func stamp(_ url: URL) {
-            try? FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        // A copy left with an older time would be purged, so it isn't saved.
+        func stamp(_ url: URL) throws {
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
         }
         var saved = false
         guard let data = content.data(using: .utf8) else { return (saved, removedAt) }
@@ -1485,7 +1486,7 @@ actor DataStore {
         // protection while the device is locked.
         do {
             try data.write(to: localGenomeURL, options: [.atomic, .completeFileProtection])
-            stamp(localGenomeURL)
+            try stamp(localGenomeURL)
             saved = true
         } catch {
             logger.error("🧬 Failed to write local genome file: \(error.localizedDescription, privacy: .private)")
@@ -1493,7 +1494,7 @@ actor DataStore {
         if let cloudURL = iCloudGenomeURL, ensureICloudReachable(cloudURL) {
             do {
                 try data.write(to: cloudURL, options: [.atomic, .completeFileProtectionUnlessOpen])
-                stamp(cloudURL)
+                try stamp(cloudURL)
                 saved = true
             } catch {
                 logger.error("🧬 Failed to write iCloud genome file: \(error.localizedDescription, privacy: .private)")

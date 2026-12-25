@@ -126,7 +126,7 @@ enum SharedStoreDocument: Codable, Equatable {
         // from the deleted file, so only the other side's scan may survive.
         var deletion: [String: Self] = [:]
         if l[genomeRemovalKey] != r[genomeRemovalKey] {
-            let newer = l[genomeRemovalKey]?.number ?? 0 > r[genomeRemovalKey]?.number ?? 0 ? l : r
+            let newer = removalMarker(in: l) > removalMarker(in: r) ? l : r
             for key in [genomeRemovalKey, "genomeScanRecord"] {
                 deletion[key] = newer[key]
                 b[key] = nil
@@ -146,12 +146,18 @@ enum SharedStoreDocument: Codable, Equatable {
 
     private static let genomeRemovalKey = "genomeDataRemovedAt"
 
+    /// Zero for a missing or ignored marker, matching `AppData` decoding.
+    private static func removalMarker(in fields: [String: Self]) -> Decimal {
+        guard let marker = fields[genomeRemovalKey]?.number,
+              marker < Decimal(AppData.genomeRemovalMarkerLimit) else { return 0 }
+        return marker
+    }
+
     /// A replacement document (an older export or backup) must not forget a
     /// later genome deletion, or surviving copies would be read again.
     static func keepingGenomeRemoval(_ bytes: Data, at marker: Int?) throws -> Data {
-        guard let marker, var fields = try parse(bytes).fields else { return bytes }
-        let incoming = fields[genomeRemovalKey]?.number ?? 0
-        guard incoming < Decimal(marker) || incoming >= Decimal(AppData.genomeRemovalMarkerLimit) else { return bytes }
+        guard let marker, var fields = try parse(bytes).fields,
+              removalMarker(in: fields) < Decimal(marker) else { return bytes }
         fields[genomeRemovalKey] = .number(Decimal(marker))
         fields["genomeScanRecord"] = nil
         return try encoded(Self.object(fields))
