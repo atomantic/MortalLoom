@@ -1390,10 +1390,34 @@ actor DataStore {
     }
 
     @discardableResult
-    func removeBodyEntry(id: UUID) -> Bool {
-        var d = load()
-        d.bodyEntries.removeAll { $0.id == id }
-        return save(d)
+    func removeBodyEntry(id: UUID, manualOnly: Bool = false) -> Bool {
+        mutate { data -> (persist: Bool, result: Bool) in
+            var changed = false
+            for index in data.bodyEntries.indices.reversed() where data.bodyEntries[index].id == id {
+                if manualOnly {
+                    if data.bodyEntries[index].weightFromHealthKit != true,
+                       data.bodyEntries[index].weightLbs != nil || data.bodyEntries[index].weightFromHealthKit != nil {
+                        data.bodyEntries[index].weightLbs = nil
+                        data.bodyEntries[index].weightFromHealthKit = nil
+                        changed = true
+                    }
+                    if data.bodyEntries[index].bodyFatFromHealthKit != true,
+                       data.bodyEntries[index].bodyFatPct != nil || data.bodyEntries[index].bodyFatFromHealthKit != nil {
+                        data.bodyEntries[index].bodyFatPct = nil
+                        data.bodyEntries[index].bodyFatFromHealthKit = nil
+                        changed = true
+                    }
+                    if data.bodyEntries[index].weightLbs == nil && data.bodyEntries[index].bodyFatPct == nil {
+                        data.bodyEntries.remove(at: index)
+                        changed = true
+                    }
+                } else {
+                    data.bodyEntries.remove(at: index)
+                    changed = true
+                }
+            }
+            return (changed, true)
+        } ?? false
     }
 
     @discardableResult
