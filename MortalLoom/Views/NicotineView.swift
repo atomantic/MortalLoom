@@ -228,8 +228,8 @@ struct NicotineView: View {
         let nicotineDays = dataPoints.filter { $0.nicotineMg > 0 }
         let cleanDays = dataPoints.filter { $0.nicotineMg == 0 }
 
-        let avgRecoveryNicotine = substanceAverage(nicotineDays.compactMap(\.nextDayCardioRecovery))
-        let avgRecoveryClean = substanceAverage(cleanDays.compactMap(\.nextDayCardioRecovery))
+        let avgRecoveryNicotine = nicotineDays.compactAverage(\.nextDayCardioRecovery)
+        let avgRecoveryClean = cleanDays.compactAverage(\.nextDayCardioRecovery)
 
         let hasData = !nicotineDays.isEmpty && !cleanDays.isEmpty
             && avgRecoveryNicotine != nil && avgRecoveryClean != nil

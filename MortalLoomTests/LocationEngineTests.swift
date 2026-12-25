@@ -216,12 +216,6 @@ final class LocationEngineTests: XCTestCase {
         XCTAssertTrue(LocationEngine.regionsForPicker(countryCode: "ZZ").isEmpty)
     }
 
-    func testHasRegionalData() {
-        XCTAssertTrue(LocationEngine.hasRegionalData("US"))
-        XCTAssertTrue(LocationEngine.hasRegionalData("GB"))
-        XCTAssertFalse(LocationEngine.hasRegionalData("FR"))
-    }
-
     // MARK: Location adjustment with region
 
     func testLocationAdjustmentIncludesRegion() {

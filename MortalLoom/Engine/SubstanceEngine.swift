@@ -66,15 +66,6 @@ enum SubstanceEngine {
         allTimeAverage(items: drinks, date: \.date, value: { $0.gramsAlcohol }, now: now)
     }
 
-    static func dailyMaxStandardDrinks(drinks: [AlcoholDrink], days: Int, now: Date = Date()) -> Double {
-        let cutoff = DateFormatting.dateString(daysAgo: days, from: now)
-        let recent = drinks.filter { $0.date >= cutoff }
-        let grouped = Dictionary(grouping: recent, by: \.date)
-        return grouped.values.map { dayDrinks in
-            dayDrinks.reduce(0.0) { $0 + $1.standardDrinks }
-        }.max() ?? 0
-    }
-
     static func alcoholRisk(drinks: [AlcoholDrink], sex: BiologicalSex?, now: Date = Date()) -> AlcoholRisk {
         let cutoff = DateFormatting.dateString(daysAgo: 7, from: now)
         let recentDrinks = drinks.filter { $0.date >= cutoff }
@@ -126,9 +117,5 @@ enum SubstanceEngine {
     static func weeklySessionCount(sessions: [SaunaSession], now: Date = Date()) -> Int {
         let cutoff = DateFormatting.dateString(daysAgo: 7, from: now)
         return sessions.filter { $0.date >= cutoff }.count
-    }
-
-    static func allTimeAverageMinutes(sessions: [SaunaSession], now: Date = Date()) -> Double {
-        allTimeAverage(items: sessions, date: \.date, value: { Double($0.durationMinutes) }, now: now)
     }
 }

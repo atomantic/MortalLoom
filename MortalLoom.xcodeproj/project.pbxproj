@@ -296,7 +296,6 @@
 		E6954E8140C1420504BE3057 /* CardioFitnessEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70D7D3B99416A3F8E976C2B /* CardioFitnessEngine.swift */; };
 		E6D3A98EA3513802F4C59EEA /* GenomeVisitFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BFC6792F29D715A30519C9 /* GenomeVisitFlowTests.swift */; };
 		E70CE45F1301808B378077EC /* BloodReportPDFTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28486DC9B3D8C77B45838667 /* BloodReportPDFTests.swift */; };
-		E7899B9BBD38F6820A45779D /* SubstancesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04C1C61D4BD2F3E4B50538F2 /* SubstancesView.swift */; };
 		E9CAFBE806754A59E91B2DBF /* ProBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17554F4F50A7084DE0587FE8 /* ProBadge.swift */; };
 		E9E92C07377B4F5069A8646E /* GoalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F9ADA70E28A5E28CA55C63F /* GoalsView.swift */; };
 		EA10F869F0682E91DC3B9629 /* DataStoreWidgetPublishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B5988CBD24BCB3AF325E931 /* DataStoreWidgetPublishTests.swift */; };
@@ -316,7 +315,6 @@
 		F70C90E5AEE5A80B621DDA0A /* OverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86691FE1BB15DD7BDC355BE6 /* OverviewView.swift */; };
 		F7ED88295EC4907950F3CE71 /* FunctionalAgeEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F82CA4A3ACADBD3666593F5 /* FunctionalAgeEngine.swift */; };
 		F87688D300D9569E615B5614 /* GoalVelocityEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81F5F3F4D0A7FB74E12D44A /* GoalVelocityEngine.swift */; };
-		F94DC225DE842B1FBDB919DC /* SubstancesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04C1C61D4BD2F3E4B50538F2 /* SubstancesView.swift */; };
 		F9CFE333BC9375AD2A481B9C /* LifestyleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFAFEF1D1D8E89AA3E949F4F /* LifestyleView.swift */; };
 		FA966D2565276920FE650F8E /* AirQualityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D73A7E2545FD3011BED42B1 /* AirQualityService.swift */; };
 		FB48FECF084FE4302BBFD024 /* MortalLoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93CDAC363DF57A04037AECCA /* MortalLoomTests.swift */; };
@@ -394,7 +392,6 @@
 		00277E45B8AC0A7DCCD718D0 /* PillarDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PillarDashboardView.swift; sourceTree = "<group>"; };
 		02C324CF3FE8BFA8C6F99EFA /* Habit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Habit.swift; sourceTree = "<group>"; };
 		038303F3796007C73C84D087 /* MonthlyReportEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonthlyReportEngine.swift; sourceTree = "<group>"; };
-		04C1C61D4BD2F3E4B50538F2 /* SubstancesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubstancesView.swift; sourceTree = "<group>"; };
 		060756B48008BEC8E34A98B9 /* MortalLoomWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MortalLoomWidget.entitlements; sourceTree = "<group>"; };
 		068A7DC3980096E6F9FDE70D /* BloodReportPDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BloodReportPDF.swift; sourceTree = "<group>"; };
 		0829D8334B59377FCD28A966 /* SharedStoreDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStoreDocument.swift; sourceTree = "<group>"; };
@@ -635,7 +632,6 @@
 				50C5058BFC45EAA680969317 /* SideMenuView.swift */,
 				8CA94632A9BE9FBBCFD7A7DD /* SleepView.swift */,
 				FF5185384006A3DC1455D845 /* SubstancesShared.swift */,
-				04C1C61D4BD2F3E4B50538F2 /* SubstancesView.swift */,
 				F3475291D6C3512857F14B23 /* VisitNoteSheet.swift */,
 				4BB08E31839DCECA66643126 /* WeeklyReviewSheet.swift */,
 			);
@@ -1242,7 +1238,6 @@
 				ECB7A4227A693D793AA5C0FE /* SubstanceEngine.swift in Sources */,
 				BB734E45988022F6F6C80BF3 /* SubstanceEntry.swift in Sources */,
 				2EB412FB4F7A9CB04F8FEA67 /* SubstancesShared.swift in Sources */,
-				F94DC225DE842B1FBDB919DC /* SubstancesView.swift in Sources */,
 				102EC106BBDF1BC27CB3AC74 /* Theme.swift in Sources */,
 				BA5F2BC308CC3D66B5A00342 /* TimeAllocationEngine.swift in Sources */,
 				7D230B4D8C5ECD7D2716FCCA /* TimeAllocationLoader.swift in Sources */,
@@ -1373,7 +1368,6 @@
 				A73CD34088229F306FF7618D /* SubstanceEngine.swift in Sources */,
 				B9CD04929700DA3CFF13A92E /* SubstanceEntry.swift in Sources */,
 				370C2FD6988FB8866B1AA136 /* SubstancesShared.swift in Sources */,
-				E7899B9BBD38F6820A45779D /* SubstancesView.swift in Sources */,
 				DD7B9C9787A28BAD1712D040 /* Theme.swift in Sources */,
 				EB21DC7DD79B1721F735B262 /* TimeAllocationEngine.swift in Sources */,
 				80E26324ED6C731EAEBE215D /* TimeAllocationLoader.swift in Sources */,
