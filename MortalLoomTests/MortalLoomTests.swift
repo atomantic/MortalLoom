@@ -4297,6 +4297,68 @@ final class PresetReorderTests: XCTestCase {
 
 // MARK: - CorrelationEngine Tests
 
+final class CorrelationEngineAlcoholHRVTests: XCTestCase {
+    private let now = DateFormatting.dateFromString("2026-06-01")!
+
+    private func day(_ daysAgo: Int) -> String {
+        DateFormatting.dateString(daysAgo: daysAgo, from: now)
+    }
+
+    func testSameDaySplitUsesDailyAlcoholTotals() {
+        let smallDrink = AlcoholDrink(name: "Sample", oz: 1, abv: 3, date: day(0))
+        let model = CorrelationEngine.alcoholHRVCorrelation(
+            drinks: [
+                smallDrink, smallDrink,
+                AlcoholDrink(name: "Sample", oz: 1, abv: 3, date: day(1)),
+            ],
+            healthMetrics: [
+                HealthMetricEntry(date: day(0), hrv: 42),
+                HealthMetricEntry(date: day(1), hrv: 38),
+                HealthMetricEntry(date: day(29), hrv: 42),
+                HealthMetricEntry(date: day(30), hrv: 90),
+            ],
+            now: now
+        )
+
+        XCTAssertEqual(model.points.map(\.date), (0..<30).reversed().map(day))
+        XCTAssertEqual(model.points.last?.alcoholGrams, 2 * smallDrink.gramsAlcohol)
+        XCTAssertEqual(model.avgDrinking, 42)
+        XCTAssertEqual(model.avgSober, 40)
+    }
+
+    func testLowABVIsExcludedEvenWhenItWouldExceedOneGram() {
+        let model = CorrelationEngine.alcoholHRVCorrelation(
+            drinks: [
+                AlcoholDrink(name: "Low alcohol", oz: 16, abv: 1, date: day(0)),
+                AlcoholDrink(name: "Low alcohol", oz: 16, abv: 0.5, date: day(1)),
+            ],
+            healthMetrics: [
+                HealthMetricEntry(date: day(0), hrv: 38),
+                HealthMetricEntry(date: day(1), hrv: 42),
+            ],
+            now: now
+        )
+
+        XCTAssertTrue(model.points.allSatisfy { $0.alcoholGrams == 0 })
+        XCTAssertNil(model.avgDrinking)
+        XCTAssertEqual(model.avgSober, 40)
+    }
+
+    func testMissingHRVLeavesSoberAverageUnavailable() {
+        let model = CorrelationEngine.alcoholHRVCorrelation(
+            drinks: [AlcoholDrink(name: "Beer", oz: 12, abv: 5, date: day(0))],
+            healthMetrics: [
+                HealthMetricEntry(date: day(0), hrv: 42),
+                HealthMetricEntry(date: day(1), heartRate: 60),
+            ],
+            now: now
+        )
+
+        XCTAssertEqual(model.avgDrinking, 42)
+        XCTAssertNil(model.avgSober)
+    }
+}
+
 final class CorrelationEngineNicotineHRTests: XCTestCase {
 
     /// Fixed reference "today" so the engine's 30-day window is deterministic.

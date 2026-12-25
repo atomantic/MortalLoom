@@ -12,7 +12,7 @@ struct AlcoholView: View {
 
     @State private var sleepPoints: [AlcoholSleepDataPoint] = []
     @State private var breathingPoints: [CorrelationEngine.AlcoholBreathingDataPoint] = []
-    @State private var hrvCorrelationData: [(date: String, hrv: Double?, alcoholGrams: Double)] = []
+    @State private var hrvCorrelation: AlcoholHRVCorrelation?
 
     // Form
     @State private var alcoName = ""
@@ -97,15 +97,10 @@ struct AlcoholView: View {
             healthMetrics: data.healthMetrics
         )
 
-        let metricsByDate = Dictionary(
-            data.healthMetrics.map { ($0.date, $0) },
-            uniquingKeysWith: { _, latest in latest }
+        hrvCorrelation = CorrelationEngine.alcoholHRVCorrelation(
+            drinks: data.alcoholDrinks,
+            healthMetrics: data.healthMetrics
         )
-        let drinksByDate = Dictionary(grouping: data.alcoholDrinks.filter { $0.abv > 1.0 }, by: \.date)
-        hrvCorrelationData = last30DayStrings().map { day in
-            let grams = (drinksByDate[day] ?? []).reduce(0.0) { $0 + $1.gramsAlcohol }
-            return (day, metricsByDate[day]?.hrv, grams)
-        }
     }
 
     // MARK: Alcohol Stats
@@ -185,21 +180,16 @@ struct AlcoholView: View {
 
     @ViewBuilder
     private var alcoholHrvCorrelation: some View {
-        // Calculate summary stats
-        let drinkingDays = hrvCorrelationData.filter { $0.alcoholGrams > 1 && $0.hrv != nil }
-        let soberDays = hrvCorrelationData.filter { $0.alcoholGrams <= 1 && $0.hrv != nil }
-        let avgDrinking = drinkingDays.compactAverage(\.hrv) ?? 0
-        let avgSober = soberDays.compactAverage(\.hrv) ?? 0
-        let hasData = !drinkingDays.isEmpty && !soberDays.isEmpty
-
-        if hasData {
+        if let hrvCorrelation,
+           let avgDrinking = hrvCorrelation.avgDrinking,
+           let avgSober = hrvCorrelation.avgSober {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Alcohol + HRV Correlation")
                     .font(.headline)
                     .foregroundColor(.textPrimary)
 
                 Chart {
-                    ForEach(hrvCorrelationData, id: \.date) { item in
+                    ForEach(hrvCorrelation.points, id: \.date) { item in
                         if let date = DateFormatting.dateFromString(item.date) {
                             if item.alcoholGrams > 0 {
                                 BarMark(
@@ -258,7 +248,7 @@ struct AlcoholView: View {
                         Text("Difference")
                             .font(.caption2)
                             .foregroundColor(.textMuted)
-                        Text(String(format: "%.1f%%", pctDiff) + (pctDiff > 0 ? " lower" : " higher"))
+                        Text(String(format: "%.1f%%", abs(pctDiff)) + (pctDiff > 0 ? " lower" : " higher"))
                             .font(.subheadline.bold())
                             .foregroundColor(pctDiff > 0 ? .danger : .success)
                     }
