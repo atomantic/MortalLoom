@@ -1,5 +1,6 @@
 import Foundation
 import Compression
+import zlib
 
 // MARK: - ClinVar Download & Index Service
 
@@ -40,6 +41,7 @@ enum ClinVarService {
         var maxDownloadBytes = 2 << 30       // 2 GiB compressed
         var maxDecompressedBytes = 32 << 30  // 32 GiB of TSV
         var maxLineBytes = 1 << 20           // 1 MiB per TSV line
+        var maxIndexEntries = 1_000_000      // distinct rsids held in memory
     }
 
     // MARK: - File Paths
@@ -191,16 +193,18 @@ enum ClinVarService {
             var lineCount = 0
             var line: [UInt8] = []  // bytes of the line still being assembled
             var decompressedBytes = 0
+            var checksum = crc32(0, nil, 0)
 
             func appendToLine(_ bytes: Slice<UnsafeBufferPointer<UInt8>>) throws {
                 guard bytes.count <= limits.maxLineBytes - line.count else { throw ClinVarError.parseError }
                 line.append(contentsOf: bytes)
             }
 
-            func finishLine() {
+            func finishLine() throws {
                 lineCount += 1
                 processLine(String(decoding: line, as: UTF8.self), lineCount: lineCount, headerColumns: &headerColumns, index: &index)
                 line.removeAll(keepingCapacity: true)
+                guard index.count <= limits.maxIndexEntries else { throw ClinVarError.parseError }
 
                 if lineCount % 500_000 == 0 {
                     onProgress("Processed \(lineCount / 1_000_000)M lines...")
@@ -227,18 +231,31 @@ enum ClinVarService {
                 decompressedBytes += produced
                 guard decompressedBytes <= limits.maxDecompressedBytes else { throw ClinVarError.parseError }
 
+                checksum = crc32(checksum, dstBuffer, uInt(produced))
+
                 let chunk = UnsafeBufferPointer(start: dstBuffer, count: produced)
                 var start = 0
                 while let newline = chunk[start...].firstIndex(of: UInt8(ascii: "\n")) {
                     try appendToLine(chunk[start..<newline])
-                    finishLine()
+                    try finishLine()
                     start = newline + 1
                 }
                 try appendToLine(chunk[start...])
             }
 
             // Final line without a trailing newline
-            if !line.isEmpty { finishLine() }
+            if !line.isEmpty { try finishLine() }
+
+            // The trailer holds the CRC32 and length (mod 2^32) of the decompressed data
+            func trailerWord(_ offset: Int) -> UInt32 {
+                UInt32(littleEndian: gzip.loadUnaligned(fromByteOffset: gzip.count - offset, as: UInt32.self))
+            }
+            // Unconsumed input would be trailing junk or another member, neither of which was indexed
+            guard stream.pointee.src_size == 0,
+                  trailerWord(8) == UInt32(checksum),
+                  trailerWord(4) == UInt32(truncatingIfNeeded: decompressedBytes) else {
+                throw ClinVarError.parseError
+            }
 
             return index
         }
