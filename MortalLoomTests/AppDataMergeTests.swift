@@ -368,4 +368,45 @@ final class AppDataMergeTests: XCTestCase {
         XCTAssertEqual(row["steps"] as? Double, 6500)
         XCTAssertEqual(row["portOSNote"] as? String, "same")
     }
+
+    func testMergeReconcilesIndependentEditsFromLegacyDuplicateDateBase() throws {
+        let id1 = UUID()
+        let id2 = UUID()
+        let base = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSOrigin":"legacy"},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","hrv":60,"portOSDevice":"watch"}
+          ]
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":7000,"hrv":60,"portOSOrigin":"legacy","portOSDevice":"watch"},
+            {"id":"\(UUID().uuidString)","date":"2026-04-02","steps":8000}
+          ]
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"hrv":65,"portOSOrigin":"legacy","portOSDevice":"watch"},
+            {"id":"\(UUID().uuidString)","date":"2026-04-03","sleepHours":7.5}
+          ]
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let metrics = try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(metrics.compactMap { $0["date"] as? String }, ["2026-04-01", "2026-04-02", "2026-04-03"])
+        XCTAssertEqual(metrics[0]["id"] as? String, id1.uuidString)
+        XCTAssertEqual(metrics[0]["steps"] as? Double, 7000)
+        XCTAssertEqual(metrics[0]["hrv"] as? Double, 65)
+        XCTAssertEqual(metrics[0]["portOSOrigin"] as? String, "legacy")
+        XCTAssertEqual(metrics[0]["portOSDevice"] as? String, "watch")
+        XCTAssertEqual(metrics[1]["steps"] as? Double, 8000)
+        XCTAssertEqual(metrics[2]["sleepHours"] as? Double, 7.5)
+    }
 }

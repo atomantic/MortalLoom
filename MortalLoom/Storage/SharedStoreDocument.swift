@@ -215,6 +215,10 @@ enum SharedStoreDocument: Codable, Equatable {
         return (order, index)
     }
 
+    private static func indexedOrFolded(_ rows: [Self], by key: String?) -> (order: [String], rows: [String: Self])? {
+        indexed(rows, by: key) ?? (key == "healthMetrics" ? foldedHealthMetrics(rows) : nil)
+    }
+
     private static func overlay(_ raw: Self?, _ before: Self?, _ after: Self?, key: String?) throws -> Self? {
         if before == after {
             if key == "healthMetrics", let rawRows = raw?.rows, indexed(rawRows, by: key) == nil,
@@ -236,8 +240,7 @@ enum SharedStoreDocument: Codable, Equatable {
             // Don't normalize away ambiguous loaded identities on a save,
             // except legacy duplicate-date healthMetrics which AppData already
             // deduplicates on load.
-            let ri = indexed(raw, by: key) ?? (key == "healthMetrics" ? foldedHealthMetrics(raw) : nil)
-            guard let ri else { throw Conflict() }
+            guard let ri = indexedOrFolded(raw, by: key) else { throw Conflict() }
             // Retain extensions on matching rows but don't resurrect deleted
             // rows. New native rows use the typed encoder's representation.
             return .array(try ai.order.compactMap { try overlay(ri.rows[$0], bi.rows[$0], ai.rows[$0], key: nil) })
@@ -257,7 +260,9 @@ enum SharedStoreDocument: Codable, Equatable {
             return .object(merged)
         }
         if let l = local?.rows, let r = remote?.rows, base == nil || base?.rows != nil,
-           let li = indexed(l, by: key), let ri = indexed(r, by: key), let bi = indexed(base?.rows ?? [], by: key) {
+           let li = indexedOrFolded(l, by: key),
+           let ri = indexedOrFolded(r, by: key),
+           let bi = indexedOrFolded(base?.rows ?? [], by: key) {
             let common = Set(bi.order).intersection(li.order).intersection(ri.order)
             let baseOrder = bi.order.filter { common.contains($0) }
             let localOrder = li.order.filter { common.contains($0) }
