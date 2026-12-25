@@ -24,6 +24,35 @@ final class AppDataMergeTests: XCTestCase {
         return data
     }
 
+    func testDefaultPresetIDsAreStableAndUniqueAcrossTrackers() {
+        let ids = AlcoholPreset.defaults.map(\.id)
+            + NicotinePreset.defaults.map(\.id)
+            + SaunaPreset.defaults.map(\.id)
+        let expectedIDs = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "0A", "0B"]
+            .map { "A3C514BE-7731-431B-9D5F-0B73A1EA10\($0)" }
+        XCTAssertEqual(ids.map(\.uuidString), expectedIDs)
+        XCTAssertEqual(Set(ids).count, 11)
+    }
+
+    func testIndependentlySeededStoresMergeWithoutDuplicatingDefaultPresets() throws {
+        let seed = try SharedStoreDocument.encoded(AppData.empty)
+        var local = try JSONDecoder().decode(AppData.self, from: seed)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: seed) as? [String: Any])
+        legacy.removeValue(forKey: "saunaPresets")
+        let legacyBytes = try JSONSerialization.data(withJSONObject: legacy)
+        var cloud = try JSONDecoder().decode(AppData.self, from: legacyBytes)
+        XCTAssertEqual(try SharedStoreDocument.encoded(cloud), seed)
+
+        local.alcoholPresets[0].name = "Local beer"
+        cloud.nicotinePresets[0].name = "Cloud pouch"
+        cloud.saunaPresets[0].durationMinutes += 5
+
+        let result = try merge(local: local, cloud: cloud)
+        XCTAssertEqual(result.alcoholPresets, local.alcoholPresets)
+        XCTAssertEqual(result.nicotinePresets, cloud.nicotinePresets)
+        XCTAssertEqual(result.saunaPresets, cloud.saunaPresets)
+    }
+
     func testConcurrentDrinkInsertsKeepBothRecordsEvenWithIdenticalValues() throws {
         let a = drink("IPA")
         let b = drink("IPA")

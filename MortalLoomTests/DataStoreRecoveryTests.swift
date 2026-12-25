@@ -492,6 +492,23 @@ final class DataStoreRecoveryTests: XCTestCase {
         }
     }
 
+    func testContractionDetectsErasedGenomeActionStatesWithProfileIntact() {
+        var previous = AppData.empty
+        previous.profile.birthDate = "1990-05-01"
+        for index in 0..<15 {
+            let key = GenomeActionState.key(rsid: "rs123", actionId: "action-\(index)")
+            previous.genomeActionStates[key] = GenomeActionState(key: key)
+        }
+
+        var incoming = previous
+        let removedKey = GenomeActionState.key(rsid: "rs123", actionId: "action-0")
+        incoming.genomeActionStates.removeValue(forKey: removedKey)
+        XCTAssertFalse(SharedStoreDocument.suspiciousContraction(previous: previous, incoming: incoming))
+
+        incoming.genomeActionStates.removeAll()
+        XCTAssertTrue(SharedStoreDocument.suspiciousContraction(previous: previous, incoming: incoming))
+    }
+
     func testGenomeNotesOrActionStatesAloneAreRecoverable() async throws {
         var notes = AppData.empty
         notes.genomeVisitNotes = [VisitNote(findingKey: "sample", body: "Bring notes")]
