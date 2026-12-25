@@ -1584,6 +1584,14 @@ actor DataStore {
     func removeGoal(id: UUID) -> Bool {
         var d = load()
         d.goals.removeAll { $0.id == id }
+        for (key, var state) in d.genomeActionStates where state.linkedGoalId == id {
+            state.linkedGoalId = nil
+            if state.status == .inProgress && state.linkedHabitId == nil {
+                state.status = .pending
+                state.updatedAt = DateFormatting.todayString()
+            }
+            d.genomeActionStates[key] = state
+        }
         return save(d)
     }
 
@@ -1605,6 +1613,14 @@ actor DataStore {
     func removeHabit(id: UUID) -> Bool {
         var d = load()
         d.habits.removeAll { $0.id == id }
+        for (key, var state) in d.genomeActionStates where state.linkedHabitId == id {
+            state.linkedHabitId = nil
+            if state.status == .inProgress && state.linkedGoalId == nil {
+                state.status = .pending
+                state.updatedAt = DateFormatting.todayString()
+            }
+            d.genomeActionStates[key] = state
+        }
         return save(d)
     }
 
