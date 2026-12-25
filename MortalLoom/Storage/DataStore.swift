@@ -116,7 +116,7 @@ actor DataStore {
         lastPublishedCloudBytes = nil
         isICloudReachable = nil
         didWarnICloudUnavailable = false
-        clearWidgetSnapshot(allowInSampleMode: true)
+        clearWidgetSnapshot()
         // Notify only after clearing the old account's cached container.
         if fixtureURLs == nil {
             Task { @MainActor in
@@ -517,7 +517,7 @@ actor DataStore {
         if reason == .missingCloudFile { cloudWait = .missingFile }
         if reason == .accountChanged {
             data = .empty
-            clearWidgetSnapshot(allowInSampleMode: true)
+            clearWidgetSnapshot()
         }
         recoveryReason = reason
         needsRecovery = true
@@ -532,7 +532,9 @@ actor DataStore {
     // HealthKit-only data is valid JSON and counts as user data; neither fact
     // establishes that iCloud has downloaded the latest version of the file.
     func load() -> AppData {
-        if pendingWidgetClear { clearWidgetSnapshot(allowInSampleMode: true) }
+        if pendingWidgetClear, clearWidgetSnapshot(), loaded, !needsRecovery {
+            publishWidgetSnapshot()
+        }
         if loaded || needsRecovery { return data }
         cloudWait = nil
         let local = readStoreFile(localURL)
@@ -662,13 +664,13 @@ actor DataStore {
 
     func publishWidgetSnapshot() {
         guard let widgetPublisher, !sampleDataMode, !needsRecovery else { return }
-        if pendingWidgetClear { clearWidgetSnapshot(allowInSampleMode: true) }
+        if pendingWidgetClear, !clearWidgetSnapshot() { return }
         widgetPublisher(data)
     }
 
     @discardableResult
-    private func clearWidgetSnapshot(allowInSampleMode: Bool = false) -> Bool {
-        guard let widgetClearer, allowInSampleMode || !sampleDataMode else { return true }
+    private func clearWidgetSnapshot() -> Bool {
+        guard let widgetClearer else { return true }
         let cleared = widgetClearer()
         pendingWidgetClear = !cleared
         return cleared
