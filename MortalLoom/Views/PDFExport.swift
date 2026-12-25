@@ -40,13 +40,21 @@ enum PDFExportStaging {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    /// Purges stale exports, then writes `data` under a sanitized name. Returns
-    /// the staged URL, or nil if the write failed.
+    /// Purges stale exports, then writes `data` into a fresh per-export session
+    /// subdirectory under a sanitized name. Each session has its own directory so
+    /// two exports with the same filename never share a path. Returns the staged
+    /// URL, or nil if the write failed.
     static func stage(_ data: Data, filename: String, in directory: URL = defaultDirectory) -> URL? {
         purgeStale(in: directory)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent(safeFilename(filename))
+        let session = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
+        let url = session.appendingPathComponent(safeFilename(filename))
         return (try? data.write(to: url, options: writeOptions)) != nil ? url : nil
+    }
+
+    /// Removes only the session directory that `stage` created for `staged`.
+    static func discard(_ staged: URL) {
+        try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
     }
 }
 
@@ -110,7 +118,7 @@ private struct PDFActivityView: UIViewControllerRepresentable {
         if let url = staged {
             // Reclaim the temp file once the share/print sheet finishes.
             controller.completionWithItemsHandler = { _, _, _, _ in
-                try? FileManager.default.removeItem(at: url)
+                PDFExportStaging.discard(url)
             }
         }
         return controller
