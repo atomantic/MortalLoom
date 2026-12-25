@@ -409,4 +409,46 @@ final class AppDataMergeTests: XCTestCase {
         XCTAssertEqual(metrics[1]["steps"] as? Double, 8000)
         XCTAssertEqual(metrics[2]["sleepHours"] as? Double, 7.5)
     }
+
+    func testNestedExtensionHealthMetricsArrayDoesNotCollapseSameDateRows() throws {
+        let id1 = UUID()
+        let id2 = UUID()
+        let id3 = UUID()
+        let base = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id1.uuidString)","date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id1.uuidString)","date":"2026-04-01","steps":1000},
+              {"id":"\(id2.uuidString)","date":"2026-04-01","steps":2000}
+            ]
+          }
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id1.uuidString)","date":"2026-04-01","steps":1000},
+              {"id":"\(id3.uuidString)","date":"2026-04-01","steps":3000}
+            ]
+          }
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let ext = try XCTUnwrap(doc["extension"] as? [String: Any])
+        let rows = try XCTUnwrap(ext["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(Set(rows.compactMap { $0["id"] as? String }), Set([id1.uuidString, id2.uuidString, id3.uuidString]))
+    }
 }
