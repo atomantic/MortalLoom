@@ -77,11 +77,13 @@ final class GenomeViewModel {
     var selectedFinding: PriorityFindingSource? {
         didSet {
             if selectedFinding != oldValue {
+                selectedFindingGeneration += 1
                 actionError = nil
             }
         }
     }
     var actionError: String?
+    private var selectedFindingGeneration = 0
     /// Whether the full-screen Genome Visit Mode (`GenomeVisitModeView`) is
     /// presented. Lives here — like `selectedFinding` — so the deep-in-the-tree
     /// "Start Doctor Visit" button (`GenomeScanView`) can raise it and the host
@@ -435,6 +437,7 @@ final class GenomeViewModel {
 
     func snoozeAllActions(for finding: PriorityFindingSource) {
         actionError = nil
+        let generation = selectedFindingGeneration
         Task {
             let saved = await DataStore.shared.setGenomeActionStatus(
                 rsid: finding.findingKey,
@@ -442,16 +445,21 @@ final class GenomeViewModel {
                 status: .snoozed
             )
             guard saved else {
-                actionError = "Couldn’t snooze this finding. MortalLoom couldn’t safely save its data. Try again."
+                if selectedFindingGeneration == generation {
+                    actionError = "Couldn’t snooze this finding. MortalLoom couldn’t safely save its data. Try again."
+                }
                 return
             }
-            selectedFinding = nil
+            if selectedFindingGeneration == generation {
+                selectedFinding = nil
+            }
             await load()
         }
     }
 
     func dismissAllActions(for finding: PriorityFindingSource) {
         actionError = nil
+        let generation = selectedFindingGeneration
         Task {
             let saved = await DataStore.shared.setGenomeActionStatus(
                 rsid: finding.findingKey,
@@ -459,16 +467,21 @@ final class GenomeViewModel {
                 status: .dismissed
             )
             guard saved else {
-                actionError = "Couldn’t dismiss this finding. MortalLoom couldn’t safely save its data. Try again."
+                if selectedFindingGeneration == generation {
+                    actionError = "Couldn’t dismiss this finding. MortalLoom couldn’t safely save its data. Try again."
+                }
                 return
             }
-            selectedFinding = nil
+            if selectedFindingGeneration == generation {
+                selectedFinding = nil
+            }
             await load()
         }
     }
 
     func restoreFinding(_ finding: PriorityFindingSource) {
         actionError = nil
+        let generation = selectedFindingGeneration
         let actionIds = actionsForFinding(finding).map(\.id)
         Task {
             let saved = await DataStore.shared.restoreGenomeFinding(
@@ -476,7 +489,9 @@ final class GenomeViewModel {
                 actionIds: actionIds
             )
             guard saved else {
-                actionError = "Couldn’t restore this finding. MortalLoom couldn’t safely save its data. Try again."
+                if selectedFindingGeneration == generation {
+                    actionError = "Couldn’t restore this finding. MortalLoom couldn’t safely save its data. Try again."
+                }
                 return
             }
             await load()
