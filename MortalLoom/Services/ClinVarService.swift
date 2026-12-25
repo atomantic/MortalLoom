@@ -1,6 +1,9 @@
 import Foundation
 import Compression
+import os
 import zlib
+
+private let logger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTracker", category: "ClinVar")
 
 // MARK: - ClinVar Download & Index Service
 
@@ -395,14 +398,28 @@ enum ClinVarService {
 
     // MARK: - Delete
 
-    static func deleteClinVar() {
+    @discardableResult
+    static func deleteClinVar() -> Bool {
+        let fm = FileManager.default
         let local = DataStore.localDocumentsDirectory
-        try? FileManager.default.removeItem(at: local.appendingPathComponent(indexFileName))
-        try? FileManager.default.removeItem(at: local.appendingPathComponent(metaFileName))
+        var urls = [
+            local.appendingPathComponent(indexFileName),
+            local.appendingPathComponent(metaFileName)
+        ]
         if let cloud = DataStore.iCloudDocumentsDirectory {
-            try? FileManager.default.removeItem(at: cloud.appendingPathComponent(indexFileName))
-            try? FileManager.default.removeItem(at: cloud.appendingPathComponent(metaFileName))
+            urls.append(cloud.appendingPathComponent(indexFileName))
+            urls.append(cloud.appendingPathComponent(metaFileName))
         }
+        var succeeded = true
+        for url in urls where fm.fileExists(atPath: url.path) {
+            do {
+                try fm.removeItem(at: url)
+            } catch {
+                logger.error("🧬 Failed to remove ClinVar file \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .private)")
+                succeeded = false
+            }
+        }
+        return succeeded
     }
 }
 

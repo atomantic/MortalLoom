@@ -364,6 +364,13 @@ final class OverviewViewModel {
         let needsClinVarScan = lastClinVarSyncedAt != currentClinVarSyncedAt
         guard needsFullScan || needsClinVarScan else { return }
 
+        // Drop superseded ClinVar hits immediately when the index version changes
+        // so stale recommendations don't linger if the genome file is unreadable.
+        if needsClinVarScan && !cachedClinVarHits.isEmpty {
+            cachedClinVarHits = []
+            recomputeGenomeRecommendations()
+        }
+
         if inFlightGenomeScanKey == cacheKey { return }
 
         cancelInFlightGenomeLoad()

@@ -696,16 +696,30 @@ final class GenomeViewModel {
         guard !isSyncingClinVar else { return }
         clinvarScanTask?.cancel()
         clinvarScanTask = nil
-        ClinVarService.deleteClinVar()
-        clinvarHits = []
-        clinvarStatus = ClinVarService.SyncStatus(synced: false)
+        let removed = ClinVarService.deleteClinVar()
+        let actualStatus = ClinVarService.getStatus()
+        clinvarStatus = actualStatus
         clinvarProgress = ""
-        clinvarError = nil
-        themeDisplayLimits = [:]
-        expandedThemes = []
-        if case .clinvar = selectedFinding {
-            selectedFinding = nil
+        if removed && !actualStatus.synced {
+            clinvarHits = []
+            clinvarError = nil
+            themeDisplayLimits = [:]
+            expandedThemes = []
+            if case .clinvar = selectedFinding {
+                selectedFinding = nil
+            }
+            recomputePriorities()
+        } else {
+            clinvarError = "Couldn’t remove all ClinVar files. Please try again."
+            if !actualStatus.synced {
+                clinvarHits = []
+                themeDisplayLimits = [:]
+                expandedThemes = []
+                if case .clinvar = selectedFinding {
+                    selectedFinding = nil
+                }
+                recomputePriorities()
+            }
         }
-        recomputePriorities()
     }
 }
