@@ -22,8 +22,8 @@ struct AppData: Codable, Sendable {
     var genomeActionStates: [String: GenomeActionState]
     /// Doctor-visit notes captured against individual genome findings.
     var genomeVisitNotes: [VisitNote]
-    /// When the user last deleted their genome data (ms since 1970). Synced, so
-    /// every device discards `genome-raw.txt` copies no newer than this.
+    /// Synced deletion marker. Each genome import records the marker it saw.
+    /// Milliseconds since 1970 keep legacy files comparable by modification date.
     var genomeDataRemovedAt: Int?
     /// Markers at or past this (year 2100) are ignored: later removals must exceed them.
     static let genomeRemovalMarkerLimit = 4_102_444_800_000

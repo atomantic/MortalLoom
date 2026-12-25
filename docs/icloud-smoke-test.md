@@ -32,6 +32,15 @@ Use only the disposable account and fictional data from this test. Keep the expo
 - [ ] **Ambiguous copies.** With both apps closed, rename the main file again and put a more recently modified, different test export under another numbered name. Verify no automatic creation. On the phone, choose **Recovery → Review iCloud Copies…**, inspect the counts and cancel. Return the original filename on the Mac. The notice should disappear on the phone without a tap.
 - [ ] **Clean device.** Repeat the rename with a clean sandbox on the receiving device. Verify no onboarding or automatic writes. Select **Review iCloud Copies…**, choose the expected test copy and confirm **Use This Copy**. Verify the main file returns, the chosen original remains intact and no export or file picker was required.
 
+## Genome deletion
+
+Use only a synthetic variant file and the disposable test account. Run Reset All Data last.
+
+- [ ] Import the file on the phone. After the scan appears on the Mac, disconnect the Mac and import again there. Use **Remove Genome Data** on the phone. Reconnect the Mac and confirm the scan and raw file disappear on both devices even if the offline copy uploads late. Relaunch both apps and check again.
+- [ ] After both devices see the deletion, reimport. Confirm the scan survives sync and relaunch. In the test container, duplicate the raw file as `genome-raw 2.txt`. Check that **Remove Genome Data** removes both files. Repeat with **Reset All Data**.
+
+New copies store the deletion marker observed at import in a leading comment. Only older, unmarked copies use file modification dates. The simulator tests exercise clock skew without changing device clocks.
+
 ## Record results
 
 Record build, iOS and macOS versions, date and network conditions. Use one row per check. Mark untested paths **Blocked**. Exclude exports, identifiers, tokens and screenshots.

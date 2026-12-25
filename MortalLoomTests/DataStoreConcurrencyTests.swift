@@ -93,7 +93,7 @@ final class DataStoreConcurrencyTests: XCTestCase {
         let release = DispatchSemaphore(value: 0)
         let store = DataStore(fixtureURLs: (local, nil), readGenomeData: { url in
             let bytes = try? Data(contentsOf: url)
-            XCTAssertEqual(bytes, Data("original".utf8))
+            XCTAssertEqual(bytes?.suffix("original".utf8.count), Data("original".utf8))
             started.fulfill()
             XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
             return bytes

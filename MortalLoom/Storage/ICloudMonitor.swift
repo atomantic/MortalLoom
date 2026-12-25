@@ -50,8 +50,11 @@ final class ICloudMonitor {
         q.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
         // A rename or a completed sibling download can be the only event.
         // DataStore restricts recovery to numbered files next to the main one.
-        q.predicate = NSPredicate(format: "%K == %@ OR %K LIKE %@", NSMetadataItemFSNameKey,
-                                  "MortalLoom.json", NSMetadataItemFSNameKey, "MortalLoom *.json")
+        // A delayed genome upload can arrive after the deletion marker.
+        q.predicate = NSCompoundPredicate(orPredicateWithSubpredicates:
+            ["MortalLoom.json", "MortalLoom *.json", "genome-raw.txt", "genome-raw *.txt"].map {
+                NSPredicate(format: "%K LIKE %@", NSMetadataItemFSNameKey, $0)
+            })
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(queryDidFinishGathering),
