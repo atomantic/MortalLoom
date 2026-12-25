@@ -210,15 +210,18 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
 
     static func deduplicatedByDate(_ metrics: [HealthMetricEntry]) -> [HealthMetricEntry] {
         var byDate: [String: HealthMetricEntry] = [:]
+        var order: [String] = []
         byDate.reserveCapacity(metrics.count)
+        order.reserveCapacity(metrics.count)
         for m in metrics {
             if var existing = byDate[m.date] {
                 existing.mergeFields(from: m)
                 byDate[m.date] = existing
             } else {
                 byDate[m.date] = m
+                order.append(m.date)
             }
         }
-        return Array(byDate.values)
+        return order.compactMap { byDate[$0] }
     }
 }

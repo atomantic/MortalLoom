@@ -211,4 +211,85 @@ final class AppDataMergeTests: XCTestCase {
         let expected = Data(#"{"extension":{"origin":"PortOS","local":true,"cloud":[1,2]}}"#.utf8)
         XCTAssertEqual(try SharedStoreDocument.parse(bytes), try SharedStoreDocument.parse(expected))
     }
+
+    func testHealthMetricDeduplicatedByDatePreservesFirstSeenOrderAndMergesDuplicates() {
+        let firstID = UUID()
+        let secondID = UUID()
+        let entries = [
+            HealthMetricEntry(id: firstID, date: "2026-04-05", hrv: 50, steps: 4000),
+            HealthMetricEntry(date: "2026-04-01", steps: 7000),
+            HealthMetricEntry(date: "2026-04-03", sleepHours: 7.5),
+            HealthMetricEntry(id: secondID, date: "2026-04-05", steps: 6500, sleepHours: 8.0),
+            HealthMetricEntry(date: "2026-04-02", restingHeartRate: 54),
+            HealthMetricEntry(date: "2026-04-04", vo2Max: 44)
+        ]
+
+        let deduped = HealthMetricEntry.deduplicatedByDate(entries)
+        XCTAssertEqual(
+            deduped.map(\.date),
+            ["2026-04-05", "2026-04-01", "2026-04-03", "2026-04-02", "2026-04-04"]
+        )
+        XCTAssertEqual(deduped[0].id, firstID)
+        XCTAssertEqual(deduped[0].hrv, 50)
+        XCTAssertEqual(deduped[0].steps, 6500)
+        XCTAssertEqual(deduped[0].sleepHours, 8.0)
+    }
+
+    func testHealthMetricsMergeIgnoresPermutationOrderAndSortsByDate() throws {
+        let d1 = HealthMetricEntry(date: "2026-04-01", hrv: 50, steps: 5000)
+        let d2 = HealthMetricEntry(date: "2026-04-02", hrv: 52, steps: 6000)
+        let d3 = HealthMetricEntry(date: "2026-04-03", hrv: 54, steps: 7000)
+        let d4 = HealthMetricEntry(date: "2026-04-04", hrv: 56, steps: 8000)
+        let d5 = HealthMetricEntry(date: "2026-04-05", hrv: 58, steps: 9000)
+
+        var base = AppData.empty
+        base.healthMetrics = [d1, d2, d3, d4, d5]
+
+        var localD1 = d1
+        localD1.hrv = 61
+        let localAdded = HealthMetricEntry(date: "2026-04-06", steps: 10_000)
+        var local = AppData.empty
+        local.healthMetrics = [d4, localD1, d5, localAdded, d2, d3]
+
+        var cloudD3 = d3
+        cloudD3.steps = 7500
+        let cloudAdded = HealthMetricEntry(date: "2026-04-00", sleepHours: 7.8)
+        var cloud = AppData.empty
+        cloud.healthMetrics = [d5, cloudAdded, d2, d1, d4, cloudD3]
+
+        let bytes = try SharedStoreDocument.merge(
+            base: SharedStoreDocument.encoded(base),
+            local: SharedStoreDocument.encoded(local),
+            cloud: SharedStoreDocument.encoded(cloud)
+        )
+        let rawDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let rawMetrics = try XCTUnwrap(rawDoc["healthMetrics"] as? [[String: Any]])
+        let rawDates = rawMetrics.compactMap { $0["date"] as? String }
+        XCTAssertEqual(
+            rawDates,
+            ["2026-04-00", "2026-04-01", "2026-04-02", "2026-04-03", "2026-04-04", "2026-04-05", "2026-04-06"]
+        )
+
+        let decoded = try JSONDecoder().decode(AppData.self, from: bytes)
+        XCTAssertEqual(decoded.healthMetrics.map(\.date), rawDates)
+        XCTAssertEqual(decoded.healthMetrics.first { $0.date == "2026-04-01" }?.hrv, 61)
+        XCTAssertEqual(decoded.healthMetrics.first { $0.date == "2026-04-03" }?.steps, 7500)
+        XCTAssertEqual(decoded.healthMetrics.first { $0.date == "2026-04-00" }?.sleepHours, 7.8)
+        XCTAssertEqual(decoded.healthMetrics.first { $0.date == "2026-04-06" }?.steps, 10_000)
+    }
+
+    func testOverlayRejectsMalformedRawHealthMetricsRow() throws {
+        let before = AppData.empty
+        var after = AppData.empty
+        after.healthMetrics = [HealthMetricEntry(date: "2026-04-01", steps: 5000)]
+
+        let raw = Data(#"{"healthMetrics":[{"steps":1234}]}"#.utf8)
+        XCTAssertThrowsError(try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: raw
+        )) {
+            XCTAssertTrue($0 is SharedStoreDocument.Conflict)
+        }
+    }
 }

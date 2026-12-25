@@ -182,6 +182,32 @@ enum SharedStoreDocument: Codable, Equatable {
         return (order, index)
     }
 
+    /// Fold duplicate legacy `healthMetrics` rows left-to-right by `"date"`,
+    /// mirroring `HealthMetricEntry.deduplicatedByDate(_:)` while preserving
+    /// unknown extension fields on every merged row.
+    private static func foldedHealthMetrics(_ rows: [Self]) -> (order: [String], rows: [String: Self])? {
+        var order: [String] = []
+        var index: [String: Self] = [:]
+        for row in rows {
+            guard let fields = row.fields, let date = fields["date"]?.string else { return nil }
+            if var existing = index[date]?.fields {
+                for (field, value) in fields {
+                    if field == "id", let existingID = existing["id"], existingID != .null {
+                        continue
+                    }
+                    if value != .null || existing[field] == nil {
+                        existing[field] = value
+                    }
+                }
+                index[date] = .object(existing)
+            } else {
+                index[date] = row
+                order.append(date)
+            }
+        }
+        return (order, index)
+    }
+
     private static func overlay(_ raw: Self?, _ before: Self?, _ after: Self?, key: String?) throws -> Self? {
         if before == after { return raw }
         guard let after else { return nil }
@@ -194,8 +220,11 @@ enum SharedStoreDocument: Codable, Equatable {
         }
         if let a = after.rows, let b = before?.rows, let raw = raw?.rows,
            let ai = indexed(a, by: key), let bi = indexed(b, by: key) {
-            // Don't normalize away ambiguous loaded identities on a save.
-            guard let ri = indexed(raw, by: key) else { throw Conflict() }
+            // Don't normalize away ambiguous loaded identities on a save,
+            // except legacy duplicate-date healthMetrics which AppData already
+            // deduplicates on load.
+            let ri = indexed(raw, by: key) ?? (key == "healthMetrics" ? foldedHealthMetrics(raw) : nil)
+            guard let ri else { throw Conflict() }
             // Retain extensions on matching rows but don't resurrect deleted
             // rows. New native rows use the typed encoder's representation.
             return .array(try ai.order.compactMap { try overlay(ri.rows[$0], bi.rows[$0], ai.rows[$0], key: nil) })
@@ -220,7 +249,8 @@ enum SharedStoreDocument: Codable, Equatable {
             let baseOrder = bi.order.filter { common.contains($0) }
             let localOrder = li.order.filter { common.contains($0) }
             let cloudOrder = ri.order.filter { common.contains($0) }
-            if localOrder != baseOrder && cloudOrder != baseOrder && localOrder != cloudOrder {
+            if key != "healthMetrics",
+               localOrder != baseOrder && cloudOrder != baseOrder && localOrder != cloudOrder {
                 throw Conflict()
             }
             let order = localOrder != baseOrder && cloudOrder == baseOrder
@@ -239,7 +269,8 @@ enum SharedStoreDocument: Codable, Equatable {
                 return try mergeValue(bi.rows[id], localRow, ri.rows[id], key: nil)
             }
             // A goal's latest check-in is consumed via .last, not just a set.
-            if key == "checkIns" {
+            // Health metrics are a date-keyed set with no user-defined order.
+            if key == "checkIns" || key == "healthMetrics" {
                 return .array(merged.enumerated().sorted { lhs, rhs in
                     let a = lhs.element.fields?["date"]?.string ?? ""
                     let b = rhs.element.fields?["date"]?.string ?? ""
