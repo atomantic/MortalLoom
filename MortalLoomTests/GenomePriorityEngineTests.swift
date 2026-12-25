@@ -492,13 +492,125 @@ final class GenomePriorityEngineTests: XCTestCase {
         let snoozed = GenomeActionState(
             key: GenomeActionState.key(rsid: "rs-x", actionId: "a1"),
             status: .snoozed,
-            updatedAt: DateFormatting.todayString()
+            updatedAt: "2026-01-01"
         )
         let states = [snoozed.key: snoozed]
+        let day179 = Calendar.current.date(byAdding: .day, value: GenomePriorityEngine.snoozeDays - 1,
+                                           to: DateFormatting.dateFromString("2026-01-01")!)!
         let ranked = GenomePriorityEngine.rank(
-            summary: scan, clinvarHits: [], library: lib, states: states, lifestyle: nil
+            summary: scan, clinvarHits: [], library: lib, states: states, lifestyle: nil, today: day179
         )
         XCTAssertTrue(ranked.isEmpty)
+    }
+
+    func testRankRestoresSnoozedFindingWithActionsWhenSnoozeExpiresUsingToday() {
+        let scan = summary([markerResult(rsid: "rs-x", status: .majorConcern)])
+        let lib = [libraryAction(id: "a1", rsid: "rs-x")]
+        let snoozed = GenomeActionState(
+            key: GenomeActionState.key(rsid: "rs-x", actionId: "a1"),
+            status: .snoozed,
+            updatedAt: "2026-01-01"
+        )
+        let states = [snoozed.key: snoozed]
+        let baseDate = DateFormatting.dateFromString("2026-01-01")!
+        let day179 = Calendar.current.date(byAdding: .day, value: GenomePriorityEngine.snoozeDays - 1, to: baseDate)!
+        let day180 = Calendar.current.date(byAdding: .day, value: GenomePriorityEngine.snoozeDays, to: baseDate)!
+
+        XCTAssertTrue(
+            GenomePriorityEngine.rank(
+                summary: scan, clinvarHits: [], library: lib, states: states, lifestyle: nil, today: day179
+            ).isEmpty
+        )
+        let expiredRanked = GenomePriorityEngine.rank(
+            summary: scan, clinvarHits: [], library: lib, states: states, lifestyle: nil, today: day180
+        )
+        XCTAssertEqual(expiredRanked.map(\.id), ["rs-x"])
+    }
+
+    func testRankFiltersAndRestoresActionlessDismissedFindingViaSentinel() {
+        let marker = markerResult(rsid: "rs-no-actions", status: .majorConcern)
+        let scan = summary([marker])
+        let source = PriorityFindingSource.marker(marker)
+        let sentinelKey = GenomeActionState.sentinelKey(for: source.findingKey)
+        var states = [
+            sentinelKey: GenomeActionState(key: sentinelKey, status: .dismissed, updatedAt: "2026-01-01")
+        ]
+
+        XCTAssertEqual(
+            GenomePriorityEngine.hiddenState(for: source, actions: [], states: states),
+            .dismissed
+        )
+        XCTAssertTrue(
+            GenomePriorityEngine.rank(
+                summary: scan, clinvarHits: [], library: [], states: states, lifestyle: nil
+            ).isEmpty
+        )
+
+        // Restoring removes the sentinel entry and returns the finding to priorities.
+        states.removeValue(forKey: sentinelKey)
+        XCTAssertNil(GenomePriorityEngine.hiddenState(for: source, actions: [], states: states))
+        XCTAssertEqual(
+            GenomePriorityEngine.rank(
+                summary: scan, clinvarHits: [], library: [], states: states, lifestyle: nil
+            ).map(\.id),
+            ["rs-no-actions"]
+        )
+    }
+
+    func testRankFiltersActionlessSnoozedFindingAndExpiresDeterministicallyWithToday() {
+        let marker = markerResult(rsid: "rs-no-actions", status: .concern)
+        let scan = summary([marker])
+        let source = PriorityFindingSource.marker(marker)
+        let sentinelKey = GenomeActionState.sentinelKey(for: source.findingKey)
+        let states = [
+            sentinelKey: GenomeActionState(key: sentinelKey, status: .snoozed, updatedAt: "2026-01-01")
+        ]
+        let baseDate = DateFormatting.dateFromString("2026-01-01")!
+        let day179 = Calendar.current.date(byAdding: .day, value: GenomePriorityEngine.snoozeDays - 1, to: baseDate)!
+        let day180 = Calendar.current.date(byAdding: .day, value: GenomePriorityEngine.snoozeDays, to: baseDate)!
+
+        XCTAssertEqual(
+            GenomePriorityEngine.hiddenState(for: source, actions: [], states: states, today: day179),
+            .snoozed(daysRemaining: 1)
+        )
+        XCTAssertTrue(
+            GenomePriorityEngine.rank(
+                summary: scan, clinvarHits: [], library: [], states: states, lifestyle: nil, today: day179
+            ).isEmpty
+        )
+
+        XCTAssertNil(
+            GenomePriorityEngine.hiddenState(for: source, actions: [], states: states, today: day180)
+        )
+        XCTAssertEqual(
+            GenomePriorityEngine.rank(
+                summary: scan, clinvarHits: [], library: [], states: states, lifestyle: nil, today: day180
+            ).map(\.id),
+            ["rs-no-actions"]
+        )
+    }
+
+    func testRankFiltersAndRestoresActionlessClinVarRiskFactorViaSentinel() {
+        let hit = clinvarHit(rsid: "rs-rf", severity: "risk_factor", condition: "Atrial Fibrillation")
+        let source = PriorityFindingSource.clinvar(hit)
+        let sentinelKey = GenomeActionState.sentinelKey(for: source.findingKey)
+        var states = [
+            sentinelKey: GenomeActionState(key: sentinelKey, status: .dismissed, updatedAt: "2026-01-01")
+        ]
+
+        XCTAssertTrue(
+            GenomePriorityEngine.rank(
+                summary: summary(), clinvarHits: [hit], library: [], states: states, lifestyle: nil
+            ).isEmpty
+        )
+
+        states.removeValue(forKey: sentinelKey)
+        XCTAssertEqual(
+            GenomePriorityEngine.rank(
+                summary: summary(), clinvarHits: [hit], library: [], states: states, lifestyle: nil
+            ).map(\.id),
+            [source.findingKey]
+        )
     }
 
     func testRankIncludesApoeWhenNotTypical() {

@@ -5,8 +5,14 @@ import WidgetKit
 private let widgetLogger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTracker", category: "Widget")
 
 enum WidgetBridge: Sendable {
-    static func update(data: AppData) {
-        #if os(iOS)
+    typealias Snapshot = WidgetSnapshot
+
+    private static let ioQueue = DispatchQueue(
+        label: "net.shadowpuppet.MeatSpaceTracker.widget-bridge",
+        qos: .utility
+    )
+
+    static func makeSnapshot(data: AppData, now: Date = Date()) -> WidgetSnapshot {
         let activeGoals = data.goals.filter { $0.status == .active }
 
         // Single-pass hierarchy walk — parent goals inherit credit from
@@ -46,30 +52,6 @@ enum WidgetBridge: Sendable {
             )
         }
 
-        // Compute health score if we have the data
-        var healthScore = 0.0
-        if let birthDate = data.profile.birthDate,
-           let result = DeathClockEngine.calculate(
-               birthDateStr: birthDate,
-               sex: data.profile.biologicalSex,
-               lifestyle: data.profile.lifestyle,
-               genome: data.genomeScanRecord,
-               locationProfile: data.profile.locationProfile,
-               socioeconomic: data.profile.socioeconomic,
-               healthMetrics: data.healthMetrics
-           ) {
-            let alcoholRisk = DeathClockEngine.alcoholRisk(
-                drinks: data.alcoholDrinks, sex: data.profile.biologicalSex
-            )
-            healthScore = DeathClockEngine.healthScore(
-                lifestyle: data.profile.lifestyle,
-                ageYears: result.ageYears,
-                latestEpigeneticTest: data.epigeneticTests.sorted(by: { $0.date > $1.date }).first,
-                alcoholRisk: alcoholRisk,
-                healthMetrics: data.healthMetrics
-            )
-        }
-
         let apex = data.goals.first { $0.goalType == .apex && $0.status == .active }
         let alignment: Double? = apex.flatMap {
             GoalEngine.alignmentScore(for: $0, in: data.goals, habits: data.habits)
@@ -80,32 +62,110 @@ enum WidgetBridge: Sendable {
         // repeatedly.
         let todaysPrompt = apex != nil ? ReflectionPrompts.nextPrompt(for: apex) : nil
 
-        let snapshot = WidgetSnapshot(
+        return WidgetSnapshot(
             goals: widgetGoals,
             activeCount: activeGoals.count,
             overdueCount: activeGoals.filter(\.isOverdue).count,
             needsCheckInCount: needsCheckInCount,
-            healthScore: healthScore,
-            updatedAt: Date(),
+            updatedAt: now,
             apexTitle: apex?.title,
             alignmentScore: alignment,
             todaysPrompt: todaysPrompt,
             apexGoalId: apex?.id
         )
+    }
 
-        guard let url = WidgetSnapshotStore.fileURL() else { return }
+    static func update(data: AppData) {
+        #if os(iOS)
+        ioQueue.async {
+            guard let url = WidgetSnapshotStore.fileURL() else { return }
+            writeSnapshot(data: data, to: url) {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+        #endif
+    }
 
+    /// Removes `widget-snapshot.json` synchronously on the serial I/O queue so
+    /// any previously enqueued `update(data:)` finishes first and the file is
+    /// guaranteed gone from disk before reset or account-switch cleanup returns.
+    /// Returns false only if both deletion and the empty-snapshot fallback fail.
+    @discardableResult
+    static func clear() -> Bool {
+        #if os(iOS)
+        ioQueue.sync {
+            guard let url = WidgetSnapshotStore.fileURL() else {
+                widgetLogger.error("⚠️ WidgetBridge.clear could not resolve App Group container URL")
+                return false
+            }
+            return removeSnapshot(at: url) {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+        #else
+        return true
+        #endif
+    }
+
+    static func enqueueUpdate(
+        data: AppData,
+        to url: URL,
+        reload: @escaping @Sendable () -> Void
+    ) {
+        ioQueue.async {
+            _ = writeSnapshot(data: data, to: url, reload: reload)
+        }
+    }
+
+    @discardableResult
+    static func clear(
+        at url: URL,
+        reload: @escaping @Sendable () -> Void
+    ) -> Bool {
+        ioQueue.sync {
+            removeSnapshot(at: url, reload: reload)
+        }
+    }
+
+    static func drainForTesting() {
+        ioQueue.sync {}
+    }
+
+    @discardableResult
+    private static func writeSnapshot(
+        data: AppData,
+        to url: URL,
+        reload: () -> Void
+    ) -> Bool {
+        let snapshot = makeSnapshot(data: data)
         guard let encoded = try? WidgetSnapshotStore.makeEncoder().encode(snapshot) else {
             widgetLogger.error("🧩 Failed to encode widget snapshot")
-            return
+            return false
         }
         do {
             let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
             try encoded.write(to: url, options: writeOptions)
-            WidgetCenter.shared.reloadAllTimelines()
+            reload()
+            return true
         } catch {
             widgetLogger.error("⚠️ WidgetBridge.update failed to write snapshot: \(error.localizedDescription, privacy: .private)")
+            return false
         }
-        #endif
+    }
+
+    private static func removeSnapshot(at url: URL, reload: () -> Void) -> Bool {
+        do {
+            try FileManager.default.removeItem(at: url)
+            reload()
+            return true
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // Already absent — still reload timelines.
+            reload()
+            return true
+        } catch {
+            widgetLogger.error("⚠️ WidgetBridge.clear failed to remove snapshot: \(error.localizedDescription, privacy: .private); overwriting with empty snapshot")
+            // Fallback so prior goal titles do not remain on disk if unlink fails.
+            return writeSnapshot(data: .empty, to: url, reload: reload)
+        }
     }
 }

@@ -180,6 +180,22 @@ struct ReorderableChip<T: Identifiable>: ViewModifier where T.ID == UUID {
     }
 }
 
+// MARK: - Chart Axis Helper
+
+extension View {
+    /// Applies a date-stride X axis with abbreviated month/day labels (e.g. "Dec 3").
+    /// Requires the chart's X values to be `Date` so Swift Charts treats the axis
+    /// as temporal rather than categorical.
+    func dayStrideXAxis(every days: Int) -> some View {
+        chartXAxis {
+            AxisMarks(values: .stride(by: .day, count: days)) { _ in
+                AxisGridLine()
+                AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
+            }
+        }
+    }
+}
+
 // MARK: - Daily Bar Chart Card
 
 /// The 30-day daily bar chart shared by the alcohol / nicotine / sauna trackers.
@@ -202,19 +218,16 @@ struct DailyBarChartCard: View {
                 .foregroundColor(.textPrimary)
 
             Chart(data) { item in
-                BarMark(
-                    x: .value("Date", item.date),
-                    y: .value(barValueLabel, item.amount)
-                )
-                .foregroundStyle(color.gradient)
-                .cornerRadius(2)
-            }
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                    AxisGridLine()
-                    AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
+                if let date = DateFormatting.dateFromString(item.date) {
+                    BarMark(
+                        x: .value("Date", date, unit: .day),
+                        y: .value(barValueLabel, item.amount)
+                    )
+                    .foregroundStyle(color.gradient)
+                    .cornerRadius(2)
                 }
             }
+            .dayStrideXAxis(every: 7)
             .chartYAxisLabel(yAxisLabel)
             .frame(height: Layout.chartFrameHeight)
             .accessibilityElement(children: .ignore)

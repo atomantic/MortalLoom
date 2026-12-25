@@ -31,9 +31,10 @@ struct WidgetSnapshot: Codable, Sendable {
     let apexGoalId: UUID?
 
     // Back-compat decoder: older snapshot files (written by pre-alignment
-    // builds) don't have the new fields. Default them to nil.
+    // builds) don't have the new fields. Default them to nil. Never encode
+    // personal healthScore — no widget renders it.
     private enum CodingKeys: String, CodingKey {
-        case goals, activeCount, overdueCount, needsCheckInCount, healthScore, updatedAt
+        case goals, activeCount, overdueCount, needsCheckInCount, updatedAt
         case apexTitle, alignmentScore, todaysPrompt, apexGoalId
     }
 
@@ -43,12 +44,26 @@ struct WidgetSnapshot: Codable, Sendable {
         activeCount = try c.decode(Int.self, forKey: .activeCount)
         overdueCount = try c.decode(Int.self, forKey: .overdueCount)
         needsCheckInCount = try c.decode(Int.self, forKey: .needsCheckInCount)
-        healthScore = try c.decode(Double.self, forKey: .healthScore)
+        // Ignore any legacy healthScore persisted by pre-#168 builds.
+        healthScore = 0
         updatedAt = try c.decode(Date.self, forKey: .updatedAt)
         apexTitle = try c.decodeIfPresent(String.self, forKey: .apexTitle)
         alignmentScore = try c.decodeIfPresent(Double.self, forKey: .alignmentScore)
         todaysPrompt = try c.decodeIfPresent(String.self, forKey: .todaysPrompt)
         apexGoalId = try c.decodeIfPresent(UUID.self, forKey: .apexGoalId)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(goals, forKey: .goals)
+        try c.encode(activeCount, forKey: .activeCount)
+        try c.encode(overdueCount, forKey: .overdueCount)
+        try c.encode(needsCheckInCount, forKey: .needsCheckInCount)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encodeIfPresent(apexTitle, forKey: .apexTitle)
+        try c.encodeIfPresent(alignmentScore, forKey: .alignmentScore)
+        try c.encodeIfPresent(todaysPrompt, forKey: .todaysPrompt)
+        try c.encodeIfPresent(apexGoalId, forKey: .apexGoalId)
     }
 
     // Explicit init so the placeholder can construct one.
@@ -57,7 +72,7 @@ struct WidgetSnapshot: Codable, Sendable {
         activeCount: Int,
         overdueCount: Int,
         needsCheckInCount: Int,
-        healthScore: Double,
+        healthScore: Double = 0,
         updatedAt: Date,
         apexTitle: String? = nil,
         alignmentScore: Double? = nil,

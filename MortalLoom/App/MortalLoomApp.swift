@@ -482,6 +482,9 @@ struct ContentView: View {
         showOnboarding = false
         localSession = nil
         recoveryReason = await DataStore.shared.currentRecoveryReason()
+        if recoveryReason == .accountChanged {
+            await NotificationService.shared.clearGoalAndDeliveredNotifications()
+        }
         hasVerifiedRecoveryCopy = await DataStore.shared.canRecoverLastKnownGood()
         canUseCurrentCloud = await DataStore.shared.canAcceptCurrentCloudForRecovery()
         startupScreen = .recovery

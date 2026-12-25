@@ -80,6 +80,10 @@ final class OverviewViewModel {
     private var cachedScanSummary: GenomeScanSummary?
     private var cachedClinVarHits: [ClinVarHit] = []
     private var lastScannedAt: Date?
+    /// Notification reconciliation generation captured when `data` was fetched,
+    /// so recalculations on pre-reset or pre-account-switch data cannot re-add
+    /// stale stagnation alerts after cleanup advances the generation.
+    private var dataGeneration: UInt64 = 0
     private var lastClinVarSyncedAt: String?
     private var inFlightGenomeScanKey: GenomeScanCacheKey?
     private var genomeLoadTask: Task<Void, Never>?
@@ -169,12 +173,17 @@ final class OverviewViewModel {
     /// the engine orchestration. The single entry point the view's `.task` and
     /// sync/profile-change handlers call.
     func load() async {
+        let generation = NotificationService.shared.currentReconciliationGeneration
         let loaded = await DataStore.shared.getData()
-        apply(data: loaded)
+        apply(data: loaded, generation: generation)
     }
 
-    func apply(data loaded: AppData) {
+    func apply(
+        data loaded: AppData,
+        generation: UInt64 = NotificationService.shared.currentReconciliationGeneration
+    ) {
         data = loaded
+        dataGeneration = generation
         sortedBloodTests = loaded.bloodTests.sorted(by: { $0.date > $1.date })
         sortedEpigeneticTests = loaded.epigeneticTests.sorted(by: { $0.date > $1.date })
         sortedEyeExams = loaded.eyeExams.sorted(by: { $0.date > $1.date })
@@ -254,8 +263,9 @@ final class OverviewViewModel {
         // Reconcile local notifications against the latest signals so the
         // user isn't nagged about stagnation that no longer exists.
         let signalsSnapshot = cachedStagnationSignals
+        let generation = dataGeneration
         Task { @MainActor in
-            await NotificationService.shared.reconcileStagnationAlerts(signalsSnapshot)
+            await NotificationService.shared.reconcileStagnationAlerts(signalsSnapshot, generation: generation)
         }
         if let dc = deathClock {
             levDeathClock = DeathClockEngine.calculateLEVResult(standardResult: dc, birthDateStr: birthDate, levTargetAge: data.profile.levTargetAge)

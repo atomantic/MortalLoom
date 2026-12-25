@@ -142,39 +142,36 @@ struct SaunaView: View {
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
-                        if item.saunaMinutes > 0 {
-                            BarMark(
-                                x: .value("Date", item.date),
-                                y: .value("Minutes", item.saunaMinutes)
-                            )
-                            .foregroundStyle(Color.orange.opacity(0.3))
-                        }
-                        if let hrv = item.nextDayHRV {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("HRV", hrv),
-                                series: .value("Metric", "HRV (ms)")
-                            )
-                            .foregroundStyle(Color.green)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                        }
-                        if let deep = item.nextNightDeepPct {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("Deep %", deep),
-                                series: .value("Metric", "Deep Sleep %")
-                            )
-                            .foregroundStyle(Color.indigo)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if item.saunaMinutes > 0 {
+                                BarMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Minutes", item.saunaMinutes)
+                                )
+                                .foregroundStyle(Color.orange.opacity(0.3))
+                            }
+                            if let hrv = item.nextDayHRV {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("HRV", hrv),
+                                    series: .value("Metric", "HRV (ms)")
+                                )
+                                .foregroundStyle(Color.green)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
+                            if let deep = item.nextNightDeepPct {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Deep %", deep),
+                                    series: .value("Metric", "Deep Sleep %")
+                                )
+                                .foregroundStyle(Color.indigo)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 14)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 14)
                 .chartForegroundStyleScale([
                     "HRV (ms)": Color.green,
                     "Deep Sleep %": Color.indigo,

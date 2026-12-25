@@ -191,37 +191,34 @@ struct AlcoholView: View {
 
                 Chart {
                     ForEach(hrvCorrelationData, id: \.date) { item in
-                        if item.alcoholGrams > 0 {
-                            BarMark(
-                                x: .value("Date", item.date),
-                                y: .value("Alcohol", item.alcoholGrams)
-                            )
-                            .foregroundStyle(Color.accentColor.opacity(0.4))
-                        }
-                        if let hrv = item.hrv {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("HRV", hrv),
-                                series: .value("Metric", "HRV")
-                            )
-                            .foregroundStyle(Color.cyan)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if item.alcoholGrams > 0 {
+                                BarMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Alcohol", item.alcoholGrams)
+                                )
+                                .foregroundStyle(Color.accentColor.opacity(0.4))
+                            }
+                            if let hrv = item.hrv {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("HRV", hrv),
+                                    series: .value("Metric", "HRV")
+                                )
+                                .foregroundStyle(Color.cyan)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
 
-                            PointMark(
-                                x: .value("Date", item.date),
-                                y: .value("HRV", hrv)
-                            )
-                            .foregroundStyle(item.alcoholGrams > 1 ? Color.accentColor : Color.cyan)
-                            .symbolSize(item.alcoholGrams > 1 ? 30 : 15)
+                                PointMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("HRV", hrv)
+                                )
+                                .foregroundStyle(item.alcoholGrams > 1 ? Color.accentColor : Color.cyan)
+                                .symbolSize(item.alcoholGrams > 1 ? 30 : 15)
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 7)
                 .chartForegroundStyleScale([
                     "HRV (ms)": Color.cyan,
                     "Alcohol (g)": Color.accentColor.opacity(0.4),
@@ -297,39 +294,36 @@ struct AlcoholView: View {
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
-                        if item.standardDrinks > 0 {
-                            BarMark(
-                                x: .value("Date", item.date),
-                                y: .value("Drinks", item.standardDrinks)
-                            )
-                            .foregroundStyle(Color.accentColor.opacity(0.3))
-                        }
-                        if let deep = item.nextNightDeepPct {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("Deep %", deep),
-                                series: .value("Stage", "Deep Sleep %")
-                            )
-                            .foregroundStyle(Color.indigo)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                        }
-                        if let rem = item.nextNightRemPct {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("REM %", rem),
-                                series: .value("Stage", "REM Sleep %")
-                            )
-                            .foregroundStyle(Color.purple)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if item.standardDrinks > 0 {
+                                BarMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Drinks", item.standardDrinks)
+                                )
+                                .foregroundStyle(Color.accentColor.opacity(0.3))
+                            }
+                            if let deep = item.nextNightDeepPct {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Deep %", deep),
+                                    series: .value("Stage", "Deep Sleep %")
+                                )
+                                .foregroundStyle(Color.indigo)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
+                            if let rem = item.nextNightRemPct {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("REM %", rem),
+                                    series: .value("Stage", "REM Sleep %")
+                                )
+                                .foregroundStyle(Color.purple)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 14)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 14)
                 .chartForegroundStyleScale([
                     "Deep Sleep %": Color.indigo,
                     "REM Sleep %": Color.purple,
@@ -433,37 +427,34 @@ struct AlcoholView: View {
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
-                        if item.standardDrinks > 0 {
-                            BarMark(
-                                x: .value("Date", item.date),
-                                y: .value("Drinks", item.standardDrinks)
-                            )
-                            .foregroundStyle(Color.accentColor.opacity(0.3))
-                        }
-                        if let dist = item.nextNightDisturbances {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("Events/hr", dist),
-                                series: .value("Metric", "Disturbances")
-                            )
-                            .foregroundStyle(Color.orange)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if item.standardDrinks > 0 {
+                                BarMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Drinks", item.standardDrinks)
+                                )
+                                .foregroundStyle(Color.accentColor.opacity(0.3))
+                            }
+                            if let dist = item.nextNightDisturbances {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Events/hr", dist),
+                                    series: .value("Metric", "Disturbances")
+                                )
+                                .foregroundStyle(Color.orange)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
 
-                            PointMark(
-                                x: .value("Date", item.date),
-                                y: .value("Events/hr", dist)
-                            )
-                            .foregroundStyle(item.standardDrinks > 0.5 ? Color.accentColor : Color.orange)
-                            .symbolSize(item.standardDrinks > 0.5 ? 30 : 15)
+                                PointMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Events/hr", dist)
+                                )
+                                .foregroundStyle(item.standardDrinks > 0.5 ? Color.accentColor : Color.orange)
+                                .symbolSize(item.standardDrinks > 0.5 ? 30 : 15)
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 14)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 14)
                 .chartForegroundStyleScale([
                     "Disturbances (events/hr)": Color.orange,
                     "Drinks": Color.accentColor.opacity(0.3),

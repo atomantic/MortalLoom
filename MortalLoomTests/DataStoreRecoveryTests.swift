@@ -1727,4 +1727,157 @@ final class DataStoreRecoveryTests: XCTestCase {
         }
     }
 
+
+    func testLegacyDuplicateDateHealthMetricsSelfHealOnSaveAndPreserveExtensions() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+
+        let firstID = UUID()
+        let secondID = UUID()
+        let baseBytes = try JSONEncoder().encode(existingData())
+        var doc = try XCTUnwrap(JSONSerialization.jsonObject(with: baseBytes) as? [String: Any])
+        doc["healthMetrics"] = [
+            [
+                "id": firstID.uuidString,
+                "date": "2026-04-01",
+                "steps": 5000,
+                "portOSOrigin": "legacy-import"
+            ],
+            [
+                "id": secondID.uuidString,
+                "date": "2026-04-01",
+                "steps": NSNull(),
+                "hrv": 62,
+                "portOSDevice": "apple-watch"
+            ]
+        ]
+        let legacyBytes = try JSONSerialization.data(withJSONObject: doc)
+        try legacyBytes.write(to: cloud)
+
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready(let loaded) = await store.ensureLoaded() else {
+            return XCTFail("Expected legacy duplicate-date file to load cleanly")
+        }
+        XCTAssertEqual(loaded.healthMetrics.count, 1)
+        XCTAssertEqual(loaded.healthMetrics.first?.id, firstID)
+        XCTAssertEqual(loaded.healthMetrics.first?.steps, 5000)
+        XCTAssertEqual(loaded.healthMetrics.first?.hrv, 62)
+
+        let saved = await store.upsertHealthMetric(HealthMetricEntry(date: "2026-04-02", steps: 8500))
+        XCTAssertTrue(saved)
+        guard case .ready = await store.ensureLoaded() else {
+            return XCTFail("Expected store to stay ready without entering recovery")
+        }
+        let recoveryReason = await store.currentRecoveryReason()
+        XCTAssertNotEqual(recoveryReason, .divergentEdits)
+
+        let savedDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cloud)) as? [String: Any])
+        let savedMetrics = try XCTUnwrap(savedDoc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(savedMetrics.count, 2)
+
+        let healedRow = try XCTUnwrap(savedMetrics.first { ($0["date"] as? String) == "2026-04-01" })
+        XCTAssertEqual(healedRow["id"] as? String, firstID.uuidString)
+        XCTAssertEqual(healedRow["steps"] as? Double, 5000)
+        XCTAssertEqual(healedRow["hrv"] as? Double, 62)
+        XCTAssertEqual(healedRow["portOSOrigin"] as? String, "legacy-import")
+        XCTAssertEqual(healedRow["portOSDevice"] as? String, "apple-watch")
+
+        let addedRow = try XCTUnwrap(savedMetrics.first { ($0["date"] as? String) == "2026-04-02" })
+        XCTAssertEqual(addedRow["steps"] as? Double, 8500)
+    }
+
+    func testLegacyDuplicateDateHealthMetricsSelfHealOnUnrelatedSave() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+
+        let firstID = UUID()
+        let secondID = UUID()
+        let baseBytes = try JSONEncoder().encode(existingData())
+        var doc = try XCTUnwrap(JSONSerialization.jsonObject(with: baseBytes) as? [String: Any])
+        doc["healthMetrics"] = [
+            [
+                "id": firstID.uuidString,
+                "date": "2026-04-01",
+                "steps": 5000,
+                "portOSOrigin": "legacy-import"
+            ],
+            [
+                "id": secondID.uuidString,
+                "date": "2026-04-01",
+                "hrv": 62,
+                "portOSDevice": "apple-watch"
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: doc).write(to: cloud)
+
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await store.ensureLoaded() else {
+            return XCTFail("Expected legacy duplicate-date file to load cleanly")
+        }
+
+        // Save an unrelated profile change without touching healthMetrics.
+        var updated = await store.getData()
+        updated.profile.countdownMode = .lev
+        let saved = await store.save(updated)
+        XCTAssertTrue(saved)
+        guard case .ready = await store.ensureLoaded() else {
+            return XCTFail("Expected store to remain ready after unrelated save")
+        }
+
+        let savedDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cloud)) as? [String: Any])
+        let savedMetrics = try XCTUnwrap(savedDoc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(savedMetrics.count, 1)
+        let healedRow = try XCTUnwrap(savedMetrics.first)
+        XCTAssertEqual(healedRow["id"] as? String, firstID.uuidString)
+        XCTAssertEqual(healedRow["date"] as? String, "2026-04-01")
+        XCTAssertEqual(healedRow["steps"] as? Double, 5000)
+        XCTAssertEqual(healedRow["hrv"] as? Double, 62)
+        XCTAssertEqual(healedRow["portOSOrigin"] as? String, "legacy-import")
+        XCTAssertEqual(healedRow["portOSDevice"] as? String, "apple-watch")
+    }
+
+    func testUnrelatedSaveKeepsConflictingLegacyHealthMetricRowsIntact() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+
+        let baseBytes = try JSONEncoder().encode(existingData())
+        var doc = try XCTUnwrap(JSONSerialization.jsonObject(with: baseBytes) as? [String: Any])
+        doc["healthMetrics"] = [
+            [
+                "id": UUID().uuidString,
+                "date": "2026-04-01",
+                "steps": 5000,
+                "portOSNote": "first"
+            ],
+            [
+                "id": UUID().uuidString,
+                "date": "2026-04-01",
+                "hrv": 62,
+                "portOSNote": "second"
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: doc).write(to: cloud)
+
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await store.ensureLoaded() else {
+            return XCTFail("Expected store to load cleanly")
+        }
+
+        var updated = await store.getData()
+        updated.profile.countdownMode = .lev
+        let saved = await store.save(updated)
+        XCTAssertTrue(saved)
+
+        let savedDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cloud)) as? [String: Any])
+        let savedMetrics = try XCTUnwrap(savedDoc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(savedMetrics.count, 2)
+        XCTAssertEqual(savedMetrics.compactMap { $0["portOSNote"] as? String }, ["first", "second"])
+    }
+
 }
