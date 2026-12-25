@@ -200,14 +200,15 @@ enum SharedStoreDocument: Codable, Equatable {
                     if field == "id", let existingID = existing["id"], existingID != .null {
                         continue
                     }
-                    guard value != .null else {
-                        if existing[field] == nil { existing[field] = .null }
-                        continue
+                    if nativeFields[field] != nil {
+                        if value != .null || existing[field] == nil {
+                            existing[field] = value
+                        }
+                    } else if let prior = existing[field] {
+                        guard prior == value else { return nil }
+                    } else {
+                        existing[field] = value
                     }
-                    if let prior = existing[field], prior != .null, prior != value, nativeFields[field] == nil {
-                        return nil
-                    }
-                    existing[field] = value
                 }
                 index[date] = .object(existing)
             } else {

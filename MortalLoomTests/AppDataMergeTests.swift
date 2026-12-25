@@ -317,6 +317,38 @@ final class AppDataMergeTests: XCTestCase {
             XCTAssertTrue($0 is SharedStoreDocument.Conflict)
         }
 
+        let nullThenValueRaw = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSNote":null},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","steps":6500,"hrv":60,"portOSNote":"value"}
+          ]
+        }
+        """.utf8)
+        XCTAssertThrowsError(try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: nullThenValueRaw
+        )) {
+            XCTAssertTrue($0 is SharedStoreDocument.Conflict)
+        }
+
+        let valueThenNullRaw = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSNote":"value"},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","steps":6500,"hrv":60,"portOSNote":null}
+          ]
+        }
+        """.utf8)
+        XCTAssertThrowsError(try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: valueThenNullRaw
+        )) {
+            XCTAssertTrue($0 is SharedStoreDocument.Conflict)
+        }
+
         let matchingRaw = Data("""
         {
           "healthMetrics": [
