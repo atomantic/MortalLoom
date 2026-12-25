@@ -1164,6 +1164,7 @@ final class DataStoreRecoveryTests: XCTestCase {
         for index in 0..<10 {
             let folder = recoveryDir.appendingPathComponent("seeded-\(index)", isDirectory: true)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try good.write(to: folder.appendingPathComponent("Local.json"))
             try fm.setAttributes(
                 [.modificationDate: Date(timeIntervalSince1970: 1_000 + Double(index) * 10)],
                 ofItemAtPath: folder.path
@@ -1212,11 +1213,24 @@ final class DataStoreRecoveryTests: XCTestCase {
         for index in 0..<11 {
             let folder = recoveryDir.appendingPathComponent("seeded-\(index)", isDirectory: true)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try good.write(to: folder.appendingPathComponent("Local.json"))
             try fm.setAttributes(
                 [.modificationDate: Date(timeIntervalSince1970: 1_000 + Double(index) * 10)],
                 ofItemAtPath: folder.path
             )
             seededFolders.append(folder)
+        }
+        // Seed newer empty folders (as left by failed recoveries in earlier versions)
+        // to verify they are cleaned up without displacing usable recovery copies.
+        var emptyFolders: [URL] = []
+        for index in 0..<3 {
+            let emptyFolder = recoveryDir.appendingPathComponent("empty-\(index)", isDirectory: true)
+            try fm.createDirectory(at: emptyFolder, withIntermediateDirectories: true)
+            try fm.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 5_000 + Double(index) * 10)],
+                ofItemAtPath: emptyFolder.path
+            )
+            emptyFolders.append(emptyFolder)
         }
 
         let store = DataStore(fixtureURLs: (local, cloud))
@@ -1226,6 +1240,9 @@ final class DataStoreRecoveryTests: XCTestCase {
 
         let remaining = try fm.contentsOfDirectory(at: recoveryDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
         XCTAssertEqual(remaining.count, 10)
+        for emptyFolder in emptyFolders {
+            XCTAssertFalse(fm.fileExists(atPath: emptyFolder.path), "Empty folders must be removed without displacing usable copies")
+        }
         XCTAssertFalse(fm.fileExists(atPath: seededFolders[0].path))
         XCTAssertFalse(fm.fileExists(atPath: seededFolders[1].path))
         for folder in seededFolders[2...] {
