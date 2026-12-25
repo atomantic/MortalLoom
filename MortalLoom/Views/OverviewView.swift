@@ -20,6 +20,7 @@ struct OverviewView: View {
     @State private var showMonthlyRethink = false
     @State private var selectedChartYear: Int?
     @AppStorage(HabitTab.selectedKey) private var habitsTab: HabitTab = .myHabits
+    @AppStorage(GenomeTab.selectedKey) private var genomeTab: GenomeTab = .bioAge
     // Sections start collapsed so the first frame never flashes tall empty
     // "—" placeholders before data loads (a visible snap on launch). Once we
     // know a profile with a birth date exists, `loadData()` expands them a
@@ -1441,7 +1442,7 @@ struct OverviewView: View {
             label: "Epigenetic",
             accessibilityLabel: "Epigenetic age: \(latest.map { String(format: "biological %.1f years, chronological %.1f years", $0.biologicalAge, $0.chronologicalAge) } ?? "no tests")",
             accessibilityHint: "Opens genome and epigenetic tracking",
-            action: { navigateTo(.genome) }
+            action: { navigateToGenomeTab(.bioAge) }
         ) {
             if let t = latest {
                 Text(String(format: "Bio %.1f yr", t.biologicalAge))
@@ -1667,10 +1668,25 @@ struct OverviewView: View {
         selectedTab = AppPage.habits.rawValue
     }
 
+    private func navigateToGenomeTab(_ tab: GenomeTab, findingKey: String? = nil) {
+        genomeTab = tab
+        if let findingKey {
+            GenomeViewModel.pendingDeepLinkFindingKey = findingKey
+        }
+        selectedTab = AppPage.genome.rawValue
+        if let findingKey {
+            NotificationCenter.default.post(name: .openGenomeFinding, object: findingKey)
+        }
+    }
+
     private func openRecommendation(_ rec: RecommendationEngine.Recommendation, fallback: AppPage) {
         let target = AppPage(rawValue: rec.targetPage) ?? fallback
         if target == .habits, let tab = rec.targetHabitTab {
             navigateToHabitTab(tab)
+            return
+        }
+        if target == .genome, (rec.targetGenomeTab != nil || rec.targetGenomeFindingKey != nil) {
+            navigateToGenomeTab(rec.targetGenomeTab ?? .genome, findingKey: rec.targetGenomeFindingKey)
             return
         }
         navigateTo(target)

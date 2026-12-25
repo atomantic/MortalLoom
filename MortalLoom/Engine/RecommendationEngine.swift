@@ -13,6 +13,13 @@ enum RecommendationEngine {
         /// to land on (e.g. alcohol-related recs land on the Alcohol tracker).
         /// `nil` for recs targeting any other page.
         let targetHabitTab: HabitTab?
+        /// When `targetPage` is the Genome page, this picks the specific sub-tab
+        /// to land on (e.g. "Upload genome data" lands on `.genome` rather than
+        /// `.bioAge`). `nil` for recs targeting any other page.
+        let targetGenomeTab: GenomeTab?
+        /// Finding key (`PriorityFindingSource.findingKey`) for DNA-derived
+        /// recommendations so tapping them opens that finding's `GenomeDetailSheet`.
+        let targetGenomeFindingKey: String?
         /// IDs from `CitationLibrary` documenting the peer-reviewed / authoritative
         /// source behind this recommendation. Rendered as a `CitationBadge` in the UI.
         let citationIds: [String]
@@ -25,6 +32,8 @@ enum RecommendationEngine {
             yearsGained: Double,
             targetPage: Int,
             targetHabitTab: HabitTab? = nil,
+            targetGenomeTab: GenomeTab? = nil,
+            targetGenomeFindingKey: String? = nil,
             citationIds: [String]
         ) {
             self.id = id
@@ -34,6 +43,8 @@ enum RecommendationEngine {
             self.yearsGained = yearsGained
             self.targetPage = targetPage
             self.targetHabitTab = targetHabitTab
+            self.targetGenomeTab = targetGenomeTab
+            self.targetGenomeFindingKey = targetGenomeFindingKey
             self.citationIds = citationIds
         }
     }
@@ -331,6 +342,7 @@ enum RecommendationEngine {
                 detail: "Import 23andMe or AncestryDNA results to refine your life expectancy with genetic risk factors.",
                 yearsGained: 0,
                 targetPage: 6, // genome
+                targetGenomeTab: .genome,
                 citationIds: [
                     CitationLibrary.clinvar.id,
                     CitationLibrary.deelenApoe2019.id,
@@ -391,6 +403,8 @@ enum RecommendationEngine {
                 detail: "Your DNA: \(geneLabel). \(action.detail)",
                 yearsGained: yearsGained,
                 targetPage: 6, // genome
+                targetGenomeTab: .genome,
+                targetGenomeFindingKey: priority.source.findingKey,
                 citationIds: action.citationIds
             ))
         }
