@@ -36,12 +36,15 @@ final class LocationServiceTests: XCTestCase {
         LocationService(manager: manager, geocode: { _ in place })
     }
 
-    private func waitUntil(_ condition: () -> Bool) async {
+    private struct WaitTimedOut: Error {}
+
+    /// Throws so a test never delivers a callback nobody is waiting for and then hangs.
+    private func waitUntil(_ condition: () -> Bool) async throws {
         for _ in 0..<1_000 where !condition() { await Task.yield() }
-        XCTAssertTrue(condition())
+        guard condition() else { throw WaitTimedOut() }
     }
 
-    func testFirstTimeGrantReturnsOnlyAfterGeocoding() async {
+    func testFirstTimeGrantReturnsOnlyAfterGeocoding() async throws {
         let manager = FakeManager(.notDetermined)
         let service = makeService(manager)
         var finished = false
@@ -49,7 +52,7 @@ final class LocationServiceTests: XCTestCase {
             await service.detect()
             finished = true
         }
-        await waitUntil { manager.authorizationRequests == 1 }
+        try await waitUntil { manager.authorizationRequests == 1 }
 
         service.authorizationDidChange(.notDetermined)
         for _ in 0..<20 { await Task.yield() }
@@ -57,7 +60,7 @@ final class LocationServiceTests: XCTestCase {
         XCTAssertEqual(manager.locationRequests, 0)
 
         service.authorizationDidChange(granted)
-        await waitUntil { manager.locationRequests == 1 }
+        try await waitUntil { manager.locationRequests == 1 }
         XCTAssertFalse(finished)
 
         service.locationRequestDidFinish(fix)
@@ -70,12 +73,12 @@ final class LocationServiceTests: XCTestCase {
         XCTAssertNil(service.lastCoordinate)
     }
 
-    func testDenialAtPromptFinishesWithoutRequestingLocation() async {
+    func testDenialAtPromptFinishesWithoutRequestingLocation() async throws {
         for refusal in [CLAuthorizationStatus.denied, .restricted] {
             let manager = FakeManager(.notDetermined)
             let service = makeService(manager)
             let detection = Task { await service.detect() }
-            await waitUntil { manager.authorizationRequests == 1 }
+            try await waitUntil { manager.authorizationRequests == 1 }
 
             service.authorizationDidChange(refusal)
             service.authorizationDidChange(refusal)
@@ -85,7 +88,7 @@ final class LocationServiceTests: XCTestCase {
         }
     }
 
-    func testConcurrentDetectJoinsTheRequestInFlight() async {
+    func testConcurrentDetectJoinsTheRequestInFlight() async throws {
         let manager = FakeManager(.notDetermined)
         let service = makeService(manager)
         var results: [String?] = []
@@ -93,7 +96,7 @@ final class LocationServiceTests: XCTestCase {
             await service.detect()
             results.append(service.detectedCountryCode)
         }
-        await waitUntil { manager.authorizationRequests == 1 }
+        try await waitUntil { manager.authorizationRequests == 1 }
         let second = Task {
             await service.detect()
             results.append(service.detectedCountryCode)
@@ -102,7 +105,7 @@ final class LocationServiceTests: XCTestCase {
         XCTAssertTrue(results.isEmpty)
 
         service.authorizationDidChange(granted)
-        await waitUntil { manager.locationRequests == 1 }
+        try await waitUntil { manager.locationRequests == 1 }
         service.locationRequestDidFinish(fix)
         service.locationRequestDidFinish(fix)
         await first.value
@@ -112,16 +115,16 @@ final class LocationServiceTests: XCTestCase {
         XCTAssertEqual(manager.locationRequests, 1)
     }
 
-    func testFailedRetryDropsEarlierResults() async {
+    func testFailedRetryDropsEarlierResults() async throws {
         let manager = FakeManager(granted)
         let service = makeService(manager)
         let first = Task { await service.detect() }
-        await waitUntil { manager.locationRequests == 1 }
+        try await waitUntil { manager.locationRequests == 1 }
         service.locationRequestDidFinish(fix)
         await first.value
 
         let retry = Task { await service.detect() }
-        await waitUntil { manager.locationRequests == 2 }
+        try await waitUntil { manager.locationRequests == 2 }
         service.locationRequestDidFinish(nil)
         await retry.value
         XCTAssertEqual(service.status, .failed("Could not determine location"))
@@ -130,11 +133,11 @@ final class LocationServiceTests: XCTestCase {
         XCTAssertNil(service.lastCoordinate)
     }
 
-    func testGeocodingFailureFinishesAsFailed() async {
+    func testGeocodingFailureFinishesAsFailed() async throws {
         let manager = FakeManager(granted)
         let service = makeService(manager, place: nil)
         let detection = Task { await service.detect() }
-        await waitUntil { manager.locationRequests == 1 }
+        try await waitUntil { manager.locationRequests == 1 }
         service.locationRequestDidFinish(fix)
         await detection.value
         XCTAssertEqual(service.status, .failed("Could not determine country"))
