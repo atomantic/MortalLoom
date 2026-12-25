@@ -4,10 +4,12 @@ import SwiftUI
 
 /// The three Genome tabs. Shared between `GenomeView` (the host) and the
 /// individual tab views so the `.openGenomeFinding` handler can switch tabs.
-enum GenomeTab: String, CaseIterable {
+enum GenomeTab: String, CaseIterable, Hashable, Sendable {
     case bioAge = "Bio Age"
     case genome = "Genome"
     case clinvar = "ClinVar"
+
+    static let selectedKey = "genome.selectedTab"
 
     /// SF Symbol shown beside the tab in the `GenomeSplitView` sidebar (iPad
     /// regular width). The segmented picker on iPhone is text-only, so this is
@@ -97,6 +99,14 @@ enum SexFilter: String, CaseIterable {
     case female = "Female"
     case male = "Male"
 
+    init(biologicalSex: BiologicalSex?) {
+        switch biologicalSex {
+        case .male: self = .male
+        case .female: self = .female
+        case nil: self = .all
+        }
+    }
+
     /// Categories hidden when this filter is active
     var hiddenMarkerCategories: Set<MarkerCategory> {
         switch self {
@@ -113,6 +123,24 @@ enum SexFilter: String, CaseIterable {
         case .female: [.cancerProstate]
         case .male: [.cancerBreast]
         }
+    }
+
+    /// Filters a genome scan summary and ClinVar hit list to exclude categories
+    /// and themes that do not apply to this biological sex filter.
+    func filter(
+        summary: GenomeScanSummary,
+        clinvarHits: [ClinVarHit]
+    ) -> (summary: GenomeScanSummary, clinvarHits: [ClinVarHit]) {
+        let hiddenCategories = hiddenMarkerCategories
+        let hiddenThemes = hiddenClinVarThemes
+        let filteredSummary = GenomeScanSummary(
+            markerResults: summary.markerResults.filter { !hiddenCategories.contains($0.marker.category) },
+            apoeResult: summary.apoeResult,
+            scannedAt: summary.scannedAt,
+            statusCounts: summary.statusCounts
+        )
+        let filteredClinvar = clinvarHits.filter { !hiddenThemes.contains(GenomeEngine.classifyTheme($0)) }
+        return (filteredSummary, filteredClinvar)
     }
 }
 

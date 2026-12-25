@@ -3167,6 +3167,76 @@ final class RecommendationEngineTests: XCTestCase {
         let ids = recs.map(\.id)
         XCTAssertEqual(ids.count, Set(ids).count, "All recommendation IDs should be unique")
     }
+
+    func testUploadGenomeRecommendationTargetsGenomeTab() {
+        let recs = RecommendationEngine.generate(
+            lifestyle: optimalLifestyle,
+            alcoholRisk: .low,
+            hasGenomeData: false,
+            hasEpigeneticData: true,
+            hasBloodTests: true
+        )
+        guard let uploadRec = recs.first(where: { $0.id == "upload-genome" }) else {
+            XCTFail("upload-genome recommendation missing")
+            return
+        }
+        XCTAssertEqual(uploadRec.targetPage, AppPage.genome.rawValue)
+        XCTAssertEqual(uploadRec.targetGenomeTab, .genome)
+        XCTAssertNil(uploadRec.targetGenomeFindingKey)
+    }
+
+    func testGenomeRecommendationsPopulateFindingKeyAndGenomeTab() {
+        let apoe = APOEResult(
+            haplotype: "\u{03B5}3/\u{03B5}4",
+            frequency: "~25%",
+            riskMultiplier: "2-3x",
+            status: .concern,
+            implication: "One APOE4 copy"
+        )
+        let clinvarHit = ClinVarHit(
+            rsid: "rs123456",
+            genotype: "AG",
+            entry: ClinVarEntry(
+                gene: "LDLR",
+                severity: "pathogenic",
+                conditions: ["Familial Hypercholesterolemia"],
+                reviewStars: 4,
+                significance: "Pathogenic",
+                submissions: 5
+            )
+        )
+        let summary = GenomeScanSummary(
+            markerResults: [],
+            apoeResult: apoe,
+            scannedAt: Date(),
+            statusCounts: [:]
+        )
+        let priorities = GenomePriorityEngine.rank(
+            summary: summary,
+            clinvarHits: [clinvarHit],
+            library: GenomeActionLibrary.all,
+            states: [:],
+            lifestyle: optimalLifestyle
+        )
+        let recs = RecommendationEngine.generate(
+            lifestyle: optimalLifestyle,
+            alcoholRisk: .low,
+            hasGenomeData: true,
+            hasEpigeneticData: true,
+            hasBloodTests: true,
+            genomePriorities: priorities
+        )
+        let genomeRecs = recs.filter { $0.id.hasPrefix("genome-") }
+        XCTAssertEqual(genomeRecs.count, 2)
+        for rec in genomeRecs {
+            XCTAssertEqual(rec.targetPage, AppPage.genome.rawValue)
+            XCTAssertEqual(rec.targetGenomeTab, .genome)
+            XCTAssertNotNil(rec.targetGenomeFindingKey)
+        }
+        let findingKeys = Set(genomeRecs.compactMap(\.targetGenomeFindingKey))
+        XCTAssertTrue(findingKeys.contains("apoe"))
+        XCTAssertTrue(findingKeys.contains("rs123456:familial hypercholesterolemia"))
+    }
 }
 
 // MARK: - BloodTrendEngine Tests

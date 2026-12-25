@@ -547,3 +547,414 @@ final class GenomePriorityEngineTests: XCTestCase {
         XCTAssertGreaterThan(GenomePriorityEngine.snoozeDays, 0)
     }
 }
+
+// MARK: - Overview Genome Priority Refresh & Sex Filtering Tests
+
+@MainActor
+final class OverviewGenomePriorityTests: XCTestCase {
+
+    private func makeMarkerResult(
+        rsid: String,
+        gene: String,
+        category: MarkerCategory,
+        status: GenomeMarkerStatus = .majorConcern
+    ) -> MarkerResult {
+        MarkerResult(
+            marker: CuratedMarker(
+                rsid: rsid,
+                gene: gene,
+                name: "\(gene) risk",
+                category: category,
+                description: "",
+                implications: [:],
+                rules: [],
+                polarity: .risk
+            ),
+            genotype: "AT",
+            status: status,
+            implication: "Elevated risk"
+        )
+    }
+
+    private func makeClinVarHit(
+        rsid: String,
+        gene: String,
+        condition: String,
+        severity: String = "pathogenic"
+    ) -> ClinVarHit {
+        ClinVarHit(
+            rsid: rsid,
+            genotype: "AG",
+            entry: ClinVarEntry(
+                gene: gene,
+                severity: severity,
+                conditions: [condition],
+                reviewStars: 4,
+                significance: "Pathogenic",
+                submissions: 3
+            )
+        )
+    }
+
+    private func makeBaseAppData(
+        sex: BiologicalSex? = .male,
+        scannedAt: Date = Date(timeIntervalSince1970: 1_700_000_000)
+    ) -> AppData {
+        var data = AppData.empty
+        data.profile.birthDate = "1985-06-15"
+        data.profile.biologicalSex = sex
+        data.profile.lifestyle = LifestyleData(
+            smokingStatus: .never,
+            exerciseMinutesPerWeek: 200,
+            sleepHoursPerNight: 7.5,
+            dietQuality: .excellent,
+            stressLevel: .low,
+            bmi: 22.0
+        )
+        data.genomeScanRecord = GenomeScanRecord(
+            scannedAt: scannedAt,
+            apoeHaplotype: "\u{03B5}3/\u{03B5}4",
+            apoeStatus: .concern,
+            categoryRisks: [:]
+        )
+        return data
+    }
+
+    func testOverviewRankFiltersOppositeSexMarkersAndClinVarThemes() {
+        let breastMarker = makeMarkerResult(rsid: "rs80357906", gene: "BRCA1", category: .cancerBreast)
+        let prostateMarker = makeMarkerResult(rsid: "rs138213197", gene: "HOXB13", category: .cancerProstate)
+        let summary = GenomeScanSummary(
+            markerResults: [breastMarker, prostateMarker],
+            apoeResult: nil,
+            scannedAt: Date(),
+            statusCounts: [:]
+        )
+        let breastHit = makeClinVarHit(rsid: "rs111111", gene: "BRCA2", condition: "Hereditary breast and ovarian cancer syndrome")
+        let prostateHit = makeClinVarHit(rsid: "rs222222", gene: "HOXB13", condition: "Hereditary prostate cancer")
+
+        let malePriorities = OverviewViewModel.rankGenomePriorities(
+            summary: summary,
+            clinvarHits: [breastHit, prostateHit],
+            biologicalSex: .male,
+            actionStates: [:],
+            lifestyle: .default
+        )
+        let maleKeys = Set(malePriorities.map(\.source.findingKey))
+        XCTAssertFalse(maleKeys.contains("rs80357906"), "Male profile should exclude breast/ovarian marker")
+        XCTAssertFalse(maleKeys.contains(PriorityFindingSource.clinvar(breastHit).findingKey), "Male profile should exclude breast/ovarian ClinVar theme")
+        XCTAssertTrue(maleKeys.contains("rs138213197"), "Male profile should retain prostate marker")
+        XCTAssertTrue(maleKeys.contains(PriorityFindingSource.clinvar(prostateHit).findingKey), "Male profile should retain prostate ClinVar theme")
+
+        let femalePriorities = OverviewViewModel.rankGenomePriorities(
+            summary: summary,
+            clinvarHits: [breastHit, prostateHit],
+            biologicalSex: .female,
+            actionStates: [:],
+            lifestyle: .default
+        )
+        let femaleKeys = Set(femalePriorities.map(\.source.findingKey))
+        XCTAssertTrue(femaleKeys.contains("rs80357906"), "Female profile should retain breast/ovarian marker")
+        XCTAssertTrue(femaleKeys.contains(PriorityFindingSource.clinvar(breastHit).findingKey), "Female profile should retain breast/ovarian ClinVar theme")
+        XCTAssertFalse(femaleKeys.contains("rs138213197"), "Female profile should exclude prostate marker")
+        XCTAssertFalse(femaleKeys.contains(PriorityFindingSource.clinvar(prostateHit).findingKey), "Female profile should exclude prostate ClinVar theme")
+    }
+
+    func testOverviewViewModelRefreshesPrioritiesOnActionStateLifestyleAndSexChanges() {
+        let scannedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let apoe = APOEResult(
+            haplotype: "\u{03B5}3/\u{03B5}4",
+            frequency: "~25%",
+            riskMultiplier: "2-3x",
+            status: .concern,
+            implication: "One APOE4 copy"
+        )
+        let breastMarker = makeMarkerResult(rsid: "rs80357906", gene: "BRCA1", category: .cancerBreast)
+        let prostateMarker = makeMarkerResult(rsid: "rs138213197", gene: "HOXB13", category: .cancerProstate)
+        let summary = GenomeScanSummary(
+            markerResults: [breastMarker, prostateMarker],
+            apoeResult: apoe,
+            scannedAt: scannedAt,
+            statusCounts: [:]
+        )
+
+        var data = makeBaseAppData(sex: .male, scannedAt: scannedAt)
+        let vm = OverviewViewModel(loadClinVarSyncedAt: { nil })
+        vm.applyGenomeScan(
+            summary: summary,
+            clinvarHits: [],
+            scannedAt: scannedAt,
+            clinvarSyncedAt: nil
+        )
+        vm.apply(data: data)
+
+        // Initial male state: APOE recommendation present with findingKey, breast marker excluded.
+        let initialApoeRec = vm.cachedRecommendations.first(where: { $0.targetGenomeFindingKey == "apoe" })
+        XCTAssertNotNil(initialApoeRec)
+        XCTAssertEqual(initialApoeRec?.targetGenomeTab, .genome)
+        let initialApoeScore = vm.cachedGenomePriorities.first(where: { $0.source.findingKey == "apoe" })?.score ?? 0
+        XCTAssertFalse(vm.cachedGenomePriorities.contains(where: { $0.source.findingKey == "rs80357906" }))
+        XCTAssertTrue(vm.cachedGenomePriorities.contains(where: { $0.source.findingKey == "rs138213197" }))
+
+        // 1. Accepting an APOE action (.inProgress) hides it from Overview recommendations without scannedAt changing.
+        guard let topApoeAction = vm.cachedGenomePriorities.first(where: { $0.source.findingKey == "apoe" })?.topAction else {
+            XCTFail("Expected APOE top action")
+            return
+        }
+        let inProgressKey = GenomeActionState.key(rsid: "apoe", actionId: topApoeAction.id)
+        data.genomeActionStates[inProgressKey] = GenomeActionState(
+            key: inProgressKey,
+            status: .inProgress
+        )
+        vm.apply(data: data)
+        XCTAssertNil(
+            vm.cachedRecommendations.first(where: { $0.targetGenomeFindingKey == "apoe" }),
+            "Accepted (.inProgress) DNA finding should drop from Overview recommendations immediately"
+        )
+
+        // 2. Dismissing all APOE actions removes APOE from cachedGenomePriorities without scannedAt changing.
+        let apoeActions = GenomePriorityEngine.actions(for: .apoe(apoe))
+        for action in apoeActions {
+            let key = GenomeActionState.key(rsid: "apoe", actionId: action.id)
+            data.genomeActionStates[key] = GenomeActionState(
+                key: key,
+                status: .dismissed
+            )
+        }
+        vm.apply(data: data)
+        XCTAssertFalse(
+            vm.cachedGenomePriorities.contains(where: { $0.source.findingKey == "apoe" }),
+            "Dismissed DNA finding should drop from cachedGenomePriorities immediately"
+        )
+
+        // 3. Clearing action states and lowering exercise below WHO target amplifies APOE score.
+        data.genomeActionStates = [:]
+        data.profile.lifestyle.exerciseMinutesPerWeek = 30
+        vm.apply(data: data)
+        let amplifiedScore = vm.cachedGenomePriorities.first(where: { $0.source.findingKey == "apoe" })?.score ?? 0
+        XCTAssertGreaterThan(amplifiedScore, initialApoeScore, "Lower exercise should amplify APOE ε4 priority score")
+
+        // 4. Switching biologicalSex to female immediately swaps breast/prostate priorities.
+        data.profile.biologicalSex = .female
+        vm.apply(data: data)
+        XCTAssertTrue(vm.cachedGenomePriorities.contains(where: { $0.source.findingKey == "rs80357906" }))
+        XCTAssertFalse(vm.cachedGenomePriorities.contains(where: { $0.source.findingKey == "rs138213197" }))
+
+        // 5. Updating cached ClinVar hits surfaces new ClinVar-derived recommendations immediately.
+        let clinvarHit = makeClinVarHit(rsid: "rs999999", gene: "LDLR", condition: "Familial Hypercholesterolemia")
+        vm.applyGenomeScan(
+            summary: summary,
+            clinvarHits: [clinvarHit],
+            scannedAt: scannedAt,
+            clinvarSyncedAt: "2026-12-25T21:00:00Z"
+        )
+        let clinvarFindingKey = PriorityFindingSource.clinvar(clinvarHit).findingKey
+        XCTAssertNotNil(
+            vm.cachedRecommendations.first(where: { $0.targetGenomeFindingKey == clinvarFindingKey }),
+            "Synced ClinVar hit should surface in Overview recommendations with its findingKey"
+        )
+    }
+
+    func testStaleClinVarStatusProbeDoesNotCancelNewerScan() async {
+        let scannedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let summary = GenomeScanSummary(
+            markerResults: [],
+            apoeResult: nil,
+            scannedAt: scannedAt,
+            statusCounts: [:]
+        )
+        let clinvarHit = makeClinVarHit(rsid: "rs999999", gene: "LDLR", condition: "Familial Hypercholesterolemia")
+        let syncedAt = "2026-12-25T21:00:00Z"
+
+        actor ProbeCoordinator {
+            var cleanedUp = false
+            var probeCount = 0
+            var autoProbeFinished = false
+            var autoProbeFinishedContinuation: CheckedContinuation<Bool, Never>?
+            var staleProbeContinuation: CheckedContinuation<String?, Never>?
+            var staleProbeRegisteredContinuation: CheckedContinuation<Bool, Never>?
+            var scanContinuation: CheckedContinuation<OverviewViewModel.GenomeScanResult?, Never>?
+            var scanStartedContinuation: CheckedContinuation<Bool, Never>?
+
+            func nextProbe() async -> String? {
+                if cleanedUp { return nil }
+                probeCount += 1
+                if probeCount == 1 {
+                    autoProbeFinished = true
+                    autoProbeFinishedContinuation?.resume(returning: true)
+                    autoProbeFinishedContinuation = nil
+                    return nil
+                }
+                if probeCount == 2 {
+                    return await withCheckedContinuation { continuation in
+                        if cleanedUp {
+                            continuation.resume(returning: nil)
+                        } else {
+                            staleProbeContinuation = continuation
+                            staleProbeRegisteredContinuation?.resume(returning: true)
+                            staleProbeRegisteredContinuation = nil
+                        }
+                    }
+                }
+                return "2026-12-25T21:00:00Z"
+            }
+
+            func waitForAutoProbeFinished(timeoutSeconds: UInt64 = 5) async -> Bool {
+                if autoProbeFinished { return true }
+                let timeoutTask = Task {
+                    try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
+                    self.timeoutAutoProbeWait()
+                }
+                defer { timeoutTask.cancel() }
+                return await withCheckedContinuation { continuation in
+                    if autoProbeFinished {
+                        continuation.resume(returning: true)
+                    } else {
+                        autoProbeFinishedContinuation = continuation
+                    }
+                }
+            }
+
+            private func timeoutAutoProbeWait() {
+                autoProbeFinishedContinuation?.resume(returning: false)
+                autoProbeFinishedContinuation = nil
+            }
+
+            func waitForStaleProbeRegistered(timeoutSeconds: UInt64 = 5) async -> Bool {
+                if staleProbeContinuation != nil { return true }
+                let timeoutTask = Task {
+                    try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
+                    self.timeoutStaleProbeWait()
+                }
+                defer { timeoutTask.cancel() }
+                return await withCheckedContinuation { continuation in
+                    if staleProbeContinuation != nil {
+                        continuation.resume(returning: true)
+                    } else {
+                        staleProbeRegisteredContinuation = continuation
+                    }
+                }
+            }
+
+            private func timeoutStaleProbeWait() {
+                staleProbeRegisteredContinuation?.resume(returning: false)
+                staleProbeRegisteredContinuation = nil
+            }
+
+            func resumeStaleProbeWithNil() {
+                staleProbeContinuation?.resume(returning: nil)
+                staleProbeContinuation = nil
+            }
+
+            func runScan() async -> OverviewViewModel.GenomeScanResult? {
+                if cleanedUp { return nil }
+                scanStartedContinuation?.resume(returning: true)
+                scanStartedContinuation = nil
+                return await withCheckedContinuation { continuation in
+                    if cleanedUp {
+                        continuation.resume(returning: nil)
+                    } else {
+                        scanContinuation = continuation
+                    }
+                }
+            }
+
+            func waitForScanStarted(timeoutSeconds: UInt64 = 5) async -> Bool {
+                if scanContinuation != nil { return true }
+                let timeoutTask = Task {
+                    try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
+                    self.timeoutScanWait()
+                }
+                defer { timeoutTask.cancel() }
+                return await withCheckedContinuation { continuation in
+                    if scanContinuation != nil {
+                        continuation.resume(returning: true)
+                    } else {
+                        scanStartedContinuation = continuation
+                    }
+                }
+            }
+
+            private func timeoutScanWait() {
+                scanStartedContinuation?.resume(returning: false)
+                scanStartedContinuation = nil
+            }
+
+            func finishScan(with result: OverviewViewModel.GenomeScanResult) {
+                scanContinuation?.resume(returning: result)
+                scanContinuation = nil
+            }
+
+            func releasePendingContinuations() {
+                cleanedUp = true
+                autoProbeFinishedContinuation?.resume(returning: false)
+                autoProbeFinishedContinuation = nil
+                staleProbeRegisteredContinuation?.resume(returning: false)
+                staleProbeRegisteredContinuation = nil
+                scanStartedContinuation?.resume(returning: false)
+                scanStartedContinuation = nil
+                staleProbeContinuation?.resume(returning: nil)
+                staleProbeContinuation = nil
+                scanContinuation?.resume(returning: nil)
+                scanContinuation = nil
+            }
+        }
+
+        let coordinator = ProbeCoordinator()
+        let vm = OverviewViewModel(
+            loadClinVarSyncedAt: { await coordinator.nextProbe() },
+            runGenomeScan: { _, _ in await coordinator.runScan() }
+        )
+
+        let data = makeBaseAppData(sex: .male, scannedAt: scannedAt)
+        // Seed curated-only cache with no ClinVar synced BEFORE calling `apply(data:)`
+        // so the automatic nil-status probe sees a matching cache and cannot start a scan.
+        vm.applyGenomeScan(
+            summary: summary,
+            clinvarHits: [],
+            scannedAt: scannedAt,
+            clinvarSyncedAt: nil
+        )
+        vm.apply(data: data)
+        guard await coordinator.waitForAutoProbeFinished() else {
+            await coordinator.releasePendingContinuations()
+            return XCTFail("Timed out waiting for automatic ClinVar status probe to finish")
+        }
+
+        // Probe 2 starts (simulating pre-sync status returning nil) and suspends.
+        let staleProbeTask = Task { @MainActor in
+            await vm.loadGenomeInputsIfNeeded()
+        }
+        guard await coordinator.waitForStaleProbeRegistered() else {
+            await coordinator.releasePendingContinuations()
+            await staleProbeTask.value
+            return XCTFail("Timed out waiting for stale ClinVar status probe to register")
+        }
+
+        // Probe 3 starts after ClinVar syncs, returns syncedAt immediately, and kicks off the scan.
+        let newerProbeTask = Task { @MainActor in
+            await vm.loadGenomeInputsIfNeeded()
+        }
+        guard await coordinator.waitForScanStarted() else {
+            await coordinator.releasePendingContinuations()
+            await staleProbeTask.value
+            await newerProbeTask.value
+            return XCTFail("Timed out waiting for newer ClinVar scan to start")
+        }
+
+        // Probe 2 now finishes late with `nil` — must be discarded instead of cancelling Probe 3's scan.
+        await coordinator.resumeStaleProbeWithNil()
+        await staleProbeTask.value
+
+        // Probe 3's scan finishes and commits the ClinVar finding.
+        await coordinator.finishScan(with: (summary, [clinvarHit], syncedAt))
+        await newerProbeTask.value
+        await vm.waitForInFlightGenomeLoad()
+        await coordinator.releasePendingContinuations()
+
+        let expectedKey = PriorityFindingSource.clinvar(clinvarHit).findingKey
+        XCTAssertNotNil(
+            vm.cachedRecommendations.first(where: { $0.targetGenomeFindingKey == expectedKey }),
+            "Newer ClinVar scan should still commit even when an older status probe completes last"
+        )
+    }
+}

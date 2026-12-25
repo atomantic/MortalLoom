@@ -210,6 +210,70 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertTrue(data.bodyEntries.isEmpty)
     }
 
+    func testManualMeasurementsValidation() {
+        // Valid weight with and without optional body fat
+        let weightOnly = BodyView.validateManualMeasurements(weightText: "175.5", bodyFatText: "")
+        XCTAssertEqual(weightOnly?.weight, 175.5)
+        XCTAssertNil(weightOnly?.fat)
+
+        let weightAndFat = BodyView.validateManualMeasurements(weightText: " 180 ", bodyFatText: " 18.5 ")
+        XCTAssertEqual(weightAndFat?.weight, 180)
+        XCTAssertEqual(weightAndFat?.fat, 18.5)
+
+        // Boundary body fat values (1% and 75% inclusive)
+        XCTAssertEqual(BodyView.validateManualMeasurements(weightText: "150", bodyFatText: "1")?.fat, 1)
+        XCTAssertEqual(BodyView.validateManualMeasurements(weightText: "150", bodyFatText: "75")?.fat, 75)
+
+        // Non-positive or non-finite weight rejected
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "0", bodyFatText: ""))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "-10", bodyFatText: ""))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "nan", bodyFatText: ""))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "inf", bodyFatText: ""))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "", bodyFatText: ""))
+
+        // Out-of-range or invalid body fat rejected
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "0"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "0.9"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "-5"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "75.1"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "100"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "abc"))
+    }
+
+    func testManualBodyEntriesFilteringAndSort() async {
+        let manualOlder = BodyEntry(date: "2026-01-01", weightLbs: 180)
+        let manualNewer = BodyEntry(date: "2026-01-05", weightLbs: 178, bodyFatPct: 16.2)
+        var hkOnlyWeight = BodyEntry(date: "2026-01-06", weightLbs: 177)
+        hkOnlyWeight.weightFromHealthKit = true
+        var mixedEntry = BodyEntry(date: "2026-01-04", weightLbs: 179, bodyFatPct: 17.0)
+        mixedEntry.bodyFatFromHealthKit = true
+
+        let result = BodyView.manualBodyEntries(from: [manualOlder, hkOnlyWeight, mixedEntry, manualNewer])
+        XCTAssertEqual(result.map(\.id), [manualNewer.id, mixedEntry.id, manualOlder.id])
+        // Mixed entry summary shows only the manual measurement, not the HealthKit body fat.
+        XCTAssertEqual(BodyView.manualEntrySummary(mixedEntry), "179.0 lbs")
+        XCTAssertEqual(BodyView.manualEntrySummary(manualNewer), "178.0 lbs · 16.2% fat")
+
+        // Deleting a pure manual entry removes the row; deleting a mixed entry clears only manual fields.
+        await DataStore.shared.addBodyEntry(manualNewer)
+        await DataStore.shared.addBodyEntry(mixedEntry)
+
+        let removedPure = await DataStore.shared.removeBodyEntry(id: manualNewer.id, manualOnly: true)
+        XCTAssertTrue(removedPure)
+        let removedMixed = await DataStore.shared.removeBodyEntry(id: mixedEntry.id, manualOnly: true)
+        XCTAssertTrue(removedMixed)
+
+        let data = await DataStore.shared.getData()
+        XCTAssertEqual(data.bodyEntries.count, 1)
+        let remaining = try? XCTUnwrap(data.bodyEntries.first)
+        XCTAssertEqual(remaining?.id, mixedEntry.id)
+        XCTAssertNil(remaining?.weightLbs)
+        XCTAssertNil(remaining?.weightFromHealthKit)
+        XCTAssertEqual(remaining?.bodyFatPct, 17.0)
+        XCTAssertEqual(remaining?.bodyFatFromHealthKit, true)
+        XCTAssertTrue(BodyView.manualBodyEntries(from: data.bodyEntries).isEmpty)
+    }
+
     func testEpigeneticTestAddRemove() async {
         let test = EpigeneticTest(date: "2026-01-01", chronologicalAge: 40, biologicalAge: 36)
         await DataStore.shared.addEpigeneticTest(test)

@@ -28,6 +28,7 @@ struct SettingsView: View {
     /// Days after which we consider the last export stale and nag the user.
     private let exportStaleAfterDays: Double = 14
     @State private var showResetConfirmation = false
+    @State private var showPurgeBackupsConfirmation = false
     @State private var importMessage: String? = nil
     @State private var backups: [URL] = []
     @State private var selectedBackup: URL? = nil
@@ -970,6 +971,12 @@ struct SettingsView: View {
 
             Button("Browse iCloud Recovery Copies…") { showSyncRecoveryCopies = true }
 
+            Button(role: .destructive) {
+                showPurgeBackupsConfirmation = true
+            } label: {
+                Label("Delete All Local Backups & Recovery Copies", systemImage: "trash")
+            }
+
             if let msg = restoreMessage {
                 HStack(spacing: 6) {
                     Image(systemName: restoreSuccess ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -995,6 +1002,18 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: { url in
             Text("This will replace your current data with the contents of \(url.lastPathComponent). Your current state will be snapshotted as a pre-restore backup first.")
+        }
+        .confirmationDialog(
+            "Delete all local backups and recovery copies?",
+            isPresented: $showPurgeBackupsConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete All Local Copies", role: .destructive) {
+                Task { await performPurgeLocalBackups() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently removes automatic backups, recovery backups, and archived sync snapshots from this device. Your current data and active iCloud sync baseline are retained.")
         }
     }
 
@@ -1102,6 +1121,15 @@ struct SettingsView: View {
         if success {
             NotificationCenter.default.post(name: .dataDidSync, object: nil)
         }
+    }
+
+    private func performPurgeLocalBackups() async {
+        let success = await DataStore.shared.purgeLocalBackupsAndRecoveryHistory()
+        restoreSuccess = success
+        restoreMessage = success
+            ? "Deleted automatic backups, recovery backups, and archived sync snapshots. Active sync baseline retained."
+            : "Couldn’t delete all automatic backups, recovery backups, and archived sync snapshots."
+        await refreshBackups()
     }
 
     // MARK: - About
@@ -1271,12 +1299,12 @@ struct SettingsView: View {
             // consequence to VoiceOver; custom accessibility modifiers on a
             // confirmationDialog button aren't reliably surfaced by the system
             // presentation, so the title carries the meaning instead.
-            Button("Delete Everything", role: .destructive) {
+            Button("Reset All Data", role: .destructive) {
                 Task { await resetAllData() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This permanently deletes all your MortalLoom data and can't be undone.")
+            Text("This clears your current MortalLoom and iCloud data. A local pre-reset snapshot is saved under Restore from Backup, where you can permanently delete all local backups and recovery copies.")
         }
     }
 

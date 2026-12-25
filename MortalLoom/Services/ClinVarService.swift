@@ -1,6 +1,9 @@
 import Foundation
 import Compression
+import os
 import zlib
+
+private let logger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTracker", category: "ClinVar")
 
 // MARK: - ClinVar Download & Index Service
 
@@ -395,14 +398,37 @@ enum ClinVarService {
 
     // MARK: - Delete
 
-    static func deleteClinVar() {
+    private static var managedFileURLs: [URL] {
         let local = DataStore.localDocumentsDirectory
-        try? FileManager.default.removeItem(at: local.appendingPathComponent(indexFileName))
-        try? FileManager.default.removeItem(at: local.appendingPathComponent(metaFileName))
+        var urls = [
+            local.appendingPathComponent(indexFileName),
+            local.appendingPathComponent(metaFileName)
+        ]
         if let cloud = DataStore.iCloudDocumentsDirectory {
-            try? FileManager.default.removeItem(at: cloud.appendingPathComponent(indexFileName))
-            try? FileManager.default.removeItem(at: cloud.appendingPathComponent(metaFileName))
+            urls.append(cloud.appendingPathComponent(indexFileName))
+            urls.append(cloud.appendingPathComponent(metaFileName))
         }
+        return urls
+    }
+
+    static func hasAnyFiles() -> Bool {
+        let fm = FileManager.default
+        return managedFileURLs.contains { fm.fileExists(atPath: $0.path) }
+    }
+
+    @discardableResult
+    static func deleteClinVar() -> Bool {
+        let fm = FileManager.default
+        var succeeded = true
+        for url in managedFileURLs {
+            do {
+                try fm.removeItemIfPresent(at: url)
+            } catch {
+                logger.error("🧬 Failed to remove ClinVar file \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .private)")
+                succeeded = false
+            }
+        }
+        return succeeded
     }
 }
 
@@ -416,4 +442,8 @@ enum ClinVarError: Error, LocalizedError {
         case .parseError: "Failed to parse ClinVar data"
         }
     }
+}
+
+extension Notification.Name {
+    static let clinvarDidChange = Notification.Name("MortalLoom.clinvarDidChange")
 }
