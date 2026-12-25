@@ -115,9 +115,12 @@ enum WidgetBridge: Sendable {
         #endif
     }
 
+    /// Removes `widget-snapshot.json` synchronously on the serial I/O queue so
+    /// any previously enqueued `update(data:)` finishes first and the file is
+    /// guaranteed gone from disk before reset or account-switch cleanup returns.
     static func clear() {
         #if os(iOS)
-        ioQueue.async {
+        ioQueue.sync {
             guard let url = snapshotURL() else { return }
             removeSnapshot(at: url) {
                 WidgetCenter.shared.reloadAllTimelines()
@@ -136,11 +139,11 @@ enum WidgetBridge: Sendable {
         }
     }
 
-    static func enqueueClear(
+    static func clear(
         at url: URL,
         reload: @escaping @Sendable () -> Void
     ) {
-        ioQueue.async {
+        ioQueue.sync {
             removeSnapshot(at: url, reload: reload)
         }
     }

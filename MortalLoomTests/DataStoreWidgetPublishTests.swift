@@ -191,15 +191,30 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
         XCTAssertNil(json["healthScore"], "widget snapshot must not persist personal healthScore")
 
-        // Enqueue an update immediately followed by a clear: serial queue must
-        // execute them in submission order so clear wins and removes the file.
+        // Enqueue an update immediately followed by a clear: clear runs
+        // synchronously on the serial queue after the queued update, so the
+        // file is already removed before clear returns.
         WidgetBridge.enqueueUpdate(data: data, to: url) { counter.append("update2") }
-        WidgetBridge.enqueueClear(at: url) { counter.append("clear") }
-        WidgetBridge.drainForTesting()
+        WidgetBridge.clear(at: url) { counter.append("clear") }
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path),
-                       "clear enqueued after update must remove snapshot file")
+                       "clear enqueued after update must remove snapshot file before returning")
         XCTAssertEqual(counter.all, ["update1", "update2", "clear"])
+    }
+
+    func testInvalidateICloudCachesClearsWidgetSnapshotEvenInSampleDataMode() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rec = Recorder()
+        let store = DataStore(
+            fixtureURLs: (dir.appendingPathComponent("local.json"), nil),
+            widgetPublisher: { rec.record($0) },
+            widgetClearer: { rec.recordClear() }
+        )
+        await store.enableSampleDataMode()
+        await store.invalidateICloudCaches()
+        XCTAssertEqual(rec.clearCount, 1, "account switch must still clear stale widget snapshot in sample-data mode")
+        XCTAssertTrue(rec.all.isEmpty, "sample-data mode must not publish widget snapshots")
     }
 
     func testFixtureStoreWithoutPublisherNeverPublishes() async throws {

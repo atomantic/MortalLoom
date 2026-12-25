@@ -116,7 +116,7 @@ actor DataStore {
         lastPublishedCloudBytes = nil
         isICloudReachable = nil
         didWarnICloudUnavailable = false
-        clearWidgetSnapshot()
+        clearWidgetSnapshot(allowInSampleMode: true)
         // Notify only after clearing the old account's cached container.
         if fixtureURLs == nil {
             Task { @MainActor in
@@ -516,7 +516,7 @@ actor DataStore {
         if reason == .missingCloudFile { cloudWait = .missingFile }
         if reason == .accountChanged {
             data = .empty
-            clearWidgetSnapshot()
+            clearWidgetSnapshot(allowInSampleMode: true)
         }
         recoveryReason = reason
         needsRecovery = true
@@ -663,8 +663,8 @@ actor DataStore {
         widgetPublisher(data)
     }
 
-    private func clearWidgetSnapshot() {
-        guard let widgetClearer, !sampleDataMode else { return }
+    private func clearWidgetSnapshot(allowInSampleMode: Bool = false) {
+        guard let widgetClearer, allowInSampleMode || !sampleDataMode else { return }
         widgetClearer()
     }
 
@@ -1712,15 +1712,31 @@ actor DataStore {
         return save(imported, replacementBackupReason: "import", replacementBytes: jsonData)
     }
 
+    struct ResetResult: Sendable, Equatable {
+        let storeCleared: Bool
+        let genomeDeleted: Bool
+        var succeeded: Bool { storeCleared && genomeDeleted }
+    }
+
     /// False if the store could not be replaced (genome files are then left
     /// alone) or if a genome file survived the reset.
     func resetAllData() -> Bool {
+        resetAllDataDetailed().succeeded
+    }
+
+    /// Reports store erasure and genome-file deletion separately so callers
+    /// can still purge derived local state (notifications, UserDefaults) once
+    /// the empty store is committed even if genome deletion fails.
+    func resetAllDataDetailed() -> ResetResult {
         _ = load()
         var empty = AppData.empty
         empty.genomeDataRemovedAt = nextGenomeRemovalMarker()
-        guard save(empty, replacementBackupReason: "reset") else { return false }
+        guard save(empty, replacementBackupReason: "reset") else {
+            return ResetResult(storeCleared: false, genomeDeleted: false)
+        }
         clearWidgetSnapshot()
-        return deleteGenomeFile()
+        let genomeDeleted = deleteGenomeFile()
+        return ResetResult(storeCleared: true, genomeDeleted: genomeDeleted)
     }
 
     /// Explicit recovery only. Do not let an ordinary save, reset, or
