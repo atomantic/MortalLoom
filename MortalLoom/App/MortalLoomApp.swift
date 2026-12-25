@@ -368,6 +368,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .dataStoreNeedsRecovery)) { _ in
             Task { await showSyncRecovery() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudIdentityDidReset)) { _ in
+            Task { await NotificationService.shared.clearGoalAndDeliveredNotifications() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
             guard waitingForCloud else { return }
             Task { await openDataStore() }
@@ -482,6 +485,9 @@ struct ContentView: View {
         showOnboarding = false
         localSession = nil
         recoveryReason = await DataStore.shared.currentRecoveryReason()
+        if recoveryReason == .accountChanged {
+            await NotificationService.shared.clearGoalAndDeliveredNotifications()
+        }
         hasVerifiedRecoveryCopy = await DataStore.shared.canRecoverLastKnownGood()
         canUseCurrentCloud = await DataStore.shared.canAcceptCurrentCloudForRecovery()
         startupScreen = .recovery

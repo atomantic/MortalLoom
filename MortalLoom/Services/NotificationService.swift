@@ -339,6 +339,23 @@ final class NotificationService {
         }
     }
 
+    /// Cancel all pending stagnation alerts (which embed verbatim goal and
+    /// pillar titles), reset the reconciliation cache, and remove all delivered
+    /// notifications from Notification Center. Called on Reset All Data and
+    /// iCloud account switches so deleted or prior-account titles do not linger.
+    func clearGoalAndDeliveredNotifications() async {
+        lastReconciledSet = []
+        let center = UNUserNotificationCenter.current()
+        let existing = await center.pendingNotificationRequests()
+        let stagnationIds = existing
+            .map(\.identifier)
+            .filter { $0.hasPrefix(Self.stagnationPrefix) }
+        if !stagnationIds.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: stagnationIds)
+        }
+        center.removeAllDeliveredNotifications()
+    }
+
     // MARK: Identifier helpers
 
     /// Stable per-signal identifier so reconciliation is idempotent.

@@ -1426,10 +1426,16 @@ struct SettingsView: View {
             NotificationCenter.default.post(name: .dataDidSync, object: nil)
             return
         }
+        await NotificationService.shared.clearGoalAndDeliveredNotifications()
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: WeeklyReview.lastDateKey)
+        defaults.removeObject(forKey: MonthlyRethink.lastDateKey)
+        defaults.removeObject(forKey: "lastExportEpoch")
+        defaults.removeObject(forKey: HabitsSection.dailyNudgeDismissedOnKey)
         exportDocument = nil
         importMessage = nil
         NotificationCenter.default.post(name: .dataDidSync, object: nil)
-        UserDefaults.standard.set(false, forKey: AppConstants.hasCompletedOnboardingKey)
+        defaults.set(false, forKey: AppConstants.hasCompletedOnboardingKey)
         NotificationCenter.default.post(name: .showOnboarding, object: nil)
     }
 }

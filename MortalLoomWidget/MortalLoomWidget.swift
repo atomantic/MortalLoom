@@ -37,7 +37,7 @@ struct WidgetSnapshot: Codable, Sendable {
         activeCount = try c.decode(Int.self, forKey: .activeCount)
         overdueCount = try c.decode(Int.self, forKey: .overdueCount)
         needsCheckInCount = try c.decode(Int.self, forKey: .needsCheckInCount)
-        healthScore = try c.decode(Double.self, forKey: .healthScore)
+        healthScore = try c.decodeIfPresent(Double.self, forKey: .healthScore) ?? 0
         updatedAt = try c.decode(Date.self, forKey: .updatedAt)
         apexTitle = try c.decodeIfPresent(String.self, forKey: .apexTitle)
         alignmentScore = try c.decodeIfPresent(Double.self, forKey: .alignmentScore)

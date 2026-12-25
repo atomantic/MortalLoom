@@ -52,9 +52,10 @@ actor DataStore {
     private let readGenomeData: @Sendable (URL) -> Data?
     private let renameGracePeriod: Duration
     private var missingSince: ContinuousClock.Instant?
-    // Writes the widget snapshot. Nil for fixture-backed stores unless a test
-    // injects a recorder.
+    // Writes or clears the widget snapshot. Nil for fixture-backed stores
+    // unless a test injects a recorder.
     private let widgetPublisher: (@Sendable (AppData) -> Void)?
+    private let widgetClearer: (@Sendable () -> Void)?
 
     enum CloudStatus: Sendable {
         case current, downloaded, notDownloaded, conflicted, uploading
@@ -64,7 +65,8 @@ actor DataStore {
          fixtureCloudStatus: (@Sendable () -> CloudStatus)? = nil,
          renameGracePeriod: Duration = .seconds(5),
          readGenomeData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) },
-         widgetPublisher: (@Sendable (AppData) -> Void)? = nil) {
+         widgetPublisher: (@Sendable (AppData) -> Void)? = nil,
+         widgetClearer: (@Sendable () -> Void)? = nil) {
         self.fixtureURLs = fixtureURLs
         self.renameGracePeriod = renameGracePeriod
         self.readGenomeData = readGenomeData
@@ -74,6 +76,13 @@ actor DataStore {
             self.widgetPublisher = Self.publishToWidget
         } else {
             self.widgetPublisher = nil
+        }
+        if let widgetClearer {
+            self.widgetClearer = widgetClearer
+        } else if fixtureURLs == nil {
+            self.widgetClearer = Self.clearWidget
+        } else {
+            self.widgetClearer = nil
         }
         self.fixtureCloudStatus = fixtureCloudStatus
         guard fixtureURLs == nil else { return }
@@ -91,9 +100,12 @@ actor DataStore {
     }
 
     /// Reset the cached iCloud container URL + reachability so the next access
-    /// re-resolves for the current iCloud identity.
-    private func invalidateICloudCaches() {
+    /// re-resolves for the current iCloud identity. Also purges in-memory data
+    /// and the App Group widget snapshot so the previous account's goals do
+    /// not linger after a mid-session sign-out or account switch.
+    func invalidateICloudCaches() {
         invalidateGenomeRead()
+        if !sampleDataMode { data = .empty }
         cachedUbiquityURL = nil
         missingSince = nil
         loaded = false
@@ -104,9 +116,12 @@ actor DataStore {
         lastPublishedCloudBytes = nil
         isICloudReachable = nil
         didWarnICloudUnavailable = false
+        clearWidgetSnapshot()
         // Notify only after clearing the old account's cached container.
-        Task { @MainActor in
-            NotificationCenter.default.post(name: .cloudIdentityDidReset, object: nil)
+        if fixtureURLs == nil {
+            Task { @MainActor in
+                NotificationCenter.default.post(name: .cloudIdentityDidReset, object: nil)
+            }
         }
     }
 
@@ -499,6 +514,10 @@ actor DataStore {
     private func blockWritesForRecovery(_ reason: RecoveryReason = .unreadable) {
         guard !needsRecovery else { return }
         if reason == .missingCloudFile { cloudWait = .missingFile }
+        if reason == .accountChanged {
+            data = .empty
+            clearWidgetSnapshot()
+        }
         recoveryReason = reason
         needsRecovery = true
         if fixtureURLs == nil {
@@ -627,15 +646,26 @@ actor DataStore {
         publishWidgetSnapshot()
     }
 
-    /// Rewrites the widget snapshot from in-memory data. Skipped in sample-data
-    /// mode, while recovery is pending, or before data has loaded.
+    /// Rewrites or clears the widget snapshot from in-memory data. Both
+    /// enqueue synchronously onto `WidgetBridge`'s serial queue in actor order
+    /// so an older write can never overwrite a later reset or clear. Skipped
+    /// in sample-data mode or while recovery is pending (for publishes).
     private static let publishToWidget: @Sendable (AppData) -> Void = { data in
-        Task.detached { WidgetBridge.update(data: data) }
+        WidgetBridge.update(data: data)
+    }
+
+    private static let clearWidget: @Sendable () -> Void = {
+        WidgetBridge.clear()
     }
 
     func publishWidgetSnapshot() {
         guard let widgetPublisher, !sampleDataMode, !needsRecovery else { return }
         widgetPublisher(data)
+    }
+
+    private func clearWidgetSnapshot() {
+        guard let widgetClearer, !sampleDataMode else { return }
+        widgetClearer()
     }
 
     func ensureLoaded(retry: Bool = false) -> Startup {
@@ -1689,6 +1719,7 @@ actor DataStore {
         var empty = AppData.empty
         empty.genomeDataRemovedAt = nextGenomeRemovalMarker()
         guard save(empty, replacementBackupReason: "reset") else { return false }
+        clearWidgetSnapshot()
         return deleteGenomeFile()
     }
 

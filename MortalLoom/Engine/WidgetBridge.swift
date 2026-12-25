@@ -6,6 +6,10 @@ private let widgetLogger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTracker"
 
 enum WidgetBridge: Sendable {
     static let appGroupID = "group.net.shadowpuppet.MeatSpaceTracker"
+    private static let ioQueue = DispatchQueue(
+        label: "net.shadowpuppet.MeatSpaceTracker.widget-bridge",
+        qos: .utility
+    )
 
     struct WidgetGoal: Codable, Sendable {
         let title: String
@@ -21,7 +25,6 @@ enum WidgetBridge: Sendable {
         let activeCount: Int
         let overdueCount: Int
         let needsCheckInCount: Int
-        let healthScore: Double
         let updatedAt: Date
         /// North Star goal title, if set. The widget uses this to frame
         /// the alignment score with the user's actual apex.
@@ -38,8 +41,7 @@ enum WidgetBridge: Sendable {
         let apexGoalId: UUID?
     }
 
-    static func update(data: AppData) {
-        #if os(iOS)
+    static func makeSnapshot(data: AppData, now: Date = Date()) -> Snapshot {
         let activeGoals = data.goals.filter { $0.status == .active }
 
         // Single-pass hierarchy walk — parent goals inherit credit from
@@ -79,30 +81,6 @@ enum WidgetBridge: Sendable {
             )
         }
 
-        // Compute health score if we have the data
-        var healthScore = 0.0
-        if let birthDate = data.profile.birthDate,
-           let result = DeathClockEngine.calculate(
-               birthDateStr: birthDate,
-               sex: data.profile.biologicalSex,
-               lifestyle: data.profile.lifestyle,
-               genome: data.genomeScanRecord,
-               locationProfile: data.profile.locationProfile,
-               socioeconomic: data.profile.socioeconomic,
-               healthMetrics: data.healthMetrics
-           ) {
-            let alcoholRisk = DeathClockEngine.alcoholRisk(
-                drinks: data.alcoholDrinks, sex: data.profile.biologicalSex
-            )
-            healthScore = DeathClockEngine.healthScore(
-                lifestyle: data.profile.lifestyle,
-                ageYears: result.ageYears,
-                latestEpigeneticTest: data.epigeneticTests.sorted(by: { $0.date > $1.date }).first,
-                alcoholRisk: alcoholRisk,
-                healthMetrics: data.healthMetrics
-            )
-        }
-
         let apex = data.goals.first { $0.goalType == .apex && $0.status == .active }
         let alignment: Double? = apex.flatMap {
             GoalEngine.alignmentScore(for: $0, in: data.goals, habits: data.habits)
@@ -113,22 +91,75 @@ enum WidgetBridge: Sendable {
         // repeatedly.
         let todaysPrompt = apex != nil ? ReflectionPrompts.nextPrompt(for: apex) : nil
 
-        let snapshot = Snapshot(
+        return Snapshot(
             goals: widgetGoals,
             activeCount: activeGoals.count,
             overdueCount: activeGoals.filter(\.isOverdue).count,
             needsCheckInCount: needsCheckInCount,
-            healthScore: healthScore,
-            updatedAt: Date(),
+            updatedAt: now,
             apexTitle: apex?.title,
             alignmentScore: alignment,
             todaysPrompt: todaysPrompt,
             apexGoalId: apex?.id
         )
+    }
 
-        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
-                .appendingPathComponent("widget-snapshot.json") else { return }
+    static func update(data: AppData) {
+        #if os(iOS)
+        ioQueue.async {
+            guard let url = snapshotURL() else { return }
+            writeSnapshot(data: data, to: url) {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+        #endif
+    }
 
+    static func clear() {
+        #if os(iOS)
+        ioQueue.async {
+            guard let url = snapshotURL() else { return }
+            removeSnapshot(at: url) {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+        #endif
+    }
+
+    static func enqueueUpdate(
+        data: AppData,
+        to url: URL,
+        reload: @escaping @Sendable () -> Void
+    ) {
+        ioQueue.async {
+            writeSnapshot(data: data, to: url, reload: reload)
+        }
+    }
+
+    static func enqueueClear(
+        at url: URL,
+        reload: @escaping @Sendable () -> Void
+    ) {
+        ioQueue.async {
+            removeSnapshot(at: url, reload: reload)
+        }
+    }
+
+    static func drainForTesting() {
+        ioQueue.sync {}
+    }
+
+    private static func snapshotURL() -> URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
+            .appendingPathComponent("widget-snapshot.json")
+    }
+
+    private static func writeSnapshot(
+        data: AppData,
+        to url: URL,
+        reload: () -> Void
+    ) {
+        let snapshot = makeSnapshot(data: data)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         guard let encoded = try? encoder.encode(snapshot) else {
@@ -138,11 +169,20 @@ enum WidgetBridge: Sendable {
         do {
             let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
             try encoded.write(to: url, options: writeOptions)
-            WidgetCenter.shared.reloadAllTimelines()
+            reload()
         } catch {
             widgetLogger.error("⚠️ WidgetBridge.update failed to write snapshot: \(error.localizedDescription, privacy: .private)")
         }
-        #endif
     }
 
+    private static func removeSnapshot(at url: URL, reload: () -> Void) {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // Already absent — still reload timelines below.
+        } catch {
+            widgetLogger.error("⚠️ WidgetBridge.clear failed to remove snapshot: \(error.localizedDescription, privacy: .private)")
+        }
+        reload()
+    }
 }

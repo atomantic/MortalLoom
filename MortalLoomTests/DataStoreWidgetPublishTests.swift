@@ -5,8 +5,11 @@ final class DataStoreWidgetPublishTests: XCTestCase {
     private final class Recorder: @unchecked Sendable {
         private let lock = NSLock()
         private var titles: [[String]] = []
+        private var clears = 0
         func record(_ d: AppData) { lock.lock(); titles.append(d.goals.map(\.title)); lock.unlock() }
+        func recordClear() { lock.lock(); clears += 1; lock.unlock() }
         var all: [[String]] { lock.lock(); defer { lock.unlock() }; return titles }
+        var clearCount: Int { lock.lock(); defer { lock.unlock() }; return clears }
     }
 
     private func makeDirectory() throws -> URL {
@@ -58,10 +61,145 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         let cloud = dir.appendingPathComponent("cloud.json")
         try Data("not json".utf8).write(to: cloud)
         let rec = Recorder()
-        let store = DataStore(fixtureURLs: (local, cloud), widgetPublisher: { rec.record($0) })
+        let store = DataStore(
+            fixtureURLs: (local, cloud),
+            widgetPublisher: { rec.record($0) },
+            widgetClearer: { rec.recordClear() }
+        )
         guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery") }
         await store.publishWidgetSnapshot()
         XCTAssertTrue(rec.all.isEmpty)
+        XCTAssertEqual(rec.clearCount, 0, "unreadable recovery must not clear the widget snapshot")
+    }
+
+    func testAccountChangedRecoveryClearsInMemoryDataAndWidgetSnapshot() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let accountACloud = dir.appendingPathComponent("accountA.json")
+        let accountBCloud = dir.appendingPathComponent("accountB.json")
+        try encoded("Account A Secret Goal").write(to: accountACloud)
+
+        // First session loads Account A and stamps local ownership in StoreSyncHistory.
+        let accountAStore = DataStore(fixtureURLs: (local, accountACloud))
+        guard case .ready(let loadedA) = await accountAStore.ensureLoaded() else {
+            return XCTFail("Expected Account A to load")
+        }
+        XCTAssertEqual(loadedA.goals.map(\.title), ["Account A Secret Goal"])
+
+        // Cold launch under Account B hits .accountChanged recovery and must clear
+        // in-memory data and purge the widget snapshot without publishing stale goals.
+        let rec = Recorder()
+        let accountBStore = DataStore(
+            fixtureURLs: (local, accountBCloud),
+            fixtureCloudStatus: { .notDownloaded },
+            widgetPublisher: { rec.record($0) },
+            widgetClearer: { rec.recordClear() }
+        )
+        guard case .needsRecovery = await accountBStore.ensureLoaded() else {
+            return XCTFail("Expected recovery on account switch")
+        }
+        let reason = await accountBStore.currentRecoveryReason()
+        XCTAssertEqual(reason, .accountChanged)
+        let inMemory = await accountBStore.getData()
+        XCTAssertTrue(inMemory.goals.isEmpty, "in-memory data must be cleared on account switch")
+        XCTAssertTrue(rec.all.isEmpty, "stale goals must not be published on account switch")
+        XCTAssertEqual(rec.clearCount, 1, "widget snapshot must be cleared on account switch")
+    }
+
+    func testInvalidateICloudCachesClearsInMemoryDataAndWidgetSnapshot() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        try encoded("Private Goal").write(to: cloud)
+
+        final class CloudState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: DataStore.CloudStatus = .current
+            var status: DataStore.CloudStatus {
+                get { lock.lock(); defer { lock.unlock() }; return value }
+                set { lock.lock(); value = newValue; lock.unlock() }
+            }
+        }
+        let cloudState = CloudState()
+        let rec = Recorder()
+        let store = DataStore(
+            fixtureURLs: (local, cloud),
+            fixtureCloudStatus: { cloudState.status },
+            widgetPublisher: { rec.record($0) },
+            widgetClearer: { rec.recordClear() }
+        )
+
+        guard case .ready(let initial) = await store.ensureLoaded() else {
+            return XCTFail("Expected ready")
+        }
+        XCTAssertEqual(initial.goals.map(\.title), ["Private Goal"])
+        XCTAssertEqual(rec.clearCount, 0)
+
+        // Simulate mid-session identity reset followed by an unverified cloud wait
+        // (remove local file so waiting cannot fall back to a verified local copy).
+        try FileManager.default.removeItem(at: local)
+        cloudState.status = .notDownloaded
+        await store.invalidateICloudCaches()
+
+        XCTAssertEqual(rec.clearCount, 1, "invalidateICloudCaches must clear the widget snapshot")
+        let afterReset = await store.getData()
+        XCTAssertTrue(afterReset.goals.isEmpty, "in-memory data must be cleared by invalidateICloudCaches")
+    }
+
+    func testResetAllDataClearsWidgetSnapshot() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        try encoded("Delete Me").write(to: cloud)
+
+        let rec = Recorder()
+        let store = DataStore(
+            fixtureURLs: (local, cloud),
+            widgetPublisher: { rec.record($0) },
+            widgetClearer: { rec.recordClear() }
+        )
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected ready") }
+        let resetOK = await store.resetAllData()
+        XCTAssertTrue(resetOK)
+        XCTAssertEqual(rec.clearCount, 1, "resetAllData must clear the widget snapshot")
+    }
+
+    func testWidgetBridgeSerializesUpdateAndClearAndOmitsHealthScore() throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("widget-snapshot.json")
+
+        var data = AppData.empty
+        data.profile.birthDate = "1985-06-15"
+        data.goals = [Goal(title: "Ship privacy fix")]
+
+        final class ReloadCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var events: [String] = []
+            func append(_ e: String) { lock.lock(); events.append(e); lock.unlock() }
+            var all: [String] { lock.lock(); defer { lock.unlock() }; return events }
+        }
+        let counter = ReloadCounter()
+
+        // First write and verify healthScore is omitted from the serialized JSON.
+        WidgetBridge.enqueueUpdate(data: data, to: url) { counter.append("update1") }
+        WidgetBridge.drainForTesting()
+        let raw = try Data(contentsOf: url)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        XCTAssertNil(json["healthScore"], "widget snapshot must not persist personal healthScore")
+
+        // Enqueue an update immediately followed by a clear: serial queue must
+        // execute them in submission order so clear wins and removes the file.
+        WidgetBridge.enqueueUpdate(data: data, to: url) { counter.append("update2") }
+        WidgetBridge.enqueueClear(at: url) { counter.append("clear") }
+        WidgetBridge.drainForTesting()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path),
+                       "clear enqueued after update must remove snapshot file")
+        XCTAssertEqual(counter.all, ["update1", "update2", "clear"])
     }
 
     func testFixtureStoreWithoutPublisherNeverPublishes() async throws {
