@@ -44,7 +44,7 @@ struct GenomeAction: Sendable, Identifiable {
 
     /// Returns `doctorTalkingPoint` with `[gene]` and `[medication]` placeholders
     /// interpolated from `finding` (falling back to rsid and `"a new medication"`
-    /// when metadata is missing).
+    /// when metadata is missing or no medication name can be identified).
     func resolvedTalkingPoint(for finding: PriorityFindingSource) -> String? {
         guard let template = doctorTalkingPoint else { return nil }
         let gene: String
@@ -53,11 +53,7 @@ struct GenomeAction: Sendable, Identifiable {
         case .clinvar(let hit):
             let trimmedGene = hit.entry.gene.trimmingCharacters(in: .whitespacesAndNewlines)
             gene = trimmedGene.isEmpty ? hit.rsid : trimmedGene
-            let joinedConditions = hit.entry.conditions
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .joined(separator: ", ")
-            medication = joinedConditions.isEmpty ? "a new medication" : joinedConditions
+            medication = Self.resolvedMedication(from: hit.entry.conditions)
         case .marker(let result):
             let trimmedGene = result.marker.gene.trimmingCharacters(in: .whitespacesAndNewlines)
             gene = trimmedGene.isEmpty ? result.marker.rsid : trimmedGene
@@ -69,6 +65,31 @@ struct GenomeAction: Sendable, Identifiable {
         return template
             .replacingOccurrences(of: "[gene]", with: gene)
             .replacingOccurrences(of: "[medication]", with: medication)
+    }
+
+    /// Extract medication names from ClinVar drug-response condition labels
+    /// (e.g. `"clopidogrel response"` -> `"clopidogrel"`), ignoring non-drug
+    /// condition labels and falling back to `"a new medication"`.
+    private static func resolvedMedication(from conditions: [String]) -> String {
+        let suffixes = [" response", " sensitivity", " hypersensitivity", " toxicity"]
+        let genericPrefixes: Set<String> = ["drug", "medication", "medications"]
+        var medications: [String] = []
+        for raw in conditions {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let lower = trimmed.lowercased()
+            for suffix in suffixes where lower.hasSuffix(suffix) {
+                let candidate = String(trimmed.dropLast(suffix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty,
+                   !genericPrefixes.contains(candidate.lowercased()),
+                   !medications.contains(candidate) {
+                    medications.append(candidate)
+                }
+                break
+            }
+        }
+        return medications.isEmpty ? "a new medication" : medications.joined(separator: ", ")
     }
 }
 

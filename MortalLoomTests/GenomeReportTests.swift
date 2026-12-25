@@ -107,7 +107,31 @@ final class GenomeReportTests: XCTestCase {
             XCTAssertFalse(point.contains("[gene]"))
             XCTAssertFalse(point.contains("[medication]"))
         }
-        XCTAssertTrue(points.contains { $0.contains("CYP2C19") && $0.contains("clopidogrel response") })
+        XCTAssertTrue(points.contains {
+            $0.contains("in CYP2C19.") && $0.contains("Before prescribing clopidogrel,")
+        })
+    }
+
+    func testResolvedTalkingPointIgnoresNonMedicationAdditionalConditions() {
+        let hit = ClinVarHit(
+            rsid: "rs4244285",
+            genotype: "A/A",
+            entry: ClinVarEntry(
+                gene: "CYP2C19",
+                severity: "drug_response",
+                conditions: ["clopidogrel response", "Acute coronary syndrome", "not provided"],
+                reviewStars: 3,
+                significance: "",
+                submissions: 1
+            )
+        )
+        let source = PriorityFindingSource.clinvar(hit)
+        let points = GenomePriorityEngine.actions(for: source)
+            .compactMap { $0.resolvedTalkingPoint(for: source) }
+
+        XCTAssertTrue(points.contains {
+            $0.contains("Before prescribing clopidogrel,") && !$0.contains("Acute coronary syndrome")
+        })
     }
 
     func testResolvedTalkingPointFallsBackWhenGeneAndConditionMissing() {
@@ -132,7 +156,9 @@ final class GenomeReportTests: XCTestCase {
             XCTAssertFalse(point.contains("[gene]"))
             XCTAssertFalse(point.contains("[medication]"))
         }
-        XCTAssertTrue(points.contains { $0.contains("rs9999999") && $0.contains("a new medication") })
+        XCTAssertTrue(points.contains {
+            $0.contains("in rs9999999.") && $0.contains("Before prescribing a new medication,")
+        })
     }
 
     func testPrevisitPreservesDistinctDrugResponseTalkingPoints() {
@@ -164,8 +190,8 @@ final class GenomeReportTests: XCTestCase {
             } ?? []
 
         XCTAssertEqual(points.count, 2)
-        XCTAssertTrue(points.contains { $0.contains("CYP2C19") && $0.contains("clopidogrel response") })
-        XCTAssertTrue(points.contains { $0.contains("SLCO1B1") && $0.contains("simvastatin response") })
+        XCTAssertTrue(points.contains { $0.contains("in CYP2C19.") && $0.contains("Before prescribing clopidogrel,") })
+        XCTAssertTrue(points.contains { $0.contains("in SLCO1B1.") && $0.contains("Before prescribing simvastatin,") })
         for point in points {
             XCTAssertFalse(point.contains("[gene]"))
             XCTAssertFalse(point.contains("[medication]"))
