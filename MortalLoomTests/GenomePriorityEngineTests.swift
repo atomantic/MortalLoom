@@ -95,6 +95,14 @@ final class GenomePriorityEngineTests: XCTestCase {
         XCTAssertEqual(GenomePriorityEngine.severityScore(for: .marker(markerResult(rsid: "rs1", status: .typical))), 0.0)
     }
 
+    func testSeverityScoreNeutralProtectiveMarkerIsZero() {
+        // Protective-polarity concern = "lacks the beneficial allele" (baseline), not a finding.
+        XCTAssertEqual(GenomePriorityEngine.severityScore(for: .marker(markerResult(rsid: "rs1", status: .concern, polarity: .protective))), 0.0)
+        XCTAssertEqual(GenomePriorityEngine.severityScore(for: .marker(markerResult(rsid: "rs1", status: .majorConcern, polarity: .protective))), 0.0)
+        // Beneficial protective markers still score.
+        XCTAssertEqual(GenomePriorityEngine.severityScore(for: .marker(markerResult(rsid: "rs1", status: .beneficial, polarity: .protective))), 0.2)
+    }
+
     func testSeverityScoreClinvar() {
         XCTAssertEqual(GenomePriorityEngine.severityScore(for: .clinvar(clinvarHit(rsid: "rs1", severity: "pathogenic"))), 1.0)
         XCTAssertEqual(GenomePriorityEngine.severityScore(for: .clinvar(clinvarHit(rsid: "rs1", severity: "risk_factor"))), 0.7)
@@ -339,6 +347,14 @@ final class GenomePriorityEngineTests: XCTestCase {
         XCTAssertEqual(PriorityFindingSource.marker(markerResult(rsid: "rs1", status: .notFound)).statusLabel, "Not Found")
     }
 
+    func testFindingStatusLabelNeutralProtectiveMarker() {
+        XCTAssertEqual(PriorityFindingSource.marker(markerResult(rsid: "rs1", status: .concern, polarity: .protective)).statusLabel, "No Benefit Variant")
+        XCTAssertEqual(PriorityFindingSource.marker(markerResult(rsid: "rs1", status: .majorConcern, polarity: .protective)).statusLabel, "No Benefit Variant")
+        XCTAssertEqual(PriorityFindingSource.marker(markerResult(rsid: "rs1", status: .beneficial, polarity: .protective)).statusLabel, "Beneficial")
+        // Risk-polarity concerns keep their original labels.
+        XCTAssertEqual(PriorityFindingSource.marker(markerResult(rsid: "rs1", status: .concern, polarity: .risk)).statusLabel, "Concern")
+    }
+
     func testFindingHashableEquality() {
         let s1 = PriorityFindingSource.marker(markerResult(rsid: "rs1", status: .concern))
         let s2 = PriorityFindingSource.marker(markerResult(rsid: "rs1", status: .majorConcern))
@@ -403,6 +419,37 @@ final class GenomePriorityEngineTests: XCTestCase {
         )
         // pathogenic + risk_factor + drug_response — protective + benign filtered out
         XCTAssertEqual(ranked.count, 3)
+    }
+
+    func testRankExcludesNeutralProtectiveConcerns() {
+        let scan = summary([
+            markerResult(rsid: "rs-p1", status: .concern, polarity: .protective),
+            markerResult(rsid: "rs-p2", status: .majorConcern, polarity: .protective)
+        ])
+        let ranked = GenomePriorityEngine.rank(
+            summary: scan, clinvarHits: [], library: [], states: [:], lifestyle: nil
+        )
+        XCTAssertTrue(ranked.isEmpty)
+    }
+
+    func testRankIncludesProtectiveBeneficialWhenActionExists() {
+        let scan = summary([markerResult(rsid: "rs-p", status: .beneficial, polarity: .protective)])
+        let lib = [libraryAction(id: "a1", rsid: "rs-p")]
+        let ranked = GenomePriorityEngine.rank(
+            summary: scan, clinvarHits: [], library: lib, states: [:], lifestyle: nil
+        )
+        XCTAssertEqual(ranked.map(\.id), ["rs-p"])
+    }
+
+    func testRankKeepsRiskConcernWhileExcludingNeutralProtective() {
+        let scan = summary([
+            markerResult(rsid: "rs-protective", status: .majorConcern, polarity: .protective),
+            markerResult(rsid: "rs-risk", status: .concern, polarity: .risk)
+        ])
+        let ranked = GenomePriorityEngine.rank(
+            summary: scan, clinvarHits: [], library: [], states: [:], lifestyle: nil
+        )
+        XCTAssertEqual(ranked.map(\.id), ["rs-risk"])
     }
 
     func testRankCapsAtMaxPriorities() {

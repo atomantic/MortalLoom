@@ -250,7 +250,7 @@ final class GenomeViewModel {
             lifestyle: lifestyle
         )
         var total = 0
-        for r in filteredSummary.markerResults where r.status != .notFound && r.status != .typical {
+        for r in filteredSummary.markerResults where r.status != .notFound && r.status != .typical && !r.isNeutralProtective {
             total += 1
         }
         if let a = summary.apoeResult, a.status != .typical { total += 1 }
