@@ -50,11 +50,15 @@ final class PDFExportStagingTests: XCTestCase {
         }
     }
 
-    func testStageReplacesStaleExports() throws {
-        let stale = try XCTUnwrap(PDFExportStaging.stage(payload, filename: "old.pdf", in: directory))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: stale.path))
-        _ = PDFExportStaging.stage(payload, filename: "new.pdf", in: directory)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+    func testStagingKeepsEarlierExportsReadable() throws {
+        let first = try XCTUnwrap(PDFExportStaging.stage(payload, filename: "first.pdf", in: directory))
+        let second = try XCTUnwrap(PDFExportStaging.stage(payload, filename: "second.pdf", in: directory))
+        XCTAssertEqual(try Data(contentsOf: first), payload)
+        XCTAssertEqual(try Data(contentsOf: second), payload)
+
+        PDFExportStaging.discard(second)
+        XCTAssertEqual(try Data(contentsOf: first), payload)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
     }
 
     func testSameFilenameExportsGetDistinctSessionPaths() throws {
@@ -66,8 +70,7 @@ final class PDFExportStagingTests: XCTestCase {
 
     func testDiscardRemovesOnlyItsOwnSession() throws {
         let url = try XCTUnwrap(PDFExportStaging.stage(payload, filename: "Mine.pdf", in: directory))
-        // Stand-in for another live session; created after staging because
-        // `stage` purges the whole staging directory before it writes.
+        // Stand-in for another live session.
         let kept = directory.appendingPathComponent("kept-session", isDirectory: true)
         try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
         try payload.write(to: kept.appendingPathComponent("Other.pdf"))

@@ -40,12 +40,13 @@ enum PDFExportStaging {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    /// Purges stale exports, then writes `data` into a fresh per-export session
-    /// subdirectory under a sanitized name. Each session has its own directory so
-    /// two exports with the same filename never share a path. Returns the staged
-    /// URL, or nil if the write failed.
+    /// Writes `data` into a fresh per-export session subdirectory under a
+    /// sanitized name. Each session has its own directory so two exports with
+    /// the same filename never share a path, and staging never touches another
+    /// session that may still be shared or printing. Stale sessions are removed
+    /// by `purgeStale` at launch and by `discard` on completion. Returns the
+    /// staged URL, or nil if the write failed.
     static func stage(_ data: Data, filename: String, in directory: URL = defaultDirectory) -> URL? {
-        purgeStale(in: directory)
         let session = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
         let url = session.appendingPathComponent(safeFilename(filename))
