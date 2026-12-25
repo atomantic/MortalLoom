@@ -766,6 +766,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
         let syncedAt = "2026-12-25T21:00:00Z"
 
         actor ProbeCoordinator {
+            var cleanedUp = false
             var probeCount = 0
             var autoProbeFinished = false
             var autoProbeFinishedContinuation: CheckedContinuation<Bool, Never>?
@@ -775,6 +776,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
             var scanStartedContinuation: CheckedContinuation<Bool, Never>?
 
             func nextProbe() async -> String? {
+                if cleanedUp { return nil }
                 probeCount += 1
                 if probeCount == 1 {
                     autoProbeFinished = true
@@ -784,9 +786,13 @@ final class OverviewGenomePriorityTests: XCTestCase {
                 }
                 if probeCount == 2 {
                     return await withCheckedContinuation { continuation in
-                        staleProbeContinuation = continuation
-                        staleProbeRegisteredContinuation?.resume(returning: true)
-                        staleProbeRegisteredContinuation = nil
+                        if cleanedUp {
+                            continuation.resume(returning: nil)
+                        } else {
+                            staleProbeContinuation = continuation
+                            staleProbeRegisteredContinuation?.resume(returning: true)
+                            staleProbeRegisteredContinuation = nil
+                        }
                     }
                 }
                 return "2026-12-25T21:00:00Z"
@@ -796,7 +802,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
                 if autoProbeFinished { return true }
                 let timeoutTask = Task {
                     try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
-                    await self.timeoutAutoProbeWait()
+                    self.timeoutAutoProbeWait()
                 }
                 defer { timeoutTask.cancel() }
                 return await withCheckedContinuation { continuation in
@@ -817,7 +823,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
                 if staleProbeContinuation != nil { return true }
                 let timeoutTask = Task {
                     try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
-                    await self.timeoutStaleProbeWait()
+                    self.timeoutStaleProbeWait()
                 }
                 defer { timeoutTask.cancel() }
                 return await withCheckedContinuation { continuation in
@@ -840,10 +846,15 @@ final class OverviewGenomePriorityTests: XCTestCase {
             }
 
             func runScan() async -> OverviewViewModel.GenomeScanResult? {
+                if cleanedUp { return nil }
                 scanStartedContinuation?.resume(returning: true)
                 scanStartedContinuation = nil
                 return await withCheckedContinuation { continuation in
-                    scanContinuation = continuation
+                    if cleanedUp {
+                        continuation.resume(returning: nil)
+                    } else {
+                        scanContinuation = continuation
+                    }
                 }
             }
 
@@ -851,7 +862,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
                 if scanContinuation != nil { return true }
                 let timeoutTask = Task {
                     try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
-                    await self.timeoutScanWait()
+                    self.timeoutScanWait()
                 }
                 defer { timeoutTask.cancel() }
                 return await withCheckedContinuation { continuation in
@@ -874,6 +885,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
             }
 
             func releasePendingContinuations() {
+                cleanedUp = true
                 autoProbeFinishedContinuation?.resume(returning: false)
                 autoProbeFinishedContinuation = nil
                 staleProbeRegisteredContinuation?.resume(returning: false)

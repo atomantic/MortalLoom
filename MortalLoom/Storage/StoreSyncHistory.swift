@@ -31,8 +31,8 @@ struct StoreSyncHistory {
         if !fm.fileExists(atPath: destination.path) {
             let bytes = try Data(contentsOf: legacyOwner)
             try bytes.write(to: destination, options: [.atomic, .completeFileProtection])
-            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
         }
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
         try fm.removeItemIfPresent(at: legacyOwner)
     }
 

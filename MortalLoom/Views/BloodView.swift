@@ -659,6 +659,7 @@ private struct BloodTestFormView: View {
 
     @State private var testDate: Date
     @State private var hasUnparsedOriginalDate: Bool
+    @State private var showReplacementDatePicker = false
     @State private var markerValues: [String: String]
     @State private var selectedCategory = 0
     @State private var isSaving = false
@@ -724,15 +725,38 @@ private struct BloodTestFormView: View {
                             .foregroundColor(.textPrimary)
                         Spacer()
                         if hasUnparsedOriginalDate, let originalDate = existingTest?.date {
-                            HStack(spacing: 8) {
-                                Text(originalDate.isEmpty ? "Unrecognized date" : originalDate)
-                                    .font(.subheadline)
-                                    .foregroundColor(.textSecondary)
-                                Button("Change Date") {
-                                    hasUnparsedOriginalDate = false
+                            if showReplacementDatePicker {
+                                HStack(spacing: 8) {
+                                    DatePicker("", selection: $testDate, displayedComponents: .date)
+                                        .datePickerStyle(.compact)
+                                        .labelsHidden()
+                                        .onChange(of: testDate) { _, _ in
+                                            hasUnparsedOriginalDate = false
+                                            showReplacementDatePicker = false
+                                        }
+                                    Button("Use Date") {
+                                        hasUnparsedOriginalDate = false
+                                        showReplacementDatePicker = false
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .buttonStyle(.borderedProminent)
+                                    Button("Keep Original") {
+                                        showReplacementDatePicker = false
+                                    }
+                                    .font(.caption)
+                                    .buttonStyle(.bordered)
                                 }
-                                .font(.caption.weight(.medium))
-                                .buttonStyle(.bordered)
+                            } else {
+                                HStack(spacing: 8) {
+                                    Text(originalDate.isEmpty ? "Unrecognized date" : originalDate)
+                                        .font(.subheadline)
+                                        .foregroundColor(.textSecondary)
+                                    Button("Change Date") {
+                                        showReplacementDatePicker = true
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .buttonStyle(.bordered)
+                                }
                             }
                         } else {
                             DatePicker("", selection: $testDate, displayedComponents: .date)
