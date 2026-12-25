@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// `GenomeViewModel` (extracted in issue #24).
 struct GenomeView: View {
     @State private var vm = GenomeViewModel()
-    @State private var activeTab: GenomeTab = .bioAge
+    @AppStorage(GenomeTab.selectedKey) private var activeTab: GenomeTab = .bioAge
     @State private var showingAddTest = false
     @State private var showingFileImporter = false
     @State private var containerWidth: CGFloat = Layout.defaultContainerWidth
@@ -54,13 +54,20 @@ struct GenomeView: View {
             )
         }
         .modifier(GenomeVisitModePresenter(isPresented: $vm.showingVisitMode, vm: vm))
-        .task { await vm.load() }
+        .task {
+            if let key = GenomeViewModel.consumePendingDeepLinkFindingKey() {
+                activeTab = .genome
+                vm.requestFinding(forKey: key)
+            }
+            await vm.load()
+        }
         .onDisappear { vm.cancelScans() }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
             Task { await vm.load() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openGenomeFinding)) { notif in
             guard let key = notif.object as? String else { return }
+            _ = GenomeViewModel.consumePendingDeepLinkFindingKey(matching: key)
             // Switch to the Genome tab so the sheet/pane has a host.
             activeTab = .genome
             vm.requestFinding(forKey: key)

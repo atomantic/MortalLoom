@@ -92,6 +92,18 @@ final class GenomeViewModel {
     var pendingGoalTemplate: GoalTemplate?
     private(set) var pendingGoalEvidence: GeneticEvidence?
 
+    /// Finding key queued before `GenomeView` mounts (e.g. tapping a DNA
+    /// recommendation on `OverviewView` which switches to `.genome`). Consumed
+    /// once by `GenomeView` on mount or when `.openGenomeFinding` is received.
+    static var pendingDeepLinkFindingKey: String?
+
+    static func consumePendingDeepLinkFindingKey(matching key: String? = nil) -> String? {
+        guard let pending = pendingDeepLinkFindingKey else { return nil }
+        if let key, pending != key { return nil }
+        pendingDeepLinkFindingKey = nil
+        return pending
+    }
+
     /// rsid / findingKey requested via `.openGenomeFinding` (banner tap-back
     /// from a Habit/Goal edit sheet) before this view's scan data loaded.
     /// Resolved at the end of `load()`/scan completion so a cold-launch
@@ -232,15 +244,10 @@ final class GenomeViewModel {
         // Apply the same sex filter the category browse uses, so priorities
         // never surface findings that don't apply (e.g. breast/ovarian on a
         // male profile).
-        let hiddenCategories = sexFilter.hiddenMarkerCategories
-        let hiddenThemes = sexFilter.hiddenClinVarThemes
-        let filteredSummary = GenomeScanSummary(
-            markerResults: summary.markerResults.filter { !hiddenCategories.contains($0.marker.category) },
-            apoeResult: summary.apoeResult,
-            scannedAt: summary.scannedAt,
-            statusCounts: summary.statusCounts
+        let (filteredSummary, filteredClinvar) = sexFilter.filter(
+            summary: summary,
+            clinvarHits: clinvarHits
         )
-        let filteredClinvar = clinvarHits.filter { !hiddenThemes.contains(GenomeEngine.classifyTheme($0)) }
 
         topPriorities = GenomePriorityEngine.rank(
             summary: filteredSummary,

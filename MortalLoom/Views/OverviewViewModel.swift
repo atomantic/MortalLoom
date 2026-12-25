@@ -67,9 +67,88 @@ final class OverviewViewModel {
     private(set) var cachedReflectionStreak: Int = 0
     private(set) var cachedApexAlignment: Double?
 
-    /// Guards against re-running the genome scan on every recalculate(); only
-    /// resets when the underlying scan record changes (or the user clears it).
+    private struct GenomeScanCacheKey: Equatable {
+        let scannedAt: Date
+        let clinvarSyncedAt: String?
+    }
+
+    /// Cached raw scan output, keyed by `lastScannedAt` and `lastClinVarSyncedAt`,
+    /// so heavy genome-file parsing and ClinVar indexing only run when the
+    /// underlying scan record or ClinVar index actually changes. Ranking runs
+    /// cheaply in-memory on every `recalculate()` with the latest action states,
+    /// lifestyle, and biological-sex filter.
+    private var cachedScanSummary: GenomeScanSummary?
+    private var cachedClinVarHits: [ClinVarHit] = []
     private var lastScannedAt: Date?
+    private var lastClinVarSyncedAt: String?
+    private var inFlightGenomeScanKey: GenomeScanCacheKey?
+    private var genomeLoadTask: Task<Void, Never>?
+    private var genomeLoadGeneration: UInt64 = 0
+    private var genomeProbeGeneration: UInt64 = 0
+
+    typealias GenomeScanResult = (
+        summary: GenomeScanSummary,
+        clinvarHits: [ClinVarHit],
+        clinvarSyncedAt: String?
+    )
+    typealias ClinVarStatusLoader = @Sendable () async -> String?
+    typealias GenomeScanLoader = @Sendable (GenomeScanSummary?, String?) async -> GenomeScanResult?
+
+    private let loadClinVarSyncedAt: ClinVarStatusLoader
+    private let runGenomeScan: GenomeScanLoader
+
+    init(
+        loadClinVarSyncedAt: @escaping ClinVarStatusLoader = OverviewViewModel.defaultLoadClinVarSyncedAt,
+        runGenomeScan: @escaping GenomeScanLoader = OverviewViewModel.defaultRunGenomeScan
+    ) {
+        self.loadClinVarSyncedAt = loadClinVarSyncedAt
+        self.runGenomeScan = runGenomeScan
+    }
+
+    private static let defaultLoadClinVarSyncedAt: ClinVarStatusLoader = {
+        await Task.detached(priority: .utility) {
+            ClinVarService.getStatus().syncedAt
+        }.value
+    }
+
+    private static let defaultRunGenomeScan: GenomeScanLoader = { existingSummary, currentClinVarSyncedAt in
+        guard let rawContent = await DataStore.shared.loadGenomeFile() else { return nil }
+        guard !Task.isCancelled else { return nil }
+
+        let worker = Task.detached(priority: .utility) { () -> GenomeScanResult? in
+            let parsed = GenomeParser.parse(rawContent)
+            guard !parsed.variants.isEmpty, !Task.isCancelled else { return nil }
+            let summary = existingSummary ?? GenomeEngine.fullScan(
+                variants: parsed.variants,
+                markers: GenomeEngine.allCuratedMarkers
+            )
+            guard !Task.isCancelled else { return nil }
+            let clinvarHits: [ClinVarHit]
+            let committedClinVarSyncedAt: String?
+            if let expectedSyncedAt = currentClinVarSyncedAt {
+                if let index = ClinVarService.loadIndex() {
+                    clinvarHits = GenomeEngine.scanClinVar(variants: parsed.variants, index: index)
+                    committedClinVarSyncedAt = expectedSyncedAt
+                } else {
+                    // Index temporarily unavailable — cache the curated summary,
+                    // but leave lastClinVarSyncedAt unset so the next refresh retries.
+                    clinvarHits = []
+                    committedClinVarSyncedAt = nil
+                }
+            } else {
+                clinvarHits = []
+                committedClinVarSyncedAt = nil
+            }
+            guard !Task.isCancelled else { return nil }
+            return (summary, clinvarHits, committedClinVarSyncedAt)
+        }
+
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
 
     // MARK: - Derived convenience
 
@@ -91,6 +170,10 @@ final class OverviewViewModel {
     /// sync/profile-change handlers call.
     func load() async {
         let loaded = await DataStore.shared.getData()
+        apply(data: loaded)
+    }
+
+    func apply(data loaded: AppData) {
         data = loaded
         sortedBloodTests = loaded.bloodTests.sorted(by: { $0.date > $1.date })
         sortedEpigeneticTests = loaded.epigeneticTests.sorted(by: { $0.date > $1.date })
@@ -125,15 +208,36 @@ final class OverviewViewModel {
             stageBreakdown: sleepStages
         )
         cachedAlcoholRisk = DeathClockEngine.alcoholRisk(drinks: data.alcoholDrinks, sex: data.profile.biologicalSex)
-        cachedRecommendations = RecommendationEngine.generate(
-            lifestyle: data.profile.lifestyle,
-            alcoholRisk: cachedAlcoholRisk,
-            hasGenomeData: data.genomeScanRecord != nil,
-            hasEpigeneticData: !data.epigeneticTests.isEmpty,
-            hasBloodTests: !data.bloodTests.isEmpty,
-            genomePriorities: cachedGenomePriorities
-        )
-        Task { await loadGenomePrioritiesIfNeeded() }
+        if let record = data.genomeScanRecord {
+            if let summary = cachedScanSummary, lastScannedAt == record.scannedAt {
+                cachedGenomePriorities = Self.rankGenomePriorities(
+                    summary: summary,
+                    clinvarHits: cachedClinVarHits,
+                    biologicalSex: data.profile.biologicalSex,
+                    actionStates: data.genomeActionStates,
+                    lifestyle: data.profile.lifestyle
+                )
+            } else if lastScannedAt != record.scannedAt {
+                if inFlightGenomeScanKey?.scannedAt != record.scannedAt {
+                    cancelInFlightGenomeLoad()
+                }
+                cachedScanSummary = nil
+                cachedClinVarHits = []
+                cachedGenomePriorities = []
+            }
+        } else {
+            genomeProbeGeneration &+= 1
+            cancelInFlightGenomeLoad()
+            cachedScanSummary = nil
+            cachedClinVarHits = []
+            cachedGenomePriorities = []
+            lastScannedAt = nil
+            lastClinVarSyncedAt = nil
+        }
+        replayLifestyleRecs()
+        if data.genomeScanRecord != nil {
+            Task { await loadGenomeInputsIfNeeded() }
+        }
         let now = Date()
         cachedStagnationSignals = StagnationEngine.signals(
             goals: data.goals,
@@ -182,51 +286,144 @@ final class OverviewViewModel {
         cachedLevPoints = levTrajectory(currentYear: currentYear, levYear: levYear, levDeathYear: levDeathYear, currentHealth: cachedHealthScore, normalPoints: cachedNormalPoints)
     }
 
-    /// Refresh the cached genome priorities by reading the persisted genome
-    /// file and re-running the curated marker scan + ClinVar match (when an
-    /// index is already on disk). Skips entirely when the user has no scan
-    /// record. Once finished, replays the recommendation engine so DNA-derived
-    /// recs surface alongside the lifestyle ones.
-    private func loadGenomePrioritiesIfNeeded() async {
-        guard let record = data.genomeScanRecord else {
-            // User cleared their genome data — drop any stale priorities.
-            if !cachedGenomePriorities.isEmpty {
-                cachedGenomePriorities = []
-                replayLifestyleRecs()
+    /// Pure priority ranking with biological-sex filtering matching
+    /// `GenomeViewModel.recomputePriorities()`.
+    static func rankGenomePriorities(
+        summary: GenomeScanSummary,
+        clinvarHits: [ClinVarHit],
+        biologicalSex: BiologicalSex?,
+        actionStates: [String: GenomeActionState],
+        lifestyle: LifestyleData
+    ) -> [PriorityFinding] {
+        let (filteredSummary, filteredClinvar) = SexFilter(biologicalSex: biologicalSex)
+            .filter(summary: summary, clinvarHits: clinvarHits)
+        return GenomePriorityEngine.rank(
+            summary: filteredSummary,
+            clinvarHits: filteredClinvar,
+            library: GenomeActionLibrary.all,
+            states: actionStates,
+            lifestyle: lifestyle
+        )
+    }
+
+    /// Commit parsed genome scan output into the cache and re-rank priorities
+    /// + recommendations against the latest `data`.
+    func applyGenomeScan(
+        summary: GenomeScanSummary,
+        clinvarHits: [ClinVarHit],
+        scannedAt: Date,
+        clinvarSyncedAt: String?
+    ) {
+        cachedScanSummary = summary
+        cachedClinVarHits = clinvarHits
+        lastScannedAt = scannedAt
+        lastClinVarSyncedAt = clinvarSyncedAt
+        recomputeGenomeRecommendations()
+    }
+
+    private func cancelInFlightGenomeLoad() {
+        genomeLoadGeneration &+= 1
+        genomeLoadTask?.cancel()
+        genomeLoadTask = nil
+        inFlightGenomeScanKey = nil
+    }
+
+    /// Refresh the cached raw genome scan summary and ClinVar hits when the
+    /// persisted genome scan record or on-disk ClinVar index has changed.
+    /// Heavy parsing/indexing runs off the main actor; once landed, priorities
+    /// are re-ranked against the latest action states, lifestyle, and
+    /// biological sex.
+    func loadGenomeInputsIfNeeded() async {
+        guard let record = data.genomeScanRecord else { return }
+
+        genomeProbeGeneration &+= 1
+        let probeGeneration = genomeProbeGeneration
+
+        let currentClinVarSyncedAt = await loadClinVarSyncedAt()
+
+        // Discard superseded status probes so an older probe resuming late
+        // cannot cancel or override a newer refresh's scan.
+        guard probeGeneration == genomeProbeGeneration,
+              data.genomeScanRecord?.scannedAt == record.scannedAt else { return }
+
+        let cacheKey = GenomeScanCacheKey(scannedAt: record.scannedAt, clinvarSyncedAt: currentClinVarSyncedAt)
+
+        // If an in-flight scan was started for a different input key (e.g. a
+        // ClinVar index that has since been deleted or re-synced), invalidate
+        // it even if our committed cache already matches `cacheKey`, so the
+        // superseded scan cannot commit stale hits.
+        if let inFlightKey = inFlightGenomeScanKey, inFlightKey != cacheKey {
+            cancelInFlightGenomeLoad()
+        }
+
+        let needsFullScan = cachedScanSummary == nil || lastScannedAt != record.scannedAt
+        let needsClinVarScan = lastClinVarSyncedAt != currentClinVarSyncedAt
+        guard needsFullScan || needsClinVarScan else { return }
+
+        if inFlightGenomeScanKey == cacheKey { return }
+
+        cancelInFlightGenomeLoad()
+        inFlightGenomeScanKey = cacheKey
+        let generation = genomeLoadGeneration
+
+        let existingSummary = needsFullScan ? nil : cachedScanSummary
+        let scanRunner = runGenomeScan
+        let loadTask = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.genomeLoadGeneration == generation {
+                    self.inFlightGenomeScanKey = nil
+                    self.genomeLoadTask = nil
+                }
             }
-            lastScannedAt = nil
+
+            // ClinVar was deleted while we already have the curated scan summary:
+            // clear ClinVar hits without re-reading the genome file.
+            if let existingSummary, currentClinVarSyncedAt == nil {
+                guard !Task.isCancelled,
+                      self.genomeLoadGeneration == generation,
+                      self.data.genomeScanRecord?.scannedAt == record.scannedAt else { return }
+                self.applyGenomeScan(
+                    summary: existingSummary,
+                    clinvarHits: [],
+                    scannedAt: record.scannedAt,
+                    clinvarSyncedAt: nil
+                )
+                return
+            }
+
+            let result = await scanRunner(existingSummary, currentClinVarSyncedAt)
+
+            guard !Task.isCancelled,
+                  self.genomeLoadGeneration == generation,
+                  let result,
+                  self.data.genomeScanRecord?.scannedAt == record.scannedAt else { return }
+
+            self.applyGenomeScan(
+                summary: result.summary,
+                clinvarHits: result.clinvarHits,
+                scannedAt: record.scannedAt,
+                clinvarSyncedAt: result.clinvarSyncedAt
+            )
+        }
+        genomeLoadTask = loadTask
+    }
+
+    /// Re-rank cached scan inputs against the latest action states, lifestyle,
+    /// and biological sex, then replay `RecommendationEngine.generate`.
+    private func recomputeGenomeRecommendations() {
+        guard let summary = cachedScanSummary else {
+            cachedGenomePriorities = []
+            replayLifestyleRecs()
             return
         }
-        // Skip the scan if we already have priorities for this exact record.
-        // The scan record updates only when the user re-runs the marker scan,
-        // so a matching `scannedAt` means our cache is current.
-        if lastScannedAt == record.scannedAt, !cachedGenomePriorities.isEmpty { return }
-
-        guard let rawContent = await DataStore.shared.loadGenomeFile() else { return }
-        let actionStates = data.genomeActionStates
-        let lifestyle = data.profile.lifestyle
-        let priorities: [PriorityFinding] = await Task.detached(priority: .utility) {
-            let parsed = GenomeParser.parse(rawContent)
-            guard !parsed.variants.isEmpty else { return [] }
-            let summary = GenomeEngine.fullScan(
-                variants: parsed.variants,
-                markers: GenomeEngine.allCuratedMarkers
-            )
-            let clinvarHits: [ClinVarHit] = {
-                guard let index = ClinVarService.loadIndex() else { return [] }
-                return GenomeEngine.scanClinVar(variants: parsed.variants, index: index)
-            }()
-            return GenomePriorityEngine.rank(
-                summary: summary,
-                clinvarHits: clinvarHits,
-                library: GenomeActionLibrary.all,
-                states: actionStates,
-                lifestyle: lifestyle
-            )
-        }.value
-
-        cachedGenomePriorities = priorities
-        lastScannedAt = record.scannedAt
+        cachedGenomePriorities = Self.rankGenomePriorities(
+            summary: summary,
+            clinvarHits: cachedClinVarHits,
+            biologicalSex: data.profile.biologicalSex,
+            actionStates: data.genomeActionStates,
+            lifestyle: data.profile.lifestyle
+        )
         replayLifestyleRecs()
     }
 
