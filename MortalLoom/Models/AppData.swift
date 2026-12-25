@@ -82,20 +82,39 @@ struct AppData: Codable, Sendable {
     /// Whether a stored profile or tracking history is present for startup or recovery.
     var hasUserData: Bool {
         profile.birthDate != nil
-        || !alcoholDrinks.isEmpty
-        || !nicotineEntries.isEmpty
-        || !saunaSessions.isEmpty
-        || !bloodTests.isEmpty
-        || !bloodDonations.isEmpty
-        || !eyeExams.isEmpty
-        || !epigeneticTests.isEmpty
-        || !bodyEntries.isEmpty
-        || !healthMetrics.isEmpty
-        || !goals.isEmpty
-        || !habits.isEmpty
         || genomeScanRecord != nil
-        || !genomeActionStates.isEmpty
-        || !genomeVisitNotes.isEmpty
+        || trackedCollectionCounts.contains { $0 > 0 }
+    }
+
+    /// Counts of tracked records used to detect unexpected data loss.
+    var trackedCollectionCounts: [Int] {
+        [goals.count, habits.count, bodyEntries.count, healthMetrics.count,
+         alcoholDrinks.count, nicotineEntries.count, bloodTests.count,
+         bloodDonations.count, saunaSessions.count, eyeExams.count,
+         epigeneticTests.count, genomeVisitNotes.count, genomeActionStates.count]
+    }
+
+    /// Merge incoming samples by day, retaining the stored sample's ID.
+    mutating func upsertHealthMetrics(_ entries: [HealthMetricEntry]) -> Bool {
+        guard !entries.isEmpty else { return false }
+        var indexByDate: [String: Int] = [:]
+        for (index, entry) in healthMetrics.enumerated() {
+            indexByDate[entry.date] = index
+        }
+
+        var changed = false
+        for entry in entries {
+            if let index = indexByDate[entry.date] {
+                let previous = healthMetrics[index]
+                healthMetrics[index].mergeFields(from: entry)
+                if healthMetrics[index] != previous { changed = true }
+            } else {
+                indexByDate[entry.date] = healthMetrics.count
+                healthMetrics.append(entry)
+                changed = true
+            }
+        }
+        return changed
     }
 
     // Calendar and check-in screens use these IDs as unique dictionary keys.

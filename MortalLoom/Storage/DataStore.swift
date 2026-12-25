@@ -1337,13 +1337,6 @@ actor DataStore {
     }
 
     @discardableResult
-    func updateProfile(_ profile: HealthProfile) -> Bool {
-        var d = load()
-        d.profile = profile
-        return save(d)
-    }
-
-    @discardableResult
     func updateCountdownMode(_ mode: CountdownMode) -> Bool {
         var d = load()
         d.profile.countdownMode = mode
@@ -1554,18 +1547,7 @@ actor DataStore {
     func upsertHealthMetrics(_ entries: [HealthMetricEntry]) -> Bool {
         guard !entries.isEmpty else { return true }
         var d = load()
-        var byDate: [String: Int] = [:]
-        for (idx, m) in d.healthMetrics.enumerated() {
-            byDate[m.date] = idx
-        }
-        for entry in entries {
-            if let idx = byDate[entry.date] {
-                d.healthMetrics[idx].mergeFields(from: entry)
-            } else {
-                byDate[entry.date] = d.healthMetrics.count
-                d.healthMetrics.append(entry)
-            }
-        }
+        _ = d.upsertHealthMetrics(entries)
         return save(d)
     }
 
@@ -1624,6 +1606,14 @@ actor DataStore {
     func removeGoal(id: UUID) -> Bool {
         var d = load()
         d.goals.removeAll { $0.id == id }
+        for (key, var state) in d.genomeActionStates where state.linkedGoalId == id {
+            state.linkedGoalId = nil
+            if state.status == .inProgress && state.linkedHabitId == nil {
+                state.status = .pending
+                state.updatedAt = DateFormatting.todayString()
+            }
+            d.genomeActionStates[key] = state
+        }
         return save(d)
     }
 
@@ -1645,6 +1635,14 @@ actor DataStore {
     func removeHabit(id: UUID) -> Bool {
         var d = load()
         d.habits.removeAll { $0.id == id }
+        for (key, var state) in d.genomeActionStates where state.linkedHabitId == id {
+            state.linkedHabitId = nil
+            if state.status == .inProgress && state.linkedGoalId == nil {
+                state.status = .pending
+                state.updatedAt = DateFormatting.todayString()
+            }
+            d.genomeActionStates[key] = state
+        }
         return save(d)
     }
 
@@ -1740,22 +1738,23 @@ actor DataStore {
     /// note — are the source of truth for what was discussed, and a deliberately
     /// unchecked (pending) action must not be auto-completed.
     @discardableResult
-    func addVisitNote(_ note: VisitNote, autoDiscussPending: Bool = true) -> Bool {
+    func addVisitNote(
+        _ note: VisitNote, actionIds: [String] = [], autoDiscussPending: Bool = true
+    ) -> Bool {
         var d = load()
         d.genomeVisitNotes.append(note)
         if autoDiscussPending {
             let prefix = "\(note.findingKey):"
             let sentinelKey = GenomeActionState.sentinelKey(for: note.findingKey)
-            for (key, state) in d.genomeActionStates where key.hasPrefix(prefix) && key != sentinelKey && state.status == .pending {
-                d.genomeActionStates[key] = GenomeActionState(
-                    key: key,
-                    status: .discussed,
-                    updatedAt: DateFormatting.todayString(),
-                    note: state.note,
-                    linkedGoalId: state.linkedGoalId,
-                    linkedHabitId: state.linkedHabitId,
-                    linkedVisitNoteId: note.id
-                )
+            let actionKeys = actionIds.map { GenomeActionState.key(rsid: note.findingKey, actionId: $0) }
+            let storedKeys = d.genomeActionStates.keys.filter { $0.hasPrefix(prefix) }
+            for key in Set(actionKeys).union(storedKeys) where key != sentinelKey {
+                var state = d.genomeActionStates[key] ?? GenomeActionState(key: key)
+                guard state.status == .pending else { continue }
+                state.status = .discussed
+                state.updatedAt = DateFormatting.todayString()
+                state.linkedVisitNoteId = note.id
+                d.genomeActionStates[key] = state
             }
         }
         return save(d)

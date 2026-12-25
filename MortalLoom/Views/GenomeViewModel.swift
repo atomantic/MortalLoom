@@ -534,8 +534,12 @@ final class GenomeViewModel {
     }
 
     @discardableResult
-    func addVisitNote(_ note: VisitNote, autoDiscussPending: Bool = true) async -> Bool {
-        let saved = await DataStore.shared.addVisitNote(note, autoDiscussPending: autoDiscussPending)
+    func addVisitNote(
+        _ note: VisitNote, actionIds: [String] = [], autoDiscussPending: Bool = true
+    ) async -> Bool {
+        let saved = await DataStore.shared.addVisitNote(
+            note, actionIds: actionIds, autoDiscussPending: autoDiscussPending
+        )
         await load()
         return saved
     }

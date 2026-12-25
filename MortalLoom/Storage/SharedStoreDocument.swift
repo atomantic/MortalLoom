@@ -424,14 +424,8 @@ enum SharedStoreDocument: Codable, Equatable {
     /// by union (which would revive legitimate deletions). Narrow deletions
     /// still merge normally. A confirmed replacement can carry its exact parent.
     static func suspiciousContraction(previous: AppData, incoming: AppData) -> Bool {
-        let p = [previous.goals.count, previous.habits.count, previous.bodyEntries.count,
-                 previous.healthMetrics.count, previous.alcoholDrinks.count, previous.nicotineEntries.count,
-                 previous.bloodTests.count, previous.bloodDonations.count, previous.saunaSessions.count,
-                 previous.eyeExams.count, previous.epigeneticTests.count, previous.genomeVisitNotes.count]
-        let i = [incoming.goals.count, incoming.habits.count, incoming.bodyEntries.count,
-                 incoming.healthMetrics.count, incoming.alcoholDrinks.count, incoming.nicotineEntries.count,
-                 incoming.bloodTests.count, incoming.bloodDonations.count, incoming.saunaSessions.count,
-                 incoming.eyeExams.count, incoming.epigeneticTests.count, incoming.genomeVisitNotes.count]
+        let p = previous.trackedCollectionCounts
+        let i = incoming.trackedCollectionCounts
         let erased = zip(p, i).filter { $0.0 >= 2 && $0.1 == 0 }.count
         let reductions = zip(p, i).reduce(0) { $0 + max(0, $1.0 - $1.1) }
         let total = p.reduce(0, +)

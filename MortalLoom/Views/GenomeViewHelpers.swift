@@ -89,7 +89,7 @@ func genomeDetailSheet(
         actionError: vm.actionError,
         isSavingFindingState: vm.isSavingFindingState,
         onSaveVisitNote: { note in
-            await vm.addVisitNote(note)
+            await vm.addVisitNote(note, actionIds: vm.actionsForFinding(finding).map(\.id))
         },
         onCloseSheet: { vm.selectedFinding = nil }
     )
