@@ -27,14 +27,9 @@ struct BloodDonationsView: View {
     @State private var formLocation = ""
 
     // Edit sheet
-    @State private var editingDonation: BloodDonation?
-    @State private var editType: DonationType = .wholeBlood
-    @State private var editVolume = ""
-    @State private var editDate = Date()
-    @State private var editLocation = ""
-    @State private var showDeleteConfirm = false
 
     @State private var toastMessage: String?
+    @State private var editingDonation: BloodDonation?
 
     var body: some View {
         ScrollView {
@@ -56,7 +51,14 @@ struct BloodDonationsView: View {
             Task { await loadData() }
         }
         .sheet(item: $editingDonation) { donation in
-            editSheet(donation)
+            BloodDonationEditSheet(donation: donation) { updated in
+                let saved = await DataStore.shared.updateBloodDonation(updated, replacing: donation)
+                await loadData()
+                return saved
+            } onDelete: {
+                await DataStore.shared.removeBloodDonation(id: donation.id)
+                await loadData()
+            }
         }
         .toast($toastMessage)
     }
@@ -65,14 +67,6 @@ struct BloodDonationsView: View {
 
     private func loadData() async {
         donations = await DataStore.shared.getData().bloodDonations
-    }
-
-    /// A volume is only usable if it parses AND is positive. iOS's number pad
-    /// blocks a leading "-", but macOS's plain TextField doesn't — without the
-    /// sign check a "-500" would sail through and subtract from every total.
-    private func parsedVolume(_ text: String) -> Int? {
-        guard let value = Int(text), value > 0 else { return nil }
-        return value
     }
 
     // MARK: - Eligibility
@@ -299,7 +293,7 @@ struct BloodDonationsView: View {
         .modifier(SubstanceRowChrome(
             rowIndex: rowIndex,
             accessibilityLabel: accessibilityLabel(donation),
-            onEdit: { startEditing(donation) },
+            onEdit: { editingDonation = donation },
             onDelete: {
                 Task {
                     await DataStore.shared.removeBloodDonation(id: donation.id)
@@ -314,17 +308,54 @@ struct BloodDonationsView: View {
         return donation.location.isEmpty ? base : "\(base), at \(donation.location)"
     }
 
-    // MARK: - Edit Sheet
+    // MARK: - Actions
 
-    private func startEditing(_ donation: BloodDonation) {
-        editType = donation.donationType
-        editVolume = "\(donation.volumeML)"
-        editDate = DateFormatting.dateFromString(donation.date) ?? Date()
-        editLocation = donation.location
-        editingDonation = donation
+    private func addDonation() async {
+        guard let volume = parsedVolume(formVolume) else { return }
+        let donation = BloodDonation(
+            donationType: formType,
+            volumeML: volume,
+            date: DateFormatting.dateString(formDate),
+            location: formLocation.trimmingCharacters(in: .whitespaces)
+        )
+        guard await DataStore.shared.addBloodDonation(donation) else { return }
+        formVolume = "\(formType.defaultVolumeML)"
+        formLocation = ""
+        formDate = Date()
+        await loadData()
+        showToast($toastMessage, message: "\(formType.label) donation logged")
+    }
+}
+
+private struct BloodDonationEditSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
+    @State private var saveRefused = false
+    @State private var showDeleteConfirm = false
+    @State private var editType: DonationType
+    @State private var editVolume: String
+    @State private var editDate: Date
+    @State private var editLocation: String
+
+    private let donation: BloodDonation
+    private let onSave: (BloodDonation) async -> Bool
+    private let onDelete: () async -> Void
+
+    init(
+        donation: BloodDonation,
+        onSave: @escaping (BloodDonation) async -> Bool,
+        onDelete: @escaping () async -> Void
+    ) {
+        self.donation = donation
+        self.onSave = onSave
+        self.onDelete = onDelete
+        _editType = State(initialValue: donation.donationType)
+        _editVolume = State(initialValue: "\(donation.volumeML)")
+        _editDate = State(initialValue: DateFormatting.dateFromString(donation.date) ?? Date())
+        _editLocation = State(initialValue: donation.location)
     }
 
-    private func editSheet(_ donation: BloodDonation) -> some View {
+    var body: some View {
         NavigationStack {
             Form {
                 Picker("Type", selection: $editType) {
@@ -348,13 +379,16 @@ struct BloodDonationsView: View {
                     }
                 }
             }
+            .disabled(isSaving)
+            .saveRefusedNotice(saveRefused)
             .macGroupedFormStyle()
             .macSheetFrame(minHeight: 360, idealHeight: 480)
             .navigationTitle("Edit Donation")
             .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { editingDonation = nil }
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
@@ -366,45 +400,31 @@ struct BloodDonationsView: View {
                             date: DateFormatting.dateString(editDate),
                             location: editLocation.trimmingCharacters(in: .whitespaces)
                         )
-                        Task {
-                            await DataStore.shared.updateBloodDonation(updated, replacing: donation)
-                            await loadData()
+                        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) {
+                            await onSave(updated)
                         }
-                        editingDonation = nil
                     }
-                    .disabled(parsedVolume(editVolume) == nil)
+                    .disabled(isSaving || parsedVolume(editVolume) == nil)
                 }
             }
             .alert("Delete Donation", isPresented: $showDeleteConfirm) {
                 Button("Delete", role: .destructive) {
-                    Task {
-                        await DataStore.shared.removeBloodDonation(id: donation.id)
-                        await loadData()
-                    }
-                    editingDonation = nil
+                    Task { await onDelete() }
+                    dismiss()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Are you sure you want to delete this donation?")
             }
         }
+        .interactiveDismissDisabled(isSaving)
     }
+}
 
-    // MARK: - Actions
-
-    private func addDonation() async {
-        guard let volume = parsedVolume(formVolume) else { return }
-        let donation = BloodDonation(
-            donationType: formType,
-            volumeML: volume,
-            date: DateFormatting.dateString(formDate),
-            location: formLocation.trimmingCharacters(in: .whitespaces)
-        )
-        guard await DataStore.shared.addBloodDonation(donation) else { return }
-        formVolume = "\(formType.defaultVolumeML)"
-        formLocation = ""
-        formDate = Date()
-        await loadData()
-        showToast($toastMessage, message: "\(formType.label) donation logged")
-    }
+/// A volume is only usable if it parses AND is positive. iOS's number pad
+/// blocks a leading "-", but macOS's plain TextField doesn't — without the
+/// sign check a "-500" would sail through and subtract from every total.
+private func parsedVolume(_ text: String) -> Int? {
+    guard let value = Int(text), value > 0 else { return nil }
+    return value
 }

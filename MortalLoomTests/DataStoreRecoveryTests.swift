@@ -1246,6 +1246,310 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(data.alcoholDrinks.map(\.id), [drink.id])
     }
 
+    func testPurgeLocalBackupsAndRecoveryHistoryRemovesSnapshotsAndPreservesActiveSync() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let fm = FileManager.default
+
+        let initial = existingData()
+        let initialBytes = try SharedStoreDocument.encoded(initial)
+        try initialBytes.write(to: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected readable store") }
+
+        // Save a second revision so PreviousVerifiedCloud.json is populated.
+        let added = await store.addGoal(Goal(title: "Second goal"))
+        XCTAssertTrue(added)
+
+        // Create rolling backups in backups/.
+        let backupURL = await store.backupCurrentFile(reason: "reset")
+        XCTAssertNotNil(backupURL)
+
+        // Create archived candidate snapshots across all preserved prefixes.
+        let syncHist = history(for: cloud)
+        for prefix in ["ConflictingEdit", "ArchivedCloudConflict", "ReviewedCloudCopy",
+                       "UnpublishedLocalCopy", "LocalBeforeCloudAcceptance"] {
+            try syncHist.preserveCandidate(initialBytes, as: prefix)
+        }
+
+        // Create a foreign account scope folder and a Recovery Backups folder.
+        let historyRoot = dir.appendingPathComponent("MortalLoomSyncHistory", isDirectory: true)
+        let foreignScope = historyRoot.appendingPathComponent("foreign-account-scope", isDirectory: true)
+        try fm.createDirectory(at: foreignScope, withIntermediateDirectories: true)
+        try initialBytes.write(to: foreignScope.appendingPathComponent("LastVerifiedCloud.json"))
+
+        let recoveryDir = dir.appendingPathComponent("Recovery Backups", isDirectory: true)
+        let recoveryFolder = recoveryDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: recoveryFolder, withIntermediateDirectories: true)
+        try initialBytes.write(to: recoveryFolder.appendingPathComponent("Local.json"))
+
+        let activeScopeDir = historyRoot.appendingPathComponent(syncHist.scope, isDirectory: true)
+        XCTAssertTrue(fm.fileExists(atPath: activeScopeDir.appendingPathComponent("PreviousVerifiedCloud.json").path))
+
+        let purged = await store.purgeLocalBackupsAndRecoveryHistory()
+        XCTAssertTrue(purged)
+
+        // Backups, Recovery Backups, foreign scope, and archived snapshots are gone.
+        XCTAssertFalse(fm.fileExists(atPath: dir.appendingPathComponent("backups").path))
+        XCTAssertFalse(fm.fileExists(atPath: recoveryDir.path))
+        XCTAssertFalse(fm.fileExists(atPath: foreignScope.path))
+        let backupsAfter = await store.listBackups()
+        XCTAssertTrue(backupsAfter.isEmpty)
+
+        let remainingInScope = try fm.contentsOfDirectory(at: activeScopeDir, includingPropertiesForKeys: nil)
+            .map(\.lastPathComponent)
+        XCTAssertTrue(remainingInScope.contains("LastVerifiedCloud.json"))
+        XCTAssertFalse(remainingInScope.contains("PreviousVerifiedCloud.json"))
+        XCTAssertFalse(remainingInScope.contains { name in
+            ["ConflictingEdit-", "ArchivedCloudConflict-", "ReviewedCloudCopy-",
+             "UnpublishedLocalCopy-", "LocalBeforeCloudAcceptance-"].contains { name.hasPrefix($0) }
+        })
+        let ownerMarker = StoreSyncHistory.ownerURL(forHistoryDirectory: historyRoot)
+        XCTAssertTrue(fm.fileExists(atPath: ownerMarker.path))
+        XCTAssertNotEqual(try ownerMarker.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        // Active iCloud sync remains healthy and writable.
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Active sync should remain ready") }
+        let thirdGoal = Goal(title: "After purge")
+        let savedAfterPurge = await store.addGoal(thirdGoal)
+        XCTAssertTrue(savedAfterPurge)
+
+        let reopened = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready(let reopenedData) = await reopened.ensureLoaded() else {
+            return XCTFail("Reopened store should remain ready after purge")
+        }
+        XCTAssertTrue(reopenedData.goals.contains { $0.id == thirdGoal.id })
+    }
+
+    func testPurgeLocalBackupsPreservesLocalCopyOwnerWhenNoICloudAccountIsActive() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let fm = FileManager.default
+
+        let bytes = try SharedStoreDocument.encoded(existingData())
+        try bytes.write(to: local)
+        let store = DataStore(fixtureURLs: (local, nil))
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected local-only store") }
+
+        let historyRoot = dir.appendingPathComponent("MortalLoomSyncHistory", isDirectory: true)
+        let oldScope = historyRoot.appendingPathComponent("old-scope", isDirectory: true)
+        let legacyOwnerMarker = historyRoot.appendingPathComponent("LocalCopyOwner")
+        let migratedOwnerMarker = StoreSyncHistory.ownerURL(forHistoryDirectory: historyRoot)
+        try fm.createDirectory(at: oldScope, withIntermediateDirectories: true)
+        try bytes.write(to: oldScope.appendingPathComponent("LastVerifiedCloud.json"))
+        try Data("prior-account-scope".utf8).write(to: legacyOwnerMarker)
+        _ = await store.backupCurrentFile(reason: "reset")
+
+        let purged = await store.purgeLocalBackupsAndRecoveryHistory()
+        XCTAssertTrue(purged)
+        XCTAssertFalse(fm.fileExists(atPath: dir.appendingPathComponent("backups").path))
+        XCTAssertFalse(fm.fileExists(atPath: historyRoot.path))
+        XCTAssertTrue(fm.fileExists(atPath: migratedOwnerMarker.path), "LocalCopyOwner must be migrated and survive signed-out purge")
+        XCTAssertEqual(try String(contentsOf: migratedOwnerMarker, encoding: .utf8), "prior-account-scope")
+        XCTAssertNotEqual(try migratedOwnerMarker.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    func testPreExistingSnapshotDirectoriesAreHardenedOnStoreOpen() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let fm = FileManager.default
+
+        let seededDirs = [
+            dir.appendingPathComponent("backups", isDirectory: true),
+            dir.appendingPathComponent("Recovery Backups", isDirectory: true),
+            dir.appendingPathComponent("MortalLoomSyncHistory", isDirectory: true),
+        ]
+        for folder in seededDirs {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+            var mutable = folder
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = false
+            try mutable.setResourceValues(values)
+        }
+
+        let store = DataStore(fixtureURLs: (local, nil))
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected ready store") }
+
+        for folder in seededDirs {
+            let values = try folder.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            XCTAssertEqual(values.isExcludedFromBackup, true, "Expected pre-existing \(folder.lastPathComponent) to be excluded from backup")
+            let perms = (try fm.attributesOfItem(atPath: folder.path)[.posixPermissions] as? NSNumber)?.intValue
+            XCTAssertEqual(perms, 0o700, "Expected pre-existing \(folder.lastPathComponent) to be tightened to 0o700")
+        }
+    }
+
+    func testFailedRecoveryRemovesEmptyFolderAndPrunesNonEmptyFailedFolder() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let fm = FileManager.default
+
+        let good = try SharedStoreDocument.encoded(existingData())
+        let corrupt = try malformedGoalFile(existingData())
+        try corrupt.write(to: cloud)
+
+        let recoveryDir = dir.appendingPathComponent("Recovery Backups", isDirectory: true)
+        try fm.createDirectory(at: recoveryDir, withIntermediateDirectories: true)
+        var seededFolders: [URL] = []
+        for index in 0..<10 {
+            let folder = recoveryDir.appendingPathComponent("seeded-\(index)", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try good.write(to: folder.appendingPathComponent("Local.json"))
+            try fm.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 1_000 + Double(index) * 10)],
+                ofItemAtPath: folder.path
+            )
+            seededFolders.append(folder)
+        }
+
+        // Force failure after Local.json is absent (so folder is empty) by reporting cloud as notDownloaded.
+        let downloading = dir.appendingPathComponent("downloading")
+        let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: {
+            FileManager.default.fileExists(atPath: downloading.path) ? .notDownloaded : .current
+        })
+        guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery screen") }
+
+        // Empty failed recovery folder should be removed without disturbing seeded backups.
+        try Data().write(to: downloading)
+        let failedEmpty = await store.recoverFromBackup(good)
+        XCTAssertFalse(failedEmpty)
+        let afterEmptyFailure = try fm.contentsOfDirectory(at: recoveryDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        XCTAssertEqual(Set(afterEmptyFailure.map(\.lastPathComponent)), Set(seededFolders.map(\.lastPathComponent)))
+
+        // Repeated failed recovery with a duplicate Local.json should deduplicate
+        // without evicting any distinct seeded backups.
+        try good.write(to: local)
+        let failedDuplicate = await store.recoverFromBackup(good)
+        XCTAssertFalse(failedDuplicate)
+        let afterDuplicateFailure = try fm.contentsOfDirectory(at: recoveryDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        XCTAssertEqual(Set(afterDuplicateFailure.map(\.lastPathComponent)), Set(seededFolders.map(\.lastPathComponent)))
+
+        // Non-empty failed recovery with a distinct Local.json should stay while pruning oldest to stay at 10.
+        var distinct = existingData()
+        distinct.goals.append(Goal(title: "Distinct local edit"))
+        try SharedStoreDocument.encoded(distinct).write(to: local)
+        let failedWithDistinctLocal = await store.recoverFromBackup(good)
+        XCTAssertFalse(failedWithDistinctLocal)
+        let afterNonEmptyFailure = try fm.contentsOfDirectory(at: recoveryDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        XCTAssertEqual(afterNonEmptyFailure.count, 10)
+        XCTAssertFalse(fm.fileExists(atPath: seededFolders[0].path), "Oldest seeded folder should be pruned to stay within cap")
+    }
+
+    func testRecoveryBackupsPruneBeyondCapOfTen() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let fm = FileManager.default
+
+        let good = try SharedStoreDocument.encoded(existingData())
+        let corrupt = try malformedGoalFile(existingData())
+        try good.write(to: local)
+        try corrupt.write(to: cloud)
+
+        let recoveryDir = dir.appendingPathComponent("Recovery Backups", isDirectory: true)
+        try fm.createDirectory(at: recoveryDir, withIntermediateDirectories: true)
+        var seededFolders: [URL] = []
+        for index in 0..<11 {
+            let folder = recoveryDir.appendingPathComponent("seeded-\(index)", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try good.write(to: folder.appendingPathComponent("Local.json"))
+            try fm.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 1_000 + Double(index) * 10)],
+                ofItemAtPath: folder.path
+            )
+            seededFolders.append(folder)
+        }
+        // Seed newer empty folders (as left by failed recoveries in earlier versions)
+        // to verify they are cleaned up without displacing usable recovery copies.
+        var emptyFolders: [URL] = []
+        for index in 0..<3 {
+            let emptyFolder = recoveryDir.appendingPathComponent("empty-\(index)", isDirectory: true)
+            try fm.createDirectory(at: emptyFolder, withIntermediateDirectories: true)
+            try fm.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 5_000 + Double(index) * 10)],
+                ofItemAtPath: emptyFolder.path
+            )
+            emptyFolders.append(emptyFolder)
+        }
+
+        // Seed a newer folder containing only a non-restorable artifact and another
+        // containing only malformed Local.json to verify neither counts toward the
+        // retention cap or evicts usable backups.
+        let artifactFolder = recoveryDir.appendingPathComponent("artifact-nonrestorable", isDirectory: true)
+        try fm.createDirectory(at: artifactFolder, withIntermediateDirectories: true)
+        try Data("diagnostic".utf8).write(to: artifactFolder.appendingPathComponent("notes.txt"))
+        try fm.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 6_000)],
+            ofItemAtPath: artifactFolder.path
+        )
+        let corruptFolder = recoveryDir.appendingPathComponent("corrupt-local", isDirectory: true)
+        try fm.createDirectory(at: corruptFolder, withIntermediateDirectories: true)
+        try corrupt.write(to: corruptFolder.appendingPathComponent("Local.json"))
+        try fm.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 6_100)],
+            ofItemAtPath: corruptFolder.path
+        )
+
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery screen") }
+        let recovered = await store.recoverFromBackup(good)
+        XCTAssertTrue(recovered)
+
+        let remaining = try fm.contentsOfDirectory(at: recoveryDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        XCTAssertEqual(remaining.count, 12, "10 restorable folders plus the 2 non-restorable folders should remain")
+        XCTAssertTrue(fm.fileExists(atPath: artifactFolder.path))
+        XCTAssertTrue(fm.fileExists(atPath: corruptFolder.path))
+        for emptyFolder in emptyFolders {
+            XCTAssertFalse(fm.fileExists(atPath: emptyFolder.path), "Empty folders must be removed without displacing usable copies")
+        }
+        XCTAssertFalse(fm.fileExists(atPath: seededFolders[0].path))
+        XCTAssertFalse(fm.fileExists(atPath: seededFolders[1].path))
+        for folder in seededFolders[2...] {
+            XCTAssertTrue(fm.fileExists(atPath: folder.path))
+        }
+    }
+
+    func testLocalSnapshotDirectoriesAreExcludedFromBackupWithOwnerOnlyPermissions() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let fm = FileManager.default
+
+        let good = try SharedStoreDocument.encoded(existingData())
+        let corrupt = try malformedGoalFile(existingData())
+        try good.write(to: local)
+        try corrupt.write(to: cloud)
+
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery screen") }
+        let recovered = await store.recoverFromBackup(good)
+        XCTAssertTrue(recovered)
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected ready after recovery") }
+        let backedUp = await store.backupCurrentFile(reason: "test")
+        XCTAssertNotNil(backedUp)
+
+        let directories = [
+            dir.appendingPathComponent("backups", isDirectory: true),
+            dir.appendingPathComponent("Recovery Backups", isDirectory: true),
+            dir.appendingPathComponent("MortalLoomSyncHistory", isDirectory: true),
+        ]
+        for directory in directories {
+            XCTAssertTrue(fm.fileExists(atPath: directory.path), "Expected \(directory.lastPathComponent) to exist")
+            let values = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            XCTAssertEqual(values.isExcludedFromBackup, true, "Expected \(directory.lastPathComponent) to be excluded from backup")
+            let perms = (try fm.attributesOfItem(atPath: directory.path)[.posixPermissions] as? NSNumber)?.intValue
+            XCTAssertEqual(perms, 0o700, "Expected \(directory.lastPathComponent) to have 0o700 permissions")
+        }
+    }
+
+
     func testLegacyDuplicateDateHealthMetricsSelfHealOnSaveAndPreserveExtensions() async throws {
         let dir = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

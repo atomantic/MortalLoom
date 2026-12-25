@@ -51,6 +51,7 @@ struct BloodView: View {
     @State private var correlationData: [CorrelationDataPoint] = []
     @State private var trendAlerts: [BloodTrendEngine.MarkerTrend] = []
     @State private var showingAddForm = false
+    @State private var editingTest: BloodTest?
     @State private var pdfExport: PDFExport?
     @State private var isLoading = true
     @State private var containerWidth: CGFloat = Layout.defaultContainerWidth
@@ -138,6 +139,13 @@ struct BloodView: View {
         .sheet(isPresented: $showingAddForm) {
             BloodTestFormView(onSave: { test in
                 let saved = await DataStore.shared.addBloodTest(test)
+                await loadData()
+                return saved
+            })
+        }
+        .sheet(item: $editingTest) { test in
+            BloodTestFormView(existingTest: test, onSave: { updated in
+                let saved = await DataStore.shared.updateBloodTest(updated, replacing: test)
                 await loadData()
                 return saved
             })
@@ -476,12 +484,17 @@ struct BloodView: View {
 
     private var testList: some View {
         ForEach(sortedTests.reversed()) { test in
-            BloodTestCardView(test: test, containerWidth: containerWidth, onDelete: {
-                Task {
-                    await DataStore.shared.removeBloodTest(id: test.id)
-                    await loadData()
+            BloodTestCardView(
+                test: test,
+                containerWidth: containerWidth,
+                onEdit: { editingTest = test },
+                onDelete: {
+                    Task {
+                        await DataStore.shared.removeBloodTest(id: test.id)
+                        await loadData()
+                    }
                 }
-            })
+            )
         }
     }
 
@@ -513,6 +526,7 @@ struct BloodView: View {
 private struct BloodTestCardView: View {
     let test: BloodTest
     let containerWidth: CGFloat
+    let onEdit: () -> Void
     let onDelete: () -> Void
     @State private var showDeleteConfirm = false
 
@@ -532,6 +546,12 @@ private struct BloodTestCardView: View {
                 Text("\(test.markers.count) markers")
                     .font(.caption)
                     .foregroundColor(.textMuted)
+                Button(action: onEdit) {
+                    Image(systemName: "pencil")
+                        .font(.caption)
+                        .foregroundColor(.accentColor)
+                }
+                .accessibilityLabel("Edit blood test from \(DateFormatting.displayDate(test.date))")
                 Button(action: { showDeleteConfirm = true }) {
                     Image(systemName: "trash")
                         .font(.caption)
@@ -630,19 +650,69 @@ private struct BloodTestCardView: View {
     }
 }
 
-// MARK: - Add Blood Test Form
+// MARK: - Blood Test Form
 
 private struct BloodTestFormView: View {
+    let existingTest: BloodTest?
     let onSave: (BloodTest) async -> Bool
     @Environment(\.dismiss) private var dismiss
 
-    @State private var testDate = Date()
-    @State private var markerValues: [String: String] = [:]
+    @State private var testDate: Date
+    @State private var hasUnparsedOriginalDate: Bool
+    @State private var showReplacementDatePicker = false
+    @State private var markerValues: [String: String]
     @State private var selectedCategory = 0
     @State private var isSaving = false
     @State private var saveRefused = false
 
     private static let tabLabels = ["Metabolic", "Lipids", "CBC", "Thyroid", "Other"]
+
+    init(existingTest: BloodTest? = nil, onSave: @escaping (BloodTest) async -> Bool) {
+        self.existingTest = existingTest
+        self.onSave = onSave
+
+        let parsedDate = existingTest.flatMap { DateFormatting.dateFromString($0.date) }
+        _testDate = State(initialValue: parsedDate ?? Date())
+        _hasUnparsedOriginalDate = State(initialValue: existingTest != nil && parsedDate == nil)
+
+        let initialMarkers = existingTest?.markers.mapValues(Self.formatInputValue) ?? [:]
+        _markerValues = State(initialValue: initialMarkers)
+    }
+
+    private static func formatInputValue(_ value: Double) -> String {
+        let raw = value.isFinite && value.truncatingRemainder(dividingBy: 1) == 0
+            ? String(format: "%.0f", value)
+            : String(value)
+        let sep = Locale.current.decimalSeparator ?? "."
+        return sep == "." ? raw : raw.replacingOccurrences(of: ".", with: sep)
+    }
+
+    private static func parseInputValue(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        let sep = Locale.current.decimalSeparator ?? "."
+        let normalized: String
+        if sep != "." && trimmed.contains(sep) {
+            guard !trimmed.contains(".") else { return nil }
+            normalized = trimmed.replacingOccurrences(of: sep, with: ".")
+        } else {
+            normalized = trimmed
+        }
+        guard let val = Double(normalized), val.isFinite else { return nil }
+        return val
+    }
+
+    private static func isInvalidInput(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return false }
+        return parseInputValue(trimmed) == nil
+    }
+
+    private var invalidMarkerKeys: Set<String> {
+        Set(markerValues.compactMap { key, str in
+            Self.isInvalidInput(str) ? key : nil
+        })
+    }
 
     var body: some View {
         NavigationStack {
@@ -654,9 +724,45 @@ private struct BloodTestFormView: View {
                             .font(.subheadline)
                             .foregroundColor(.textPrimary)
                         Spacer()
-                        DatePicker("", selection: $testDate, displayedComponents: .date)
-                            .datePickerStyle(.compact)
-                            .labelsHidden()
+                        if hasUnparsedOriginalDate, let originalDate = existingTest?.date {
+                            if showReplacementDatePicker {
+                                HStack(spacing: 8) {
+                                    DatePicker("", selection: $testDate, displayedComponents: .date)
+                                        .datePickerStyle(.compact)
+                                        .labelsHidden()
+                                        .onChange(of: testDate) { _, _ in
+                                            hasUnparsedOriginalDate = false
+                                            showReplacementDatePicker = false
+                                        }
+                                    Button("Use Date") {
+                                        hasUnparsedOriginalDate = false
+                                        showReplacementDatePicker = false
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .buttonStyle(.borderedProminent)
+                                    Button("Keep Original") {
+                                        showReplacementDatePicker = false
+                                    }
+                                    .font(.caption)
+                                    .buttonStyle(.bordered)
+                                }
+                            } else {
+                                HStack(spacing: 8) {
+                                    Text(originalDate.isEmpty ? "Unrecognized date" : originalDate)
+                                        .font(.subheadline)
+                                        .foregroundColor(.textSecondary)
+                                    Button("Change Date") {
+                                        showReplacementDatePicker = true
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        } else {
+                            DatePicker("", selection: $testDate, displayedComponents: .date)
+                                .datePickerStyle(.compact)
+                                .labelsHidden()
+                        }
                     }
                     .padding(.horizontal)
 
@@ -667,6 +773,13 @@ private struct BloodTestFormView: View {
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
+
+                    if !invalidMarkerKeys.isEmpty {
+                        Text("Fix invalid marker values before saving.")
+                            .font(.caption)
+                            .foregroundColor(.danger)
+                            .padding(.horizontal)
+                    }
                 }
                 .padding(.vertical, 10)
                 .background(Color.bg)
@@ -693,7 +806,7 @@ private struct BloodTestFormView: View {
                 .background(Color.bg)
             }
             .background(Color.bg)
-            .navigationTitle("Add Blood Test")
+            .navigationTitle(existingTest == nil ? "Add Blood Test" : "Edit Blood Test")
             .inlineNavigationTitle()
             .macSheetFrame()
             .toolbar {
@@ -702,7 +815,7 @@ private struct BloodTestFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveTest() }
-                        .disabled(isSaving || parsedMarkers.isEmpty)
+                        .disabled(isSaving || parsedMarkers.isEmpty || !invalidMarkerKeys.isEmpty)
                 }
             }
             .saveRefusedNotice(saveRefused)
@@ -710,23 +823,33 @@ private struct BloodTestFormView: View {
     }
 
     private func markerRow(ref: BloodMarkerRef) -> some View {
-        HStack(spacing: 8) {
-            Text(ref.label)
-                .font(.subheadline)
-                .foregroundColor(.textPrimary)
-            Spacer(minLength: 8)
-            TextField("—", text: binding(for: ref.key))
-                #if os(iOS)
-                .keyboardType(.decimalPad)
-                #endif
-                .multilineTextAlignment(.trailing)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 80)
-                .accessibilityLabel("Enter \(ref.label) value in \(ref.unit)")
-            Text(ref.unit.isEmpty ? " " : ref.unit)
-                .font(.caption)
-                .foregroundColor(.textMuted)
-                .frame(width: 44, alignment: .leading)
+        let isInvalid = invalidMarkerKeys.contains(ref.key)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text(ref.label)
+                    .font(.subheadline)
+                    .foregroundColor(.textPrimary)
+                Spacer(minLength: 8)
+                TextField("—", text: binding(for: ref.key))
+                    #if os(iOS)
+                    .keyboardType(.decimalPad)
+                    #endif
+                    .multilineTextAlignment(.trailing)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 80)
+                    .accessibilityLabel("Enter \(ref.label) value in \(ref.unit)")
+                Text(ref.unit.isEmpty ? " " : ref.unit)
+                    .font(.caption)
+                    .foregroundColor(.textMuted)
+                    .frame(width: 44, alignment: .leading)
+            }
+            if isInvalid {
+                Text("Enter a valid number")
+                    .font(.caption2)
+                    .foregroundColor(.danger)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 52)
+            }
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 16)
@@ -742,7 +865,7 @@ private struct BloodTestFormView: View {
     private var parsedMarkers: [String: Double] {
         var result: [String: Double] = [:]
         for (key, str) in markerValues {
-            if let val = Double(str.trimmingCharacters(in: .whitespaces)), !str.isEmpty {
+            if let val = Self.parseInputValue(str) {
                 result[key] = val
             }
         }
@@ -750,8 +873,15 @@ private struct BloodTestFormView: View {
     }
 
     private func saveTest() {
-        let dateStr = DateFormatting.dateString(testDate)
-        let test = BloodTest(date: dateStr, markers: parsedMarkers)
+        guard invalidMarkerKeys.isEmpty else { return }
+        let dateStr = hasUnparsedOriginalDate
+            ? (existingTest?.date ?? DateFormatting.dateString(testDate))
+            : DateFormatting.dateString(testDate)
+        let test = BloodTest(
+            id: existingTest?.id ?? UUID(),
+            date: dateStr,
+            markers: parsedMarkers
+        )
         commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(test) }
     }
 }

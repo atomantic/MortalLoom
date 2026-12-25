@@ -6,6 +6,7 @@ import SwiftUI
 /// `GenomeViewModel` (extracted from `GenomeView`, issue #24).
 struct ClinVarView: View {
     @Bindable var vm: GenomeViewModel
+    @State private var showDeleteConfirmation = false
 
     var body: some View {
         let grouped = vm.clinvarGrouped
@@ -37,11 +38,39 @@ struct ClinVarView: View {
                     Spacer()
                 }
 
+                if (vm.clinvarStatus.synced || vm.clinvarDeleteFailed || vm.hasClinVarFiles) && !vm.isSyncingClinVar {
+                    HStack(spacing: 12) {
+                        if vm.clinvarStatus.synced {
+                            Button(action: { vm.syncClinVar() }) {
+                                Label("Update", systemImage: "arrow.clockwise")
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                                    .foregroundColor(.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Update ClinVar database")
+                        }
+
+                        Button(role: .destructive, action: { showDeleteConfirmation = true }) {
+                            Label(!vm.clinvarStatus.synced ? "Retry Remove" : "Remove", systemImage: "trash")
+                                .font(.caption)
+                                .fontWeight(.medium)
+                                .foregroundColor(.danger)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(!vm.clinvarStatus.synced ? "Retry removing ClinVar database" : "Remove ClinVar database")
+
+                        Spacer()
+                    }
+                }
+
                 if !vm.clinvarStatus.synced {
                     clinvarDownloadPrompt
                 } else if vm.isSyncingClinVar {
                     clinvarSyncingView
-                } else if vm.clinvarHits.isEmpty && vm.clinvarStatus.synced {
+                } else if vm.allGenomeVariants.isEmpty {
+                    clinvarMissingGenomeView
+                } else if vm.clinvarHits.isEmpty {
                     clinvarNoHitsView
                 } else {
                     clinvarSummaryBar(grouped: grouped)
@@ -56,6 +85,18 @@ struct ClinVarView: View {
             .padding()
             .cardStyle()
             .onAppear { vm.loadClinVarStatus() }
+            .confirmationDialog(
+                "Remove ClinVar database?",
+                isPresented: $showDeleteConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Remove Database", role: .destructive) {
+                    vm.deleteClinVar()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This deletes the local and iCloud ClinVar index files. You can download them again anytime.")
+            }
 
             // Theme cards (outside the header card)
             if !grouped.isEmpty {
@@ -187,6 +228,17 @@ struct ClinVarView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)
+    }
+
+    private var clinvarMissingGenomeView: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .foregroundColor(.accentColor)
+            Text("Import a genome file on the Genome tab to cross-reference your variants against ClinVar.")
+                .font(.caption)
+                .foregroundColor(.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var clinvarNoHitsView: some View {

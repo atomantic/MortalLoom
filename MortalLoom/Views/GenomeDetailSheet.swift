@@ -530,7 +530,7 @@ struct GenomeDetailSheet: View {
 
     private var effectiveTalkingPoint: String? {
         // Prefer a marker/APOE-level talking point from any matching action.
-        relevantActions.compactMap(\.doctorTalkingPoint).first
+        relevantActions.compactMap { $0.resolvedTalkingPoint(for: finding) }.first
     }
 
     private var allCitationIds: [String] {

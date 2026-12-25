@@ -64,6 +64,8 @@ final class GenomeViewModel {
     private(set) var isSyncingClinVar = false
     private(set) var clinvarProgress: String = ""
     var clinvarError: String?
+    var clinvarDeleteFailed = false
+    var hasClinVarFiles = false
     var minimumStars: Int = 4
     var themeDisplayLimits: [ClinVarTheme: Int] = [:]
     var expandedThemes: Set<ClinVarTheme> = []
@@ -101,6 +103,18 @@ final class GenomeViewModel {
     private(set) var pendingHabitEvidence: GeneticEvidence?
     var pendingGoalTemplate: GoalTemplate?
     private(set) var pendingGoalEvidence: GeneticEvidence?
+
+    /// Finding key queued before `GenomeView` mounts (e.g. tapping a DNA
+    /// recommendation on `OverviewView` which switches to `.genome`). Consumed
+    /// once by `GenomeView` on mount or when `.openGenomeFinding` is received.
+    static var pendingDeepLinkFindingKey: String?
+
+    static func consumePendingDeepLinkFindingKey(matching key: String? = nil) -> String? {
+        guard let pending = pendingDeepLinkFindingKey else { return nil }
+        if let key, pending != key { return nil }
+        pendingDeepLinkFindingKey = nil
+        return pending
+    }
 
     /// rsid / findingKey requested via `.openGenomeFinding` (banner tap-back
     /// from a Habit/Goal edit sheet) before this view's scan data loaded.
@@ -242,15 +256,10 @@ final class GenomeViewModel {
         // Apply the same sex filter the category browse uses, so priorities
         // never surface findings that don't apply (e.g. breast/ovarian on a
         // male profile).
-        let hiddenCategories = sexFilter.hiddenMarkerCategories
-        let hiddenThemes = sexFilter.hiddenClinVarThemes
-        let filteredSummary = GenomeScanSummary(
-            markerResults: summary.markerResults.filter { !hiddenCategories.contains($0.marker.category) },
-            apoeResult: summary.apoeResult,
-            scannedAt: summary.scannedAt,
-            statusCounts: summary.statusCounts
+        let (filteredSummary, filteredClinvar) = sexFilter.filter(
+            summary: summary,
+            clinvarHits: clinvarHits
         )
-        let filteredClinvar = clinvarHits.filter { !hiddenThemes.contains(GenomeEngine.classifyTheme($0)) }
 
         topPriorities = GenomePriorityEngine.rank(
             summary: filteredSummary,
@@ -669,8 +678,29 @@ final class GenomeViewModel {
 
     func loadClinVarStatus() {
         clinvarStatus = ClinVarService.getStatus()
+        hasClinVarFiles = ClinVarService.hasAnyFiles()
         if clinvarStatus.synced {
             runClinVarScan()
+        } else {
+            clearClinVarResults()
+        }
+    }
+
+    private func clearClinVarResults() {
+        clinvarScanTask?.cancel()
+        clinvarScanTask = nil
+        let hadState = !clinvarHits.isEmpty || !themeDisplayLimits.isEmpty || !expandedThemes.isEmpty || {
+            if case .clinvar = selectedFinding { return true }
+            return false
+        }()
+        clinvarHits = []
+        themeDisplayLimits = [:]
+        expandedThemes = []
+        if case .clinvar = selectedFinding {
+            selectedFinding = nil
+        }
+        if hadState {
+            recomputePriorities()
         }
     }
 
@@ -713,8 +743,10 @@ final class GenomeViewModel {
     }
 
     func syncClinVar() {
+        guard !isSyncingClinVar else { return }
         isSyncingClinVar = true
         clinvarError = nil
+        clinvarDeleteFailed = false
         clinvarProgress = ""
 
         Task {
@@ -726,15 +758,42 @@ final class GenomeViewModel {
                 }
                 await MainActor.run {
                     self.clinvarStatus = status
+                    self.hasClinVarFiles = ClinVarService.hasAnyFiles()
                     self.isSyncingClinVar = false
                     self.runClinVarScan()
+                    NotificationCenter.default.post(name: .clinvarDidChange, object: nil)
                 }
             } catch {
                 await MainActor.run {
+                    self.clinvarStatus = ClinVarService.getStatus()
+                    self.hasClinVarFiles = ClinVarService.hasAnyFiles()
                     self.clinvarError = "ClinVar sync failed: \(error.localizedDescription)"
                     self.isSyncingClinVar = false
                 }
             }
         }
+    }
+
+    func deleteClinVar() {
+        guard !isSyncingClinVar else { return }
+        clinvarScanTask?.cancel()
+        clinvarScanTask = nil
+        let removed = ClinVarService.deleteClinVar()
+        let actualStatus = ClinVarService.getStatus()
+        clinvarStatus = actualStatus
+        hasClinVarFiles = ClinVarService.hasAnyFiles()
+        clinvarProgress = ""
+        clearClinVarResults()
+        if removed && !actualStatus.synced && !hasClinVarFiles {
+            clinvarError = nil
+            clinvarDeleteFailed = false
+        } else {
+            clinvarDeleteFailed = true
+            clinvarError = "Couldn’t remove all ClinVar files. Please try again."
+            if actualStatus.synced {
+                runClinVarScan()
+            }
+        }
+        NotificationCenter.default.post(name: .clinvarDidChange, object: nil)
     }
 }

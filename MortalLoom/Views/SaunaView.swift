@@ -19,17 +19,10 @@ struct SaunaView: View {
     @State private var saunaDate = Date()
 
     // Edit sheet
-    @State private var editingSauna: SaunaSession?
-    @State private var showDeleteConfirm = false
     @State private var showSaunaPresetManager = false
 
     @State private var toastMessage: String?
-
-    // Edit form state
-    @State private var editSaunaType: SaunaType = .infrared
-    @State private var editSaunaTemp = ""
-    @State private var editSaunaDuration = ""
-    @State private var editSaunaDate = ""
+    @State private var editingSauna: SaunaSession?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -46,7 +39,14 @@ struct SaunaView: View {
             Task { await loadData() }
         }
         .sheet(item: $editingSauna) { session in
-            saunaEditSheet(session)
+            SaunaEditSheet(session: session) { updated in
+                let saved = await DataStore.shared.updateSaunaSession(updated, replacing: session)
+                await loadData()
+                return saved
+            } onDelete: {
+                await DataStore.shared.removeSaunaSession(id: session.id)
+                await loadData()
+            }
         }
         .sheet(isPresented: $showSaunaPresetManager) {
             SaunaPresetManagerView(presets: $saunaPresets, onSave: { newPresets in
@@ -372,14 +372,6 @@ struct SaunaView: View {
         }
     }
 
-    private func startEditingSauna(_ session: SaunaSession) {
-        editSaunaType = session.saunaType
-        editSaunaTemp = "\(session.temperatureF)"
-        editSaunaDuration = "\(session.durationMinutes)"
-        editSaunaDate = session.date
-        editingSauna = session
-    }
-
     // MARK: Sauna History
 
     @ViewBuilder
@@ -430,7 +422,7 @@ struct SaunaView: View {
         .modifier(SubstanceRowChrome(
             rowIndex: rowIndex,
             accessibilityLabel: "\(session.saunaType.rawValue) sauna: \(session.temperatureF) degrees Fahrenheit for \(session.durationMinutes) minutes",
-            onEdit: { startEditingSauna(session) },
+            onEdit: { editingSauna = session },
             onDelete: {
                 Task {
                     await DataStore.shared.removeSaunaSession(id: session.id)
@@ -438,77 +430,6 @@ struct SaunaView: View {
                 }
             }
         ))
-    }
-
-    // MARK: Sauna Edit Sheet
-
-    private func saunaEditSheet(_ session: SaunaSession) -> some View {
-        NavigationStack {
-            Form {
-                Picker("Type", selection: $editSaunaType) {
-                    ForEach(SaunaType.allCases, id: \.self) { type in
-                        Text(type.rawValue).tag(type)
-                    }
-                }
-                TextField("Temperature (\u{00B0}F)", text: $editSaunaTemp)
-                    #if os(iOS)
-                    .keyboardType(.numberPad)
-                    #endif
-                TextField("Duration (minutes)", text: $editSaunaDuration)
-                    #if os(iOS)
-                    .keyboardType(.numberPad)
-                    #endif
-                TextField("Date (YYYY-MM-DD)", text: $editSaunaDate)
-
-                Section {
-                    Button(role: .destructive) {
-                        showDeleteConfirm = true
-                    } label: {
-                        Label("Delete Session", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            }
-            .macGroupedFormStyle()
-            .macSheetFrame(minHeight: 360, idealHeight: 480)
-            .navigationTitle("Edit Session")
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { editingSauna = nil }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        guard let temp = Int(editSaunaTemp),
-                              let dur = Int(editSaunaDuration) else { return }
-                        let updated = SaunaSession(
-                            id: session.id,
-                            saunaType: editSaunaType,
-                            temperatureF: temp,
-                            durationMinutes: dur,
-                            date: editSaunaDate
-                        )
-                        Task {
-                            await DataStore.shared.updateSaunaSession(updated, replacing: session)
-                            await loadData()
-                        }
-                        editingSauna = nil
-                    }
-                }
-            }
-            .alert("Delete Session", isPresented: $showDeleteConfirm) {
-                Button("Delete", role: .destructive) {
-                    Task {
-                        await DataStore.shared.removeSaunaSession(id: session.id)
-                        await loadData()
-                    }
-                    editingSauna = nil
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Are you sure you want to delete this sauna session?")
-            }
-        }
     }
 
     // MARK: - Actions
@@ -636,5 +557,103 @@ struct SaunaPresetManagerView: View {
                 #endif
             }
         }
+    }
+}
+
+private struct SaunaEditSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
+    @State private var saveRefused = false
+    @State private var showDeleteConfirm = false
+    @State private var editSaunaType: SaunaType
+    @State private var editSaunaTemp: String
+    @State private var editSaunaDuration: String
+    @State private var editSaunaDate: String
+
+    private let session: SaunaSession
+    private let onSave: (SaunaSession) async -> Bool
+    private let onDelete: () async -> Void
+
+    init(
+        session: SaunaSession,
+        onSave: @escaping (SaunaSession) async -> Bool,
+        onDelete: @escaping () async -> Void
+    ) {
+        self.session = session
+        self.onSave = onSave
+        self.onDelete = onDelete
+        _editSaunaType = State(initialValue: session.saunaType)
+        _editSaunaTemp = State(initialValue: "\(session.temperatureF)")
+        _editSaunaDuration = State(initialValue: "\(session.durationMinutes)")
+        _editSaunaDate = State(initialValue: session.date)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Type", selection: $editSaunaType) {
+                    ForEach(SaunaType.allCases, id: \.self) { type in
+                        Text(type.rawValue).tag(type)
+                    }
+                }
+                TextField("Temperature (\u{00B0}F)", text: $editSaunaTemp)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                TextField("Duration (minutes)", text: $editSaunaDuration)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                TextField("Date (YYYY-MM-DD)", text: $editSaunaDate)
+
+                Section {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label("Delete Session", systemImage: "trash")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .disabled(isSaving)
+            .saveRefusedNotice(saveRefused)
+            .macGroupedFormStyle()
+            .macSheetFrame(minHeight: 360, idealHeight: 480)
+            .navigationTitle("Edit Session")
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        guard let temp = Int(editSaunaTemp),
+                              let dur = Int(editSaunaDuration) else { return }
+                        let updated = SaunaSession(
+                            id: session.id,
+                            saunaType: editSaunaType,
+                            temperatureF: temp,
+                            durationMinutes: dur,
+                            date: editSaunaDate
+                        )
+                        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) {
+                            await onSave(updated)
+                        }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+            .alert("Delete Session", isPresented: $showDeleteConfirm) {
+                Button("Delete", role: .destructive) {
+                    Task { await onDelete() }
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Are you sure you want to delete this sauna session?")
+            }
+        }
+        .interactiveDismissDisabled(isSaving)
     }
 }
