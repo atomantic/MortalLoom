@@ -1422,34 +1422,10 @@ actor DataStore {
         return save(d)
     }
 
-    /// Set the same status across multiple action IDs for a finding in a single save.
-    @discardableResult
-    func setGenomeActionStatuses(
-        rsid: String,
-        actionIds: [String],
-        status: GenomeActionStatus
-    ) -> Bool {
-        var d = load()
-        let today = DateFormatting.todayString()
-        for actionId in actionIds {
-            let key = GenomeActionState.key(rsid: rsid, actionId: actionId)
-            let existing = d.genomeActionStates[key]
-            d.genomeActionStates[key] = GenomeActionState(
-                key: key,
-                status: status,
-                updatedAt: today,
-                note: existing?.note,
-                linkedGoalId: existing?.linkedGoalId,
-                linkedHabitId: existing?.linkedHabitId,
-                linkedVisitNoteId: existing?.linkedVisitNoteId
-            )
-        }
-        return save(d)
-    }
-
     /// Restore a snoozed or dismissed genome finding back to active priorities
     /// in a single save. Removes the finding-level sentinel entry and resets
-    /// any snoozed/dismissed action states for the finding back to `.pending`.
+    /// any legacy snoozed/dismissed action states for the finding back to
+    /// `.pending`, leaving completed/discussed/in-progress actions intact.
     @discardableResult
     func restoreGenomeFinding(rsid: String, actionIds: [String]) -> Bool {
         var d = load()
