@@ -512,13 +512,17 @@ enum Clipboard {
             ]
         )
         #elseif os(macOS)
+        // Build the complete item (text plus markers) before publishing it, so no
+        // clipboard manager can observe the text without its markers.
+        let item = NSPasteboardItem()
+        item.setString(string, forType: .string)
+        for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType"] {
+            item.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
+        }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.prepareForNewContents(with: .currentHostOnly)
-        pasteboard.setString(string, forType: .string)
-        for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType"] {
-            pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
-        }
+        pasteboard.writeObjects([item])
         #endif
     }
 }
