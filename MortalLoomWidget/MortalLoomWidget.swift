@@ -159,6 +159,14 @@ private func urgencyColor(_ goal: WidgetGoal) -> Color {
     return .blue
 }
 
+/// Footer status for the small widget. Always returns a value so the footer
+/// (and its redacted placeholder) is present in every state.
+private func statusFootnote(_ snapshot: WidgetSnapshot) -> (text: String, color: Color) {
+    if snapshot.overdueCount > 0 { return ("\(snapshot.overdueCount) overdue", .red) }
+    if snapshot.needsCheckInCount > 0 { return ("\(snapshot.needsCheckInCount) need check-in", .orange) }
+    return ("Up to date", .secondary)
+}
+
 private func categoryIcon(_ category: String?) -> String {
     switch category {
     case "health": return "heart.fill"
@@ -305,17 +313,11 @@ struct SmallWidgetView: View {
                         .monospacedDigit()
                         .privacySensitive()
                     Spacer()
-                    if snapshot.overdueCount > 0 {
-                        Text("\(snapshot.overdueCount) overdue")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.red)
-                            .privacySensitive()
-                    } else if snapshot.needsCheckInCount > 0 {
-                        Text("\(snapshot.needsCheckInCount) need check-in")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.orange)
-                            .privacySensitive()
-                    }
+                    let footnote = statusFootnote(snapshot)
+                    Text(footnote.text)
+                        .font(.system(size: 9))
+                        .foregroundStyle(footnote.color)
+                        .privacySensitive()
                 }
             }
             .containerBackground(.fill.tertiary, for: .widget)
@@ -422,17 +424,15 @@ struct MediumWidgetView: View {
                     goalRow(goal)
                 }
 
-                if snapshot.overdueCount > 0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.red)
-                        Text("\(snapshot.overdueCount) overdue")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.red)
-                            .privacySensitive()
-                    }
+                // Always rendered so a redacted placeholder never reveals whether anything is overdue.
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9))
+                    Text(snapshot.overdueCount > 0 ? "\(snapshot.overdueCount) overdue" : "None overdue")
+                        .font(.system(size: 10, weight: .semibold))
                 }
+                .foregroundStyle(snapshot.overdueCount > 0 ? .red : .secondary)
+                .privacySensitive()
             }
             .containerBackground(.fill.tertiary, for: .widget)
         } else {
