@@ -34,6 +34,11 @@ final class NotificationService {
     /// switch) so any queued or in-flight `reconcileStagnationAlerts` call
     /// aborts instead of re-adding prior-account alerts.
     private var reconciliationGeneration: UInt64 = 0
+    /// Current generation token; callers that compute signals asynchronously
+    /// before scheduling reconciliation can snapshot this token and pass it
+    /// to `reconcileStagnationAlerts(_:generation:)` so stale batches from a
+    /// cleared session are rejected.
+    var currentReconciliationGeneration: UInt64 { reconciliationGeneration }
     /// Serializes stagnation reconciliations and clears across `await`
     /// suspension points so a clear never interleaves with a reconciliation.
     private var stagnationTask: Task<Void, Never>?
@@ -268,8 +273,9 @@ final class NotificationService {
     ///
     /// Called after any goal/habit state change that might affect signals.
     /// Idempotent — safe to call repeatedly.
-    func reconcileStagnationAlerts(_ signals: [StagnationSignal]) async {
-        let generation = reconciliationGeneration
+    func reconcileStagnationAlerts(_ signals: [StagnationSignal], generation expectedGeneration: UInt64? = nil) async {
+        let generation = expectedGeneration ?? reconciliationGeneration
+        guard generation == reconciliationGeneration else { return }
         await enqueueStagnationWork { [self] in
             guard generation == reconciliationGeneration else { return }
             let enabled = UserDefaults.standard.bool(forKey: Self.stagnationAlertsEnabledKey)

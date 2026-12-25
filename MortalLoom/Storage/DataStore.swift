@@ -132,6 +132,7 @@ actor DataStore {
     private var data: AppData = .empty
     private var loaded = false
     private var needsRecovery = false
+    private var pendingWidgetClear = false
     // Exact bytes of the cloud snapshot incorporated into the current state.
     // A timestamp can stay the same across different iCloud revisions.
     private var cloudBaseline: CloudRevision?
@@ -531,6 +532,7 @@ actor DataStore {
     // HealthKit-only data is valid JSON and counts as user data; neither fact
     // establishes that iCloud has downloaded the latest version of the file.
     func load() -> AppData {
+        if pendingWidgetClear { clearWidgetSnapshot(allowInSampleMode: true) }
         if loaded || needsRecovery { return data }
         cloudWait = nil
         let local = readStoreFile(localURL)
@@ -660,13 +662,16 @@ actor DataStore {
 
     func publishWidgetSnapshot() {
         guard let widgetPublisher, !sampleDataMode, !needsRecovery else { return }
+        pendingWidgetClear = false
         widgetPublisher(data)
     }
 
     @discardableResult
     private func clearWidgetSnapshot(allowInSampleMode: Bool = false) -> Bool {
         guard let widgetClearer, allowInSampleMode || !sampleDataMode else { return true }
-        return widgetClearer()
+        let cleared = widgetClearer()
+        pendingWidgetClear = !cleared
+        return cleared
     }
 
     func ensureLoaded(retry: Bool = false) -> Startup {

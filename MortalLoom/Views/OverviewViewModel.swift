@@ -150,8 +150,9 @@ final class OverviewViewModel {
         // Reconcile local notifications against the latest signals so the
         // user isn't nagged about stagnation that no longer exists.
         let signalsSnapshot = cachedStagnationSignals
+        let generation = NotificationService.shared.currentReconciliationGeneration
         Task { @MainActor in
-            await NotificationService.shared.reconcileStagnationAlerts(signalsSnapshot)
+            await NotificationService.shared.reconcileStagnationAlerts(signalsSnapshot, generation: generation)
         }
         if let dc = deathClock {
             levDeathClock = DeathClockEngine.calculateLEVResult(standardResult: dc, birthDateStr: birthDate, levTargetAge: data.profile.levTargetAge)
