@@ -59,9 +59,8 @@ struct EpigeneticAgeView: View {
     private func deleteTest(_ test: EpigeneticTest) {
         deleteRefused = false
         Task { @MainActor in
-            if await vm.removeEpigeneticTest(id: test.id) {
-                testPendingDelete = nil
-            } else {
+            let removed = await vm.removeEpigeneticTest(id: test.id)
+            if !removed {
                 deleteRefused = true
             }
         }
