@@ -80,7 +80,10 @@ struct BodyView: View {
     @State private var latestBasalEnergy: Double?
 
     // Manual entry
+    @State private var manualEntries: [BodyEntry] = []
     @State private var showingManualEntry = false
+    @State private var showingManualEntries = false
+    @State private var entryPendingDelete: BodyEntry?
     @State private var manualWeight = ""
     @State private var manualBodyFat = ""
     @State private var weightSave: EntrySaveState = .idle
@@ -207,16 +210,112 @@ struct BodyView: View {
             if showingManualEntry {
                 manualEntryForm
             }
+
+            if !manualEntries.isEmpty {
+                manualEntriesSection
+            }
         }
         .padding()
         .cardStyle()
+        .alert(
+            "Delete Manual Entry",
+            isPresented: Binding(
+                get: { entryPendingDelete != nil },
+                set: { if !$0 { entryPendingDelete = nil } }
+            ),
+            presenting: entryPendingDelete
+        ) { entry in
+            Button("Delete", role: .destructive) {
+                deleteManualEntry(entry)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { entry in
+            Text("Delete the manual entry from \(DateFormatting.displayDate(entry.date))?")
+        }
+    }
+
+    private var manualEntriesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DisclosureGroup(
+                "Manual Entries (\(manualEntries.count))",
+                isExpanded: $showingManualEntries
+            ) {
+                VStack(spacing: 0) {
+                    ForEach(manualEntries) { entry in
+                        manualEntryRow(entry)
+                        if entry.id != manualEntries.last?.id {
+                            Divider()
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+            .font(.subheadline)
+            .foregroundColor(.textSecondary)
+
+            if weightSave == .refused && !showingManualEntry {
+                SaveRefusedNotice()
+            }
+        }
+    }
+
+    private func manualEntryRow(_ entry: BodyEntry) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(DateFormatting.displayDate(entry.date))
+                    .font(.caption.bold())
+                    .foregroundColor(.textPrimary)
+                Text(manualEntrySummary(entry))
+                    .font(.caption)
+                    .foregroundColor(.textSecondary)
+                    .monospacedDigit()
+            }
+            Spacer()
+            Button(role: .destructive) {
+                entryPendingDelete = entry
+            } label: {
+                Image(systemName: "trash")
+                    .font(.caption)
+                    .foregroundColor(.danger)
+                    .padding(6)
+            }
+            .buttonStyle(.borderless)
+            .disabled(weightSave == .saving)
+            .accessibilityLabel("Delete manual entry from \(DateFormatting.displayDate(entry.date))")
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func manualEntrySummary(_ entry: BodyEntry) -> String {
+        var parts: [String] = []
+        if let weight = entry.weightLbs {
+            parts.append(String(format: "%.1f lbs", weight))
+        }
+        if let fat = entry.bodyFatPct {
+            parts.append(String(format: "%.1f%% fat", fat))
+        }
+        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+    }
+
+    nonisolated static func validateManualMeasurements(weightText: String, bodyFatText: String) -> (weight: Double, fat: Double?)? {
+        let trimmedWeight = weightText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let weight = Double(trimmedWeight), weight.isFinite, weight > 0 else { return nil }
+        let trimmedFat = bodyFatText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedFat.isEmpty {
+            return (weight, nil)
+        }
+        guard let fat = Double(trimmedFat), fat.isFinite, (1.0...75.0).contains(fat) else { return nil }
+        return (weight, fat)
+    }
+
+    nonisolated static func manualBodyEntries(from entries: [BodyEntry]) -> [BodyEntry] {
+        entries
+            .filter { $0.weightFromHealthKit != true && $0.bodyFatFromHealthKit != true }
+            .sorted { $0.date > $1.date }
     }
 
     private var manualMeasurements: (weight: Double, fat: Double?)? {
-        guard let weight = Double(manualWeight), weight.isFinite else { return nil }
-        let fat = Double(manualBodyFat)
-        guard manualBodyFat.isEmpty || fat?.isFinite == true else { return nil }
-        return (weight, fat)
+        Self.validateManualMeasurements(weightText: manualWeight, bodyFatText: manualBodyFat)
     }
 
     private var manualEntryForm: some View {
@@ -1158,6 +1257,7 @@ struct BodyView: View {
         let data = await DataStore.shared.getData()
         eyeExams = data.eyeExams
         sortedEyeExams = data.eyeExams.sorted(by: { $0.date > $1.date })
+        manualEntries = Self.manualBodyEntries(from: data.bodyEntries)
         userSex = data.profile.biologicalSex
         userAge = 0
         if let birthStr = data.profile.birthDate,
@@ -1317,6 +1417,22 @@ struct BodyView: View {
             manualBodyFat = ""
             showingManualEntry = false
             weightSave = .idle
+            await loadData()
+            await loadHealthKitData()
+        }
+    }
+
+    private func deleteManualEntry(_ entry: BodyEntry) {
+        guard weightSave != .saving else { return }
+        weightSave = .saving
+        Task {
+            guard await DataStore.shared.removeBodyEntry(id: entry.id) else {
+                weightSave = .refused
+                return
+            }
+            weightSave = .idle
+            await loadData()
+            await loadHealthKitData()
         }
     }
 

@@ -210,6 +210,48 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertTrue(data.bodyEntries.isEmpty)
     }
 
+    func testManualMeasurementsValidation() {
+        // Valid weight with and without optional body fat
+        let weightOnly = BodyView.validateManualMeasurements(weightText: "175.5", bodyFatText: "")
+        XCTAssertEqual(weightOnly?.weight, 175.5)
+        XCTAssertNil(weightOnly?.fat)
+
+        let weightAndFat = BodyView.validateManualMeasurements(weightText: " 180 ", bodyFatText: " 18.5 ")
+        XCTAssertEqual(weightAndFat?.weight, 180)
+        XCTAssertEqual(weightAndFat?.fat, 18.5)
+
+        // Boundary body fat values (1% and 75% inclusive)
+        XCTAssertEqual(BodyView.validateManualMeasurements(weightText: "150", bodyFatText: "1")?.fat, 1)
+        XCTAssertEqual(BodyView.validateManualMeasurements(weightText: "150", bodyFatText: "75")?.fat, 75)
+
+        // Non-positive or non-finite weight rejected
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "0", bodyFatText: ""))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "-10", bodyFatText: ""))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "nan", bodyFatText: ""))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "inf", bodyFatText: ""))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "", bodyFatText: ""))
+
+        // Out-of-range or invalid body fat rejected
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "0"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "0.9"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "-5"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "75.1"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "100"))
+        XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "abc"))
+    }
+
+    func testManualBodyEntriesFilteringAndSort() {
+        let manualOlder = BodyEntry(date: "2026-01-01", weightLbs: 180)
+        let manualNewer = BodyEntry(date: "2026-01-05", weightLbs: 178, bodyFatPct: 16.2)
+        var hkWeight = BodyEntry(date: "2026-01-06", weightLbs: 177)
+        hkWeight.weightFromHealthKit = true
+        var hkFat = BodyEntry(date: "2026-01-04", weightLbs: 179, bodyFatPct: 17.0)
+        hkFat.bodyFatFromHealthKit = true
+
+        let result = BodyView.manualBodyEntries(from: [manualOlder, hkWeight, hkFat, manualNewer])
+        XCTAssertEqual(result.map(\.id), [manualNewer.id, manualOlder.id])
+    }
+
     func testEpigeneticTestAddRemove() async {
         let test = EpigeneticTest(date: "2026-01-01", chronologicalAge: 40, biologicalAge: 36)
         await DataStore.shared.addEpigeneticTest(test)
