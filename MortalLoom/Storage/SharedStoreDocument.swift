@@ -46,6 +46,11 @@ enum SharedStoreDocument: Codable, Equatable {
         return rows
     }
 
+    private var number: Decimal? {
+        guard case .number(let number) = self else { return nil }
+        return number
+    }
+
     private var string: String? {
         guard case .string(let string) = self else { return nil }
         return string
@@ -117,13 +122,45 @@ enum SharedStoreDocument: Codable, Equatable {
         b.removeValue(forKey: replacementKey)
         l.removeValue(forKey: replacementKey)
         r.removeValue(forKey: replacementKey)
+        // A side that has not seen the latest genome deletion holds results
+        // from the deleted file, so only the other side's scan may survive.
+        var deletion: [String: Self] = [:]
+        if removalMarker(in: l) != removalMarker(in: r) {
+            let newer = removalMarker(in: l) > removalMarker(in: r) ? l : r
+            for key in [genomeRemovalKey, "genomeScanRecord"] {
+                deletion[key] = newer[key]
+                b[key] = nil
+                l[key] = nil
+                r[key] = nil
+            }
+        }
         guard var result = try mergeValue(.object(b), .object(l), .object(r), key: nil)?.fields else {
             throw Conflict()
         }
         // The remote marker describes an actual remote replacement. It is not
         // manufactured by combining local and remote user data.
         result[replacementKey] = rawRemote.fields?[replacementKey]
+        result.merge(deletion) { _, deleted in deleted }
         return try encoded(Self.object(result))
+    }
+
+    private static let genomeRemovalKey = "genomeDataRemovedAt"
+
+    /// Zero for a missing or ignored marker, matching `AppData` decoding.
+    private static func removalMarker(in fields: [String: Self]) -> Decimal {
+        guard let marker = fields[genomeRemovalKey]?.number,
+              marker < Decimal(AppData.genomeRemovalMarkerLimit) else { return 0 }
+        return marker
+    }
+
+    /// A replacement document (an older export or backup) must not forget a
+    /// later genome deletion, or surviving copies would be read again.
+    static func keepingGenomeRemoval(_ bytes: Data, at marker: Int?) throws -> Data {
+        guard let marker, var fields = try parse(bytes).fields,
+              removalMarker(in: fields) < Decimal(marker) else { return bytes }
+        fields[genomeRemovalKey] = .number(Decimal(marker))
+        fields["genomeScanRecord"] = nil
+        return try encoded(Self.object(fields))
     }
 
     private static func identity(_ row: Self, by key: String?) -> String? {
