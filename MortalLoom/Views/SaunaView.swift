@@ -48,9 +48,18 @@ struct SaunaView: View {
             }
         }
         .sheet(isPresented: $showSaunaPresetManager) {
-            SaunaPresetManagerView(presets: $saunaPresets, onSave: { newPresets in
-                Task { await DataStore.shared.setSaunaPresets(newPresets) }
-            })
+            PresetManagerSheet(
+                title: "Sauna Presets",
+                presets: saunaPresets,
+                defaults: SaunaPreset.defaults,
+                detail: { "\($0.saunaType.rawValue) \u{2022} \($0.temperatureF)\u{00B0}F \u{2022} \($0.durationMinutes) min" },
+                onSave: { newPresets in
+                    saunaPresets = newPresets
+                    Task { await DataStore.shared.setSaunaPresets(newPresets) }
+                }
+            ) { addPreset in
+                SaunaPresetFields(onAdd: addPreset)
+            }
         }
         .toast($toastMessage)
     }
@@ -462,12 +471,10 @@ struct SaunaView: View {
     }
 }
 
-// MARK: - Sauna Preset Manager
+// MARK: - Add Sauna Preset
 
-struct SaunaPresetManagerView: View {
-    @Binding var presets: [SaunaPreset]
-    let onSave: ([SaunaPreset]) -> Void
-    @Environment(\.dismiss) private var dismiss
+private struct SaunaPresetFields: View {
+    let onAdd: (SaunaPreset) -> Void
 
     @State private var newName = ""
     @State private var newType: SaunaType = .infrared
@@ -475,85 +482,32 @@ struct SaunaPresetManagerView: View {
     @State private var newDuration = "25"
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Existing Presets") {
-                    ForEach(presets) { preset in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(preset.name)
-                                    .font(.subheadline)
-                                Text("\(preset.saunaType.rawValue) \u{2022} \(preset.temperatureF)\u{00B0}F \u{2022} \(preset.durationMinutes) min")
-                                    .font(.caption)
-                                    .foregroundColor(.textMuted)
-                            }
-                            Spacer()
-                        }
-                    }
-                    .onDelete { indexSet in
-                        presets.remove(atOffsets: indexSet)
-                    }
-                    .onMove { from, to in
-                        presets.move(fromOffsets: from, toOffset: to)
-                    }
-                }
-
-                Section("Add Preset") {
-                    TextField("Name", text: $newName)
-                    Picker("Type", selection: $newType) {
-                        ForEach(SaunaType.allCases, id: \.self) { type in
-                            Text(type.rawValue).tag(type)
-                        }
-                    }
-                    .onChange(of: newType) { _, type in
-                        newTemp = "\(type.defaultTempF)"
-                        newDuration = "\(type.defaultMinutes)"
-                    }
-                    TextField("Temperature (\u{00B0}F)", text: $newTemp)
-                        #if os(iOS)
-                        .keyboardType(.numberPad)
-                        #endif
-                    TextField("Duration (min)", text: $newDuration)
-                        #if os(iOS)
-                        .keyboardType(.numberPad)
-                        #endif
-                    Button("Add") {
-                        guard let temp = Int(newTemp), let dur = Int(newDuration), !newName.isEmpty else { return }
-                        presets.append(SaunaPreset(name: newName, saunaType: newType, temperatureF: temp, durationMinutes: dur))
-                        newName = ""
-                        newTemp = "\(newType.defaultTempF)"
-                        newDuration = "\(newType.defaultMinutes)"
-                    }
-                    .disabled(newName.isEmpty || newTemp.isEmpty || newDuration.isEmpty)
-                }
-
-                Section {
-                    Button("Reset to Defaults") {
-                        presets = SaunaPreset.defaults
-                    }
-                    .foregroundColor(.danger)
-                }
-            }
-            .navigationTitle("Sauna Presets")
-            .inlineNavigationTitle()
-            .macSheetFrame(minHeight: 480, idealHeight: 560)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        onSave(presets)
-                        dismiss()
-                    }
-                }
-                #if os(iOS)
-                ToolbarItem(placement: .topBarLeading) {
-                    EditButton()
-                }
-                #endif
+        TextField("Name", text: $newName)
+        Picker("Type", selection: $newType) {
+            ForEach(SaunaType.allCases, id: \.self) { type in
+                Text(type.rawValue).tag(type)
             }
         }
+        .onChange(of: newType) { _, type in
+            newTemp = "\(type.defaultTempF)"
+            newDuration = "\(type.defaultMinutes)"
+        }
+        TextField("Temperature (\u{00B0}F)", text: $newTemp)
+            #if os(iOS)
+            .keyboardType(.numberPad)
+            #endif
+        TextField("Duration (min)", text: $newDuration)
+            #if os(iOS)
+            .keyboardType(.numberPad)
+            #endif
+        Button("Add") {
+            guard let temp = Int(newTemp), let dur = Int(newDuration), !newName.isEmpty else { return }
+            onAdd(SaunaPreset(name: newName, saunaType: newType, temperatureF: temp, durationMinutes: dur))
+            newName = ""
+            newTemp = "\(newType.defaultTempF)"
+            newDuration = "\(newType.defaultMinutes)"
+        }
+        .disabled(newName.isEmpty || newTemp.isEmpty || newDuration.isEmpty)
     }
 }
 

@@ -50,9 +50,18 @@ struct NicotineView: View {
             }
         }
         .sheet(isPresented: $showNicotinePresetManager) {
-            NicotinePresetManagerView(presets: $nicotinePresets, onSave: { newPresets in
-                Task { await DataStore.shared.setNicotinePresets(newPresets) }
-            })
+            PresetManagerSheet(
+                title: "Nicotine Presets",
+                presets: nicotinePresets,
+                defaults: NicotinePreset.defaults,
+                detail: { "\(String(format: "%.1f", $0.mgPerUnit))mg" },
+                onSave: { newPresets in
+                    nicotinePresets = newPresets
+                    Task { await DataStore.shared.setNicotinePresets(newPresets) }
+                }
+            ) { addPreset in
+                NicotinePresetFields(onAdd: addPreset)
+            }
         }
         .toast($toastMessage)
     }
@@ -506,75 +515,27 @@ struct NicotineView: View {
     }
 }
 
-// MARK: - Nicotine Preset Manager
+// MARK: - Add Nicotine Preset
 
-struct NicotinePresetManagerView: View {
-    @Binding var presets: [NicotinePreset]
-    let onSave: ([NicotinePreset]) -> Void
-    @Environment(\.dismiss) private var dismiss
+private struct NicotinePresetFields: View {
+    let onAdd: (NicotinePreset) -> Void
 
     @State private var newName = ""
     @State private var newMg = ""
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Existing Presets") {
-                    ForEach(presets) { preset in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(preset.name)
-                                    .font(.subheadline)
-                                Text("\(String(format: "%.1f", preset.mgPerUnit))mg")
-                                    .font(.caption)
-                                    .foregroundColor(.textMuted)
-                            }
-                            Spacer()
-                        }
-                    }
-                    .onDelete { indexSet in
-                        presets.remove(atOffsets: indexSet)
-                    }
-                    .onMove { from, to in
-                        presets.move(fromOffsets: from, toOffset: to)
-                    }
-                }
-
-                Section("Add Preset") {
-                    TextField("Product Name", text: $newName)
-                    TextField("mg per unit", text: $newMg)
-                        #if os(iOS)
-                        .keyboardType(.decimalPad)
-                        #endif
-                    Button("Add") {
-                        guard let mg = Double(newMg), !newName.isEmpty else { return }
-                        presets.append(NicotinePreset(name: newName, mgPerUnit: mg))
-                        newName = ""
-                        newMg = ""
-                    }
-                    .disabled(newName.isEmpty || newMg.isEmpty)
-                }
-            }
-            .navigationTitle("Nicotine Presets")
-            .inlineNavigationTitle()
-            .macSheetFrame(minHeight: 480, idealHeight: 560)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        onSave(presets)
-                        dismiss()
-                    }
-                }
-                #if os(iOS)
-                ToolbarItem(placement: .topBarLeading) {
-                    EditButton()
-                }
-                #endif
-            }
+        TextField("Product Name", text: $newName)
+        TextField("mg per unit", text: $newMg)
+            #if os(iOS)
+            .keyboardType(.decimalPad)
+            #endif
+        Button("Add") {
+            guard let mg = Double(newMg), !newName.isEmpty else { return }
+            onAdd(NicotinePreset(name: newName, mgPerUnit: mg))
+            newName = ""
+            newMg = ""
         }
+        .disabled(newName.isEmpty || newMg.isEmpty)
     }
 }
 

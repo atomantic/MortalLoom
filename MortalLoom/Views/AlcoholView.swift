@@ -65,9 +65,18 @@ struct AlcoholView: View {
             }
         }
         .sheet(isPresented: $showAlcoholPresetManager) {
-            AlcoholPresetManagerView(presets: $alcoholPresets, onSave: { newPresets in
-                Task { await DataStore.shared.setAlcoholPresets(newPresets) }
-            })
+            PresetManagerSheet(
+                title: "Alcohol Presets",
+                presets: alcoholPresets,
+                defaults: AlcoholPreset.defaults,
+                detail: { "\(String(format: "%.1f", $0.oz))oz, \(String(format: "%.1f", $0.abv))%" },
+                onSave: { newPresets in
+                    alcoholPresets = newPresets
+                    Task { await DataStore.shared.setAlcoholPresets(newPresets) }
+                }
+            ) { addPreset in
+                AlcoholPresetFields(onAdd: addPreset)
+            }
         }
         .toast($toastMessage)
     }
@@ -738,88 +747,33 @@ struct AlcoholView: View {
     }
 }
 
-// MARK: - Alcohol Preset Manager
+// MARK: - Add Alcohol Preset
 
-struct AlcoholPresetManagerView: View {
-    @Binding var presets: [AlcoholPreset]
-    let onSave: ([AlcoholPreset]) -> Void
-    @Environment(\.dismiss) private var dismiss
+private struct AlcoholPresetFields: View {
+    let onAdd: (AlcoholPreset) -> Void
 
     @State private var newName = ""
     @State private var newOz = ""
     @State private var newABV = ""
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Existing Presets") {
-                    ForEach(presets) { preset in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(preset.name)
-                                    .font(.subheadline)
-                                Text("\(String(format: "%.1f", preset.oz))oz, \(String(format: "%.1f", preset.abv))%")
-                                    .font(.caption)
-                                    .foregroundColor(.textMuted)
-                            }
-                            Spacer()
-                        }
-                    }
-                    .onDelete { indexSet in
-                        presets.remove(atOffsets: indexSet)
-                    }
-                    .onMove { from, to in
-                        presets.move(fromOffsets: from, toOffset: to)
-                    }
-                }
-
-                Section("Add Preset") {
-                    TextField("Name", text: $newName)
-                    TextField("Oz", text: $newOz)
-                        #if os(iOS)
-                        .keyboardType(.decimalPad)
-                        #endif
-                    TextField("ABV %", text: $newABV)
-                        #if os(iOS)
-                        .keyboardType(.decimalPad)
-                        #endif
-                    Button("Add") {
-                        guard let oz = Double(newOz), let abv = Double(newABV), !newName.isEmpty else { return }
-                        presets.append(AlcoholPreset(name: newName, oz: oz, abv: abv))
-                        newName = ""
-                        newOz = ""
-                        newABV = ""
-                    }
-                    .disabled(newName.isEmpty || newOz.isEmpty || newABV.isEmpty)
-                }
-
-                Section {
-                    Button("Reset to Defaults") {
-                        presets = AlcoholPreset.defaults
-                    }
-                    .foregroundColor(.danger)
-                }
-            }
-            .navigationTitle("Alcohol Presets")
-            .inlineNavigationTitle()
-            .macSheetFrame(minHeight: 480, idealHeight: 560)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        onSave(presets)
-                        dismiss()
-                    }
-                }
-                #if os(iOS)
-                ToolbarItem(placement: .topBarLeading) {
-                    EditButton()
-                }
-                #endif
-            }
+        TextField("Name", text: $newName)
+        TextField("Oz", text: $newOz)
+            #if os(iOS)
+            .keyboardType(.decimalPad)
+            #endif
+        TextField("ABV %", text: $newABV)
+            #if os(iOS)
+            .keyboardType(.decimalPad)
+            #endif
+        Button("Add") {
+            guard let oz = Double(newOz), let abv = Double(newABV), !newName.isEmpty else { return }
+            onAdd(AlcoholPreset(name: newName, oz: oz, abv: abv))
+            newName = ""
+            newOz = ""
+            newABV = ""
         }
+        .disabled(newName.isEmpty || newOz.isEmpty || newABV.isEmpty)
     }
 }
 

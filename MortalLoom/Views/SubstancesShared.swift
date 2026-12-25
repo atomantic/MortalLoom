@@ -238,16 +238,96 @@ struct DailyBarChartCard: View {
     }
 }
 
-// MARK: - Quick-Add Preset Row
+// MARK: - Shared Preset Views
 
-/// A preset with a display name and a UUID identity — the shape `QuickAddPresetRow`
-/// needs to render and reorder a tracker's quick-add chips.
+/// A preset with a display name and a UUID identity.
 protocol NamedPreset: Identifiable where ID == UUID {
     var name: String { get }
 }
 
 extension AlcoholPreset: NamedPreset {}
 extension NicotinePreset: NamedPreset {}
+extension SaunaPreset: NamedPreset {}
+
+struct PresetManagerSheet<Preset: NamedPreset, AddFields: View>: View {
+    let title: String
+    let defaults: [Preset]
+    let detail: (Preset) -> String
+    let onSave: ([Preset]) -> Void
+    let addFields: (@escaping (Preset) -> Void) -> AddFields
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: [Preset]
+
+    init(
+        title: String,
+        presets: [Preset],
+        defaults: [Preset],
+        detail: @escaping (Preset) -> String,
+        onSave: @escaping ([Preset]) -> Void,
+        @ViewBuilder addFields: @escaping (@escaping (Preset) -> Void) -> AddFields
+    ) {
+        self.title = title
+        self.defaults = defaults
+        self.detail = detail
+        self.onSave = onSave
+        self.addFields = addFields
+        _draft = State(initialValue: presets)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Existing Presets") {
+                    ForEach(draft) { preset in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(preset.name)
+                                    .font(.subheadline)
+                                Text(detail(preset))
+                                    .font(.caption)
+                                    .foregroundColor(.textMuted)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .onDelete { draft.remove(atOffsets: $0) }
+                    .onMove { draft.move(fromOffsets: $0, toOffset: $1) }
+                }
+
+                Section("Add Preset") {
+                    addFields { draft.append($0) }
+                }
+
+                Section {
+                    Button("Reset to Defaults") { draft = defaults }
+                        .foregroundColor(.danger)
+                }
+            }
+            .navigationTitle(title)
+            .inlineNavigationTitle()
+            .macSheetFrame(minHeight: 480, idealHeight: 560)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        onSave(draft)
+                        dismiss()
+                    }
+                }
+                #if os(iOS)
+                ToolbarItem(placement: .topBarLeading) {
+                    EditButton()
+                }
+                #endif
+            }
+        }
+    }
+}
+
+// MARK: - Quick-Add Preset Row
 
 /// The "Quick Add" card with a horizontal row of tappable preset chips, shared by
 /// the alcohol and nicotine trackers (whose chips are plain name labels). Sauna's
