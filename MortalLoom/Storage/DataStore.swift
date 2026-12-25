@@ -1680,21 +1680,22 @@ actor DataStore {
     /// note — are the source of truth for what was discussed, and a deliberately
     /// unchecked (pending) action must not be auto-completed.
     @discardableResult
-    func addVisitNote(_ note: VisitNote, autoDiscussPending: Bool = true) -> Bool {
+    func addVisitNote(
+        _ note: VisitNote, actionIds: [String] = [], autoDiscussPending: Bool = true
+    ) -> Bool {
         var d = load()
         d.genomeVisitNotes.append(note)
         if autoDiscussPending {
             let prefix = "\(note.findingKey):"
-            for (key, state) in d.genomeActionStates where key.hasPrefix(prefix) && state.status == .pending {
-                d.genomeActionStates[key] = GenomeActionState(
-                    key: key,
-                    status: .discussed,
-                    updatedAt: DateFormatting.todayString(),
-                    note: state.note,
-                    linkedGoalId: state.linkedGoalId,
-                    linkedHabitId: state.linkedHabitId,
-                    linkedVisitNoteId: note.id
-                )
+            let actionKeys = actionIds.map { GenomeActionState.key(rsid: note.findingKey, actionId: $0) }
+            let storedKeys = d.genomeActionStates.keys.filter { $0.hasPrefix(prefix) }
+            for key in Set(actionKeys).union(storedKeys) {
+                var state = d.genomeActionStates[key] ?? GenomeActionState(key: key)
+                guard state.status == .pending else { continue }
+                state.status = .discussed
+                state.updatedAt = DateFormatting.todayString()
+                state.linkedVisitNoteId = note.id
+                d.genomeActionStates[key] = state
             }
         }
         return save(d)
