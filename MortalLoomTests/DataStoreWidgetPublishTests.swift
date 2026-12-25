@@ -46,6 +46,7 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         let encoded = try WidgetSnapshotStore.makeEncoder().encode(snapshot)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         XCTAssertEqual(json["updatedAt"] as? String, "2025-01-01T00:00:00Z")
+        XCTAssertNil(json["healthScore"], "healthScore must not be encoded into the App Group snapshot")
 
         let decoded = try WidgetSnapshotStore.makeDecoder().decode(WidgetSnapshot.self, from: encoded)
         XCTAssertEqual(decoded.goals.count, 1)
@@ -59,7 +60,7 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         XCTAssertEqual(decoded.activeCount, 3)
         XCTAssertEqual(decoded.overdueCount, 1)
         XCTAssertEqual(decoded.needsCheckInCount, 2)
-        XCTAssertEqual(decoded.healthScore, 82)
+        XCTAssertEqual(decoded.healthScore, 0)
         XCTAssertEqual(decoded.updatedAt, date)
         XCTAssertEqual(decoded.apexTitle, "Explore outdoors")
         XCTAssertEqual(decoded.alignmentScore, 64)
@@ -81,7 +82,7 @@ final class DataStoreWidgetPublishTests: XCTestCase {
 
         let snapshot = try WidgetSnapshotStore.makeDecoder().decode(WidgetSnapshot.self, from: Data(legacy.utf8))
         XCTAssertEqual(snapshot.updatedAt, Date(timeIntervalSince1970: 1_735_689_600))
-        XCTAssertEqual(snapshot.healthScore, 82)
+        XCTAssertEqual(snapshot.healthScore, 0)
         XCTAssertNil(snapshot.apexTitle)
         XCTAssertNil(snapshot.alignmentScore)
         XCTAssertNil(snapshot.todaysPrompt)
