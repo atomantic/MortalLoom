@@ -277,12 +277,12 @@ struct AlcoholView: View {
         let drinkingDays = dataPoints.filter { $0.standardDrinks > 0.5 }
         let soberDays = dataPoints.filter { $0.standardDrinks <= 0.5 }
 
-        let avgDeepDrinking = substanceAverage(drinkingDays.compactMap(\.nextNightDeepPct))
-        let avgDeepSober = substanceAverage(soberDays.compactMap(\.nextNightDeepPct))
-        let avgRemDrinking = substanceAverage(drinkingDays.compactMap(\.nextNightRemPct))
-        let avgRemSober = substanceAverage(soberDays.compactMap(\.nextNightRemPct))
-        let avgHoursDrinking = substanceAverage(drinkingDays.compactMap(\.nextNightTotalHours))
-        let avgHoursSober = substanceAverage(soberDays.compactMap(\.nextNightTotalHours))
+        let avgDeepDrinking = drinkingDays.compactAverage(\.nextNightDeepPct)
+        let avgDeepSober = soberDays.compactAverage(\.nextNightDeepPct)
+        let avgRemDrinking = drinkingDays.compactAverage(\.nextNightRemPct)
+        let avgRemSober = soberDays.compactAverage(\.nextNightRemPct)
+        let avgHoursDrinking = drinkingDays.compactAverage(\.nextNightTotalHours)
+        let avgHoursSober = soberDays.compactAverage(\.nextNightTotalHours)
 
         let hasData = !drinkingDays.isEmpty && !soberDays.isEmpty
             && avgDeepDrinking != nil && avgDeepSober != nil
@@ -423,8 +423,8 @@ struct AlcoholView: View {
         let drinkingDays = dataPoints.filter { $0.standardDrinks > 0.5 }
         let soberDays = dataPoints.filter { $0.standardDrinks <= 0.5 }
 
-        let avgDistDrinking = substanceAverage(drinkingDays.compactMap(\.nextNightDisturbances))
-        let avgDistSober = substanceAverage(soberDays.compactMap(\.nextNightDisturbances))
+        let avgDistDrinking = drinkingDays.compactAverage(\.nextNightDisturbances)
+        let avgDistSober = soberDays.compactAverage(\.nextNightDisturbances)
 
         let hasData = !drinkingDays.isEmpty && !soberDays.isEmpty
             && avgDistDrinking != nil && avgDistSober != nil

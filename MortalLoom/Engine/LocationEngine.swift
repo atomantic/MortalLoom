@@ -96,12 +96,6 @@ enum LocationEngine {
             .sorted { $0.name < $1.name }
     }
 
-    /// Countries for which region-level data exists.
-    static func hasRegionalData(_ countryCode: String) -> Bool {
-        let prefix = countryCode.uppercased() + "-"
-        return regionDeltas.keys.contains { $0.hasPrefix(prefix) }
-    }
-
     // MARK: Combined location adjustment
 
     static func locationAdjustment(countryCode: String?, regionCode: String? = nil, airQuality: AirQualityLevel?) -> Double {

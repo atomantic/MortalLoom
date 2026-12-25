@@ -124,12 +124,12 @@ struct SaunaView: View {
         let saunaDays = dataPoints.filter { $0.saunaMinutes > 0 }
         let restDays = dataPoints.filter { $0.saunaMinutes == 0 }
 
-        let avgHRVSauna = substanceAverage(saunaDays.compactMap(\.nextDayHRV))
-        let avgHRVRest = substanceAverage(restDays.compactMap(\.nextDayHRV))
-        let avgDeepSauna = substanceAverage(saunaDays.compactMap(\.nextNightDeepPct))
-        let avgDeepRest = substanceAverage(restDays.compactMap(\.nextNightDeepPct))
-        let avgRemSauna = substanceAverage(saunaDays.compactMap(\.nextNightRemPct))
-        let avgRemRest = substanceAverage(restDays.compactMap(\.nextNightRemPct))
+        let avgHRVSauna = saunaDays.compactAverage(\.nextDayHRV)
+        let avgHRVRest = restDays.compactAverage(\.nextDayHRV)
+        let avgDeepSauna = saunaDays.compactAverage(\.nextNightDeepPct)
+        let avgDeepRest = restDays.compactAverage(\.nextNightDeepPct)
+        let avgRemSauna = saunaDays.compactAverage(\.nextNightRemPct)
+        let avgRemRest = restDays.compactAverage(\.nextNightRemPct)
 
         let hasData = !saunaDays.isEmpty && !restDays.isEmpty
             && (avgHRVSauna != nil && avgHRVRest != nil

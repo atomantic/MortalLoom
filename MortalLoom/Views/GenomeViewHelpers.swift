@@ -166,17 +166,6 @@ enum GenomeViewHelpers {
         }
     }
 
-    static func iconForStatus(_ status: GenomeMarkerStatus, polarity: MarkerPolarity = .risk) -> String {
-        switch (status, polarity) {
-        case (.beneficial, _): "checkmark.circle.fill"
-        case (.typical, _): "minus.circle.fill"
-        case (.concern, .protective), (.majorConcern, .protective): "minus.circle.fill"
-        case (.concern, .risk): "exclamationmark.triangle.fill"
-        case (.majorConcern, .risk): "exclamationmark.octagon.fill"
-        case (.notFound, _): "questionmark.circle"
-        }
-    }
-
     static func statusLabel(_ status: GenomeMarkerStatus, polarity: MarkerPolarity = .risk) -> String {
         switch (status, polarity) {
         case (.beneficial, .protective): "Beneficial Variant"

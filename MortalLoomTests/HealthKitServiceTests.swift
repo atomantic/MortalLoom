@@ -40,14 +40,6 @@ final class HealthKitServiceTests: XCTestCase {
         XCTAssertTrue(stats.isEmpty)
     }
 
-    func testDailySleepHoursEmptyForFutureRange() async {
-        guard HealthKitService.shared.isAvailable else { return }
-        let from = Date(timeIntervalSinceNow: 60 * 60 * 24 * 365 * 10)
-        let to = Date(timeIntervalSinceNow: 60 * 60 * 24 * 365 * 10 + 60 * 60 * 24 * 7)
-        let sleep = await HealthKitService.shared.dailySleepHours(from: from, to: to)
-        XCTAssertTrue(sleep.isEmpty)
-    }
-
     func testDailyMindfulMinutesEmptyForFutureRange() async {
         guard HealthKitService.shared.isAvailable else { return }
         let from = Date(timeIntervalSinceNow: 60 * 60 * 24 * 365 * 10)
