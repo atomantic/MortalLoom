@@ -125,27 +125,39 @@ backup_real_data() {
         abort_backup "$BACKUP_ROOT is not a real directory"
     fi
 
+    # Strip any inherited ACL that could grant other accounts access (mode bits alone do not cover ACLs)
+    chmod -N "$BACKUP_ROOT" || abort_backup "could not remove ACLs from $BACKUP_ROOT"
+
     BACKUP_DIR=$(mktemp -d "$BACKUP_ROOT/backup_${BACKUP_TS}.XXXXXX") \
         || abort_backup "could not create per-run backup directory"
     if [[ -z "$BACKUP_DIR" || ! -d "$BACKUP_DIR" || -L "$BACKUP_DIR" ]]; then
         abort_backup "per-run backup directory is invalid: $BACKUP_DIR"
     fi
+    chmod -N "$BACKUP_DIR" || abort_backup "could not remove ACLs from $BACKUP_DIR"
 
+    # Hash the source before and the copy after: a mismatch means the file changed
+    # mid-copy (e.g. iCloud sync), so the recorded hash would not describe the backup.
     if [[ -f "$LOCAL_DATA" ]]; then
+        local src_md5
+        src_md5=$(md5 -q "$LOCAL_DATA") || abort_backup "could not hash local MortalLoom.json"
+        PRE_LOCAL_PERM=$(stat -f %Lp "$LOCAL_DATA") || abort_backup "could not read local file mode"
         cp "$LOCAL_DATA" "$BACKUP_DIR/local.json" || abort_backup "copy of local MortalLoom.json failed"
         chmod 600 "$BACKUP_DIR/local.json" || abort_backup "could not chmod 600 local backup"
-        PRE_LOCAL_PERM=$(stat -f %Lp "$LOCAL_DATA") || abort_backup "could not read local file mode"
-        PRE_LOCAL_MD5=$(md5 -q "$LOCAL_DATA") || abort_backup "could not hash local MortalLoom.json"
+        PRE_LOCAL_MD5=$(md5 -q "$BACKUP_DIR/local.json") || abort_backup "could not hash local backup"
+        [[ "$PRE_LOCAL_MD5" == "$src_md5" ]] || abort_backup "local MortalLoom.json changed while being copied"
         echo "  📦 local  backed up (md5 ${PRE_LOCAL_MD5:0:12}…)"
     else
         echo "  📦 local  file does not exist (nothing to back up)"
     fi
 
     if [[ -f "$ICLOUD_DATA" ]]; then
+        local src_md5
+        src_md5=$(md5 -q "$ICLOUD_DATA") || abort_backup "could not hash iCloud MortalLoom.json"
+        PRE_ICLOUD_PERM=$(stat -f %Lp "$ICLOUD_DATA") || abort_backup "could not read iCloud file mode"
         cp "$ICLOUD_DATA" "$BACKUP_DIR/icloud.json" || abort_backup "copy of iCloud MortalLoom.json failed"
         chmod 600 "$BACKUP_DIR/icloud.json" || abort_backup "could not chmod 600 icloud backup"
-        PRE_ICLOUD_PERM=$(stat -f %Lp "$ICLOUD_DATA") || abort_backup "could not read iCloud file mode"
-        PRE_ICLOUD_MD5=$(md5 -q "$ICLOUD_DATA") || abort_backup "could not hash iCloud MortalLoom.json"
+        PRE_ICLOUD_MD5=$(md5 -q "$BACKUP_DIR/icloud.json") || abort_backup "could not hash icloud backup"
+        [[ "$PRE_ICLOUD_MD5" == "$src_md5" ]] || abort_backup "iCloud MortalLoom.json changed while being copied"
         echo "  📦 icloud backed up (md5 ${PRE_ICLOUD_MD5:0:12}…)"
     else
         echo "  📦 icloud file does not exist (nothing to back up)"
@@ -153,9 +165,9 @@ backup_real_data() {
 
     echo "  📦 backup dir: $BACKUP_DIR"
 
-    # Rotate: keep the newest 5 run backups (names sort chronologically), delete the rest.
-    # Only entries directly under BACKUP_ROOT are candidates.
-    ls -1d "$BACKUP_ROOT"/backup_* 2>/dev/null | sort -r | tail -n +6 | while IFS= read -r old; do
+    # Rotate: keep the newest 5 run backups including this one. The current run is
+    # never a candidate, even if clock skew makes it sort oldest.
+    ls -1d "$BACKUP_ROOT"/backup_* 2>/dev/null | grep -v -F -x "$BACKUP_DIR" | sort -r | tail -n +5 | while IFS= read -r old; do
         echo "  🗑  pruning old backup $old"
         rm -rf "$old"
     done
@@ -213,13 +225,20 @@ verify_and_restore() {
     sleep 1
 
     # Restore the original file mode too: the backup copy is 0600, not the real file's mode
+    # Each restore is attempted independently; success is reported only if copy AND chmod succeed
     if [[ $local_ok -eq 0 && -f "$BACKUP_DIR/local.json" ]]; then
-        cp "$BACKUP_DIR/local.json" "$LOCAL_DATA" && chmod "$PRE_LOCAL_PERM" "$LOCAL_DATA"
-        echo "  ♻️  local  restored from backup"
+        if cp "$BACKUP_DIR/local.json" "$LOCAL_DATA" && chmod "$PRE_LOCAL_PERM" "$LOCAL_DATA"; then
+            echo "  ♻️  local  restored from backup"
+        else
+            echo "  ❌ local  restore FAILED (copy or chmod error)"
+        fi
     fi
     if [[ $icloud_ok -eq 0 && -f "$BACKUP_DIR/icloud.json" ]]; then
-        cp "$BACKUP_DIR/icloud.json" "$ICLOUD_DATA" && chmod "$PRE_ICLOUD_PERM" "$ICLOUD_DATA"
-        echo "  ♻️  icloud restored from backup"
+        if cp "$BACKUP_DIR/icloud.json" "$ICLOUD_DATA" && chmod "$PRE_ICLOUD_PERM" "$ICLOUD_DATA"; then
+            echo "  ♻️  icloud restored from backup"
+        else
+            echo "  ❌ icloud restore FAILED (copy or chmod error)"
+        fi
     fi
 
     # Re-verify the restore
