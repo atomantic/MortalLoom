@@ -30,6 +30,14 @@ final class GenomeViewModel {
     private(set) var totalVariantCount: Int = 0
     private(set) var genomeBuild: String?
     var importError: String?
+    /// Something remains to delete, even if no variants could be loaded.
+    private(set) var hasStoredGenomeData = false
+    private var importTask: Task<Void, Never>?
+    /// Bumped whenever the genome state is replaced, so an older `load()` that
+    /// is still parsing discards its result.
+    private var genomeGeneration = 0
+    /// `AppData.genomeDataRemovedAt` as of the genome held in memory.
+    private var removalMarker: Int?
 
     // MARK: - Marker scan
     private(set) var scanSummary: GenomeScanSummary?
@@ -122,6 +130,10 @@ final class GenomeViewModel {
         allGoals = data.goals
         allHabits = data.habits
         lifestyle = data.profile.lifestyle
+        if removalMarker != data.genomeDataRemovedAt {
+            removalMarker = data.genomeDataRemovedAt
+            clearGenomeState()
+        }
         recomputePriorities()
 
         // Default sex filter from profile on first load
@@ -130,11 +142,19 @@ final class GenomeViewModel {
             sexFilter = sex == .male ? .male : .female
         }
 
+        // A file not yet downloaded from iCloud still counts as present.
+        let hasFile = await DataStore.shared.hasGenomeFile()
+        if data.genomeScanRecord == nil && !hasFile { clearGenomeState() }
+        hasStoredGenomeData = hasFile || data.genomeScanRecord != nil
+
         // Restore genome variants from persisted file (survives app updates + syncs via iCloud)
+        let generation = genomeGeneration
         if allGenomeVariants.isEmpty, let rawContent = await DataStore.shared.loadGenomeFile() {
             let parseResult = await Task.detached(priority: .userInitiated) {
                 GenomeParser.parse(rawContent)
             }.value
+            let currentMarker = await DataStore.shared.getData().genomeDataRemovedAt
+            guard generation == genomeGeneration, currentMarker == removalMarker else { return }
             if !parseResult.variants.isEmpty {
                 totalVariantCount = parseResult.variants.count
                 genomeBuild = parseResult.build
@@ -151,6 +171,41 @@ final class GenomeViewModel {
             // doesn't restart it.
             runMarkerScan()
         }
+    }
+
+    // MARK: - Genome removal
+
+    func deleteGenomeData() async {
+        // Let a pending import finish writing so it cannot land afterwards.
+        await importTask?.value
+        let result = await DataStore.shared.clearGenomeData()
+        guard result != .refused else {
+            importError = "Genome data was not removed. MortalLoom couldn’t safely save its data."
+            return
+        }
+        clearGenomeState()
+        hasStoredGenomeData = result == .fileRemains
+        importError = result == .fileRemains
+            ? "Scan results were removed, but the genome file could not be deleted. MortalLoom won’t read it again and will try to delete it again later."
+            : nil
+        NotificationCenter.default.post(name: .dataDidSync, object: nil)
+    }
+
+    /// Forget everything derived from the genome file. The ClinVar index is
+    /// public reference data and stays.
+    private func clearGenomeState() {
+        genomeGeneration += 1
+        cancelScans()
+        allGenomeVariants = []
+        genomeVariants = []
+        totalVariantCount = 0
+        genomeBuild = nil
+        scanSummary = nil
+        clinvarHits = []
+        expandedCategories = []
+        selectedFinding = nil
+        showingVisitMode = false
+        recomputePriorities()
     }
 
     // MARK: - Filters
@@ -195,7 +250,7 @@ final class GenomeViewModel {
             lifestyle: lifestyle
         )
         var total = 0
-        for r in filteredSummary.markerResults where r.status != .notFound && r.status != .typical {
+        for r in filteredSummary.markerResults where r.status != .notFound && r.status != .typical && !r.isNeutralProtective {
             total += 1
         }
         if let a = summary.apoeResult, a.status != .typical { total += 1 }
@@ -408,9 +463,11 @@ final class GenomeViewModel {
         return saved
     }
 
-    func removeEpigeneticTest(id: UUID) async {
-        await DataStore.shared.removeEpigeneticTest(id: id)
+    @discardableResult
+    func removeEpigeneticTest(id: UUID) async -> Bool {
+        let removed = await DataStore.shared.removeEpigeneticTest(id: id)
         await load()
+        return removed
     }
 
     @discardableResult
@@ -487,15 +544,29 @@ final class GenomeViewModel {
             if parseResult.variants.isEmpty {
                 importError = "No valid variants found. Expected tab-separated 23andMe or AncestryDNA format with rsID, chromosome, position, and genotype columns."
             } else {
-                totalVariantCount = parseResult.variants.count
-                genomeBuild = parseResult.build
-                allGenomeVariants = parseResult.variants
-                genomeVariants = Array(parseResult.variants.prefix(1000))
                 importError = nil
-                Task.detached(priority: .background) {
-                    await DataStore.shared.saveGenomeFile(cleaned)
+                let marker = removalMarker
+                importTask = Task {
+                    switch await DataStore.shared.saveGenomeFile(cleaned, removalMarker: marker) {
+                    case .saved: break
+                    case .failed:
+                        importError = "MortalLoom couldn’t save the genome file. Free up storage and try again."
+                        return
+                    case .superseded:
+                        importError = "Genome data was removed while this file was importing. Import it again to keep it."
+                        await load()
+                        return
+                    }
+                    // A reset since the write has already deleted this import.
+                    guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
+                    genomeGeneration += 1
+                    hasStoredGenomeData = true
+                    totalVariantCount = parseResult.variants.count
+                    genomeBuild = parseResult.build
+                    allGenomeVariants = parseResult.variants
+                    genomeVariants = Array(parseResult.variants.prefix(1000))
+                    runMarkerScan()
                 }
-                runMarkerScan()
             }
 
         case .failure(let error):
@@ -519,11 +590,14 @@ final class GenomeViewModel {
 
         let variants = allGenomeVariants
         let markers = GenomeEngine.allCuratedMarkers
+        let marker = removalMarker
         markerScanTask = Task.detached(priority: .userInitiated) {
             let summary = GenomeEngine.fullScan(variants: variants, markers: markers)
             if Task.isCancelled { return }
             let record = GenomeScanRecord.from(summary)
-            await DataStore.shared.saveGenomeScanRecord(record)
+            await DataStore.shared.saveGenomeScanRecord(record, removalMarker: marker)
+            // Deleted mid-scan: don't show results; the sync reload clears up.
+            guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeInOut(duration: 0.3)) {

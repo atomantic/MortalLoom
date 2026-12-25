@@ -304,6 +304,7 @@ actor DataStore {
     private var sampleGenome: String?
     private var genomeRead: Task<String?, Never>?
     private var genomeRevision = 0
+    private var genomeReadMarker: Int?
 
     private var localGenomeURL: URL {
         localURL.deletingLastPathComponent().appendingPathComponent("genome-raw.txt")
@@ -645,6 +646,7 @@ actor DataStore {
         }
         _ = load()
         if needsRecovery { return .needsRecovery }
+        purgeRemovedGenomeCopies()
         if loaded, let cloudWait { return .usingLocal(cloudWait) }
         return loaded ? .ready(data) : .waitingForCloud
     }
@@ -653,6 +655,8 @@ actor DataStore {
     /// edits when the cloud is current. Never initialize an unedited store.
     func reloadIfNeeded() -> Bool {
         if sampleDataMode { return false }
+        // Runs after any sync below, outside its file coordination.
+        defer { purgeRemovedGenomeCopies() }
         if needsRecovery {
             // A device without a trusted local session can also benefit from
             // another device repairing the name. Other recovery barriers stay up.
@@ -794,7 +798,8 @@ actor DataStore {
                 return false
             }
             if replacementBackupReason != nil {
-                let bytes = try replacementBytes ?? encode(newData)
+                let bytes = try SharedStoreDocument.keepingGenomeRemoval(
+                    replacementBytes ?? encode(newData), at: data.genomeDataRemovedAt)
                 let parent: Data?
                 if case .present(let basis) = cloudBaseline { parent = basis } else { parent = nil }
                 encoded = try SharedStoreDocument.explicitReplacement(bytes, predecessor: parent)
@@ -1331,9 +1336,13 @@ actor DataStore {
         return save(d)
     }
 
+    /// `removalMarker` is `genomeDataRemovedAt` as it was when the scanned
+    /// genome was read. A scan outliving a deletion is refused: task
+    /// cancellation alone cannot stop a save that is already queued.
     @discardableResult
-    func saveGenomeScanRecord(_ record: GenomeScanRecord) -> Bool {
+    func saveGenomeScanRecord(_ record: GenomeScanRecord, removalMarker: Int?) -> Bool {
         var d = load()
+        guard d.genomeDataRemovedAt == removalMarker else { return false }
         d.genomeScanRecord = record
         return save(d)
     }
@@ -1457,25 +1466,50 @@ actor DataStore {
 
     // MARK: - Genome File
 
-    func saveGenomeFile(_ content: String) {
-        if sampleDataMode { sampleGenome = content; return }
+    enum GenomeWrite: Sendable, Equatable {
+        /// `failed`: no copy could be written. `superseded`: genome data was
+        /// deleted after this import started, so nothing was written.
+        case saved, failed, superseded
+    }
+
+    /// `removalMarker` is `genomeDataRemovedAt` as it was when the import
+    /// started. An import queued behind a deletion must not undo it.
+    @discardableResult
+    func saveGenomeFile(_ content: String, removalMarker: Int?) -> GenomeWrite {
+        if sampleDataMode { sampleGenome = content; return .saved }
+        let removedAt = load().genomeDataRemovedAt
+        guard removedAt == removalMarker else { return .superseded }
         invalidateGenomeRead()
-        guard let data = content.data(using: .utf8) else { return }
+        // A new import must always read as newer than the last deletion, even
+        // within the same millisecond or behind another device's clock.
+        let earliest = removedAt.map { Date(timeIntervalSince1970: (Double($0) + 2) / 1000) }
+        let modified = max(Date(), earliest ?? .distantPast)
+        // A copy left with an older time would be purged, so it isn't saved.
+        func stamp(_ url: URL) throws {
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        }
+        var saved = false
+        guard let data = content.data(using: .utf8) else { return .failed }
         // Genome data is the most sensitive payload in the app — full data
         // protection while the device is locked.
         do {
             try data.write(to: localGenomeURL, options: [.atomic, .completeFileProtection])
+            try stamp(localGenomeURL)
+            saved = true
         } catch {
             logger.error("🧬 Failed to write local genome file: \(error.localizedDescription, privacy: .private)")
         }
         if let cloudURL = iCloudGenomeURL, ensureICloudReachable(cloudURL) {
             do {
                 try data.write(to: cloudURL, options: [.atomic, .completeFileProtectionUnlessOpen])
+                try stamp(cloudURL)
+                saved = true
             } catch {
                 logger.error("🧬 Failed to write iCloud genome file: \(error.localizedDescription, privacy: .private)")
                 noteICloudUnavailable()
             }
         }
+        return saved ? .saved : .failed
     }
 
     /// iCloud can stall a synchronous read even when it reports the file as
@@ -1483,9 +1517,13 @@ actor DataStore {
     func loadGenomeFile() async -> String? {
         if sampleDataMode { return sampleGenome }
         guard !Task.isCancelled else { return nil }
+        _ = load()
+        purgeRemovedGenomeCopies()
+        let removedAt = data.genomeDataRemovedAt
         let revision = genomeRevision
         let read: Task<String?, Never>
-        if let genomeRead {
+        // Never join a read that began before a newer deletion.
+        if let genomeRead, genomeReadMarker == removedAt {
             read = genomeRead
         } else {
             let local = localGenomeURL
@@ -1494,16 +1532,20 @@ actor DataStore {
                 await withCheckedContinuation { continuation in
                     DispatchQueue.global(qos: .utility).async {
                         let url = FileManager.default.newerOf(cloud: cloud, local: local)
-                        let content = readGenomeData(url).flatMap { String(data: $0, encoding: .utf8) }
+                        // A copy we failed to delete must stay deleted.
+                        let content = Self.isRemovedGenomeCopy(url, removedAt: removedAt) ? nil
+                            : readGenomeData(url).flatMap { String(data: $0, encoding: .utf8) }
                         continuation.resume(returning: content)
                     }
                 }
             }
             genomeRead = read
+            genomeReadMarker = removedAt
         }
         let content = await read.value
         if genomeRead == read { genomeRead = nil }
-        guard revision == genomeRevision, !Task.isCancelled else { return nil }
+        guard revision == genomeRevision, data.genomeDataRemovedAt == removedAt,
+              !Task.isCancelled else { return nil }
         return content
     }
 
@@ -1514,11 +1556,117 @@ actor DataStore {
         genomeRead = nil
     }
 
-    func deleteGenomeFile() {
-        if sampleDataMode { sampleGenome = nil; return }
+    /// Whether any copy is still stored, including an iCloud file that has not
+    /// been downloaded to this device.
+    func hasGenomeFile() -> Bool {
+        if sampleDataMode { return sampleGenome != nil }
+        _ = load()
+        purgeRemovedGenomeCopies()
+        return [localGenomeURL, iCloudGenomeURL].compactMap { $0 }.contains { url in
+            [url, Self.iCloudPlaceholder(for: url)].contains { FileManager.default.fileExists(atPath: $0.path) }
+        }
+    }
+
+    /// Returns false if any copy could not be deleted.
+    @discardableResult
+    func deleteGenomeFile() -> Bool {
+        if sampleDataMode { sampleGenome = nil; return true }
         invalidateGenomeRead()
-        try? FileManager.default.removeItem(at: localGenomeURL)
-        if let url = iCloudGenomeURL { try? FileManager.default.removeItem(at: url) }
+        let removedLocal = removeGenomeItem(at: localGenomeURL)
+        guard let cloudURL = iCloudGenomeURL else {
+            // Signed in but without a container: a cloud copy may survive.
+            return removedLocal && (fixtureURLs != nil || FileManager.default.ubiquityIdentityToken == nil)
+        }
+        return removeCloudGenomeCopy(cloudURL, removedAt: data.genomeDataRemovedAt) && removedLocal
+    }
+
+    enum GenomeRemoval: Sendable, Equatable {
+        /// `refused`: the store could not be saved, so nothing was deleted.
+        /// `fileRemains`: results are cleared, but a raw file survived.
+        case removed, refused, fileRemains
+    }
+
+    /// Delete the raw genome file and its scan results. Visit notes and action
+    /// progress are the user's own records and are kept.
+    func clearGenomeData() -> GenomeRemoval {
+        var d = load()
+        d.genomeScanRecord = nil
+        d.genomeDataRemovedAt = nextGenomeRemovalMarker()
+        guard save(d) else { return .refused }
+        return deleteGenomeFile() ? .removed : .fileRemains
+    }
+
+    /// Covers every copy visible now, even one stamped by a clock ahead of ours.
+    private func nextGenomeRemovalMarker() -> Int {
+        let copies = [localGenomeURL, iCloudGenomeURL].compactMap { $0 }
+            .compactMap { FileManager.default.modificationDate(at: $0) }
+        let previous = data.genomeDataRemovedAt ?? 0
+        let next = (copies + [Date()]).reduce(previous + 1) { max($0, Self.genomeMarker(for: $1)) }
+        // A marker at the limit would be ignored when the store is next read.
+        return min(next, AppData.genomeRemovalMarkerLimit - 1)
+    }
+
+    private static func genomeMarker(for date: Date) -> Int {
+        Int(date.timeIntervalSince1970 * 1000)
+    }
+
+    private static func isRemovedGenomeCopy(_ url: URL, removedAt: Int?) -> Bool {
+        guard let removedAt, let modified = FileManager.default.modificationDate(at: url) else { return false }
+        return genomeMarker(for: modified) <= removedAt
+    }
+
+    /// Finishes a deletion that failed earlier or was made on another device.
+    private func purgeRemovedGenomeCopies() {
+        guard !sampleDataMode, let removedAt = data.genomeDataRemovedAt else { return }
+        if Self.isRemovedGenomeCopy(localGenomeURL, removedAt: removedAt) {
+            invalidateGenomeRead()
+            _ = removeGenomeItem(at: localGenomeURL)
+        }
+        guard let cloudURL = iCloudGenomeURL else { return }
+        if Self.isRemovedGenomeCopy(cloudURL, removedAt: removedAt) {
+            invalidateGenomeRead()
+            _ = removeCloudGenomeCopy(cloudURL, removedAt: removedAt)
+        } else if fixtureURLs == nil,
+                  FileManager.default.fileExists(atPath: Self.iCloudPlaceholder(for: cloudURL).path) {
+            // A placeholder's age is unknown, and it may be a newer import.
+            // Fetch it so a later pass can tell.
+            try? FileManager.default.startDownloadingUbiquitousItem(at: cloudURL)
+        }
+    }
+
+    /// Where iCloud keeps the stand-in for a file not yet downloaded.
+    private static func iCloudPlaceholder(for url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
+    }
+
+    /// Rechecks the age under coordination, so a copy that another device just
+    /// replaced with a newer import is left alone. That counts as a success:
+    /// the deleted copy is gone. A placeholder has no known age and is removed.
+    private func removeCloudGenomeCopy(_ url: URL, removedAt: Int?) -> Bool {
+        guard ensureICloudReachable(url) else { return false }
+        var error: NSError?
+        var removed = false
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &error) { target in
+            let isNewerImport = removedAt != nil && FileManager.default.fileExists(atPath: target.path)
+                && !Self.isRemovedGenomeCopy(target, removedAt: removedAt)
+            removed = isNewerImport || removeGenomeItem(at: target)
+        }
+        return removed && error == nil
+    }
+
+    /// Deletes a file and any placeholder for it. An absent file is a success.
+    private func removeGenomeItem(at url: URL) -> Bool {
+        var removed = true
+        for item in [url, Self.iCloudPlaceholder(for: url)] {
+            do {
+                try FileManager.default.removeItem(at: item)
+            } catch CocoaError.fileNoSuchFile {
+            } catch {
+                logger.error("🧬 Failed to delete genome file: \(error.localizedDescription, privacy: .private)")
+                removed = false
+            }
+        }
+        return removed
     }
 
     func exportData() -> Data? {
@@ -1534,8 +1682,14 @@ actor DataStore {
         return save(imported, replacementBackupReason: "import", replacementBytes: jsonData)
     }
 
+    /// False if the store could not be replaced (genome files are then left
+    /// alone) or if a genome file survived the reset.
     func resetAllData() -> Bool {
-        return save(.empty, replacementBackupReason: "reset")
+        _ = load()
+        var empty = AppData.empty
+        empty.genomeDataRemovedAt = nextGenomeRemovalMarker()
+        guard save(empty, replacementBackupReason: "reset") else { return false }
+        return deleteGenomeFile()
     }
 
     /// Explicit recovery only. Do not let an ordinary save, reset, or

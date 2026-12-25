@@ -7,6 +7,7 @@ import SwiftUI
 struct GenomeScanView: View {
     @Bindable var vm: GenomeViewModel
     @Binding var showingFileImporter: Bool
+    @State private var confirmingRemoval = false
 
     var body: some View {
         genomeUploadSection
@@ -42,7 +43,7 @@ struct GenomeScanView: View {
                     EmptyStateView(
                         icon: "doc.text",
                         title: "Upload raw genome data from 23andMe or AncestryDNA",
-                        subtitle: "Supports .txt files with rsID, chromosome, position, and genotype columns. Data stays on your device."
+                        subtitle: "Supports .txt files with rsID, chromosome, position, and genotype columns. Data stays on your device and in your personal iCloud."
                     )
 
                     Button(action: { showingFileImporter = true }) {
@@ -63,6 +64,10 @@ struct GenomeScanView: View {
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity)
+
+                if vm.hasStoredGenomeData {
+                    removeButton.frame(maxWidth: .infinity)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -87,6 +92,7 @@ struct GenomeScanView: View {
                                 .font(.caption)
                                 .foregroundColor(.accentColor)
                         }
+                        removeButton
                     }
 
                     // Show first few variants as preview
@@ -142,6 +148,23 @@ struct GenomeScanView: View {
         }
         .padding()
         .cardStyle()
+        .confirmationDialog("Remove genome data?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button("Remove Genome Data", role: .destructive) {
+                Task { await vm.deleteGenomeData() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes the raw DNA file from this device and iCloud and clears your scan results. Visit notes, action progress, habits and goals are kept.")
+        }
+    }
+
+    private var removeButton: some View {
+        Button(role: .destructive, action: { confirmingRemoval = true }) {
+            Text("Remove")
+                .font(.caption)
+                .foregroundColor(.danger)
+        }
+        .accessibilityLabel("Remove genome data")
     }
 
     // MARK: - Scanning Indicator

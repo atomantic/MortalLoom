@@ -461,7 +461,7 @@ final class DataStoreCRUDTests: XCTestCase {
         await store.enableSampleDataMode()
         let before = await store.loadGenomeFile()
         XCTAssertNil(before)
-        await store.saveGenomeFile("sample")
+        await store.saveGenomeFile("sample", removalMarker: nil)
         let sample = await store.loadGenomeFile()
         XCTAssertEqual(sample, "sample")
         await store.deleteGenomeFile()
@@ -479,7 +479,7 @@ final class DataStoreCRUDTests: XCTestCase {
             apoeStatus: nil,
             categoryRisks: [:]
         )
-        await DataStore.shared.saveGenomeScanRecord(record)
+        await DataStore.shared.saveGenomeScanRecord(record, removalMarker: nil)
         let data = await DataStore.shared.getData()
         XCTAssertEqual(data.genomeScanRecord?.apoeHaplotype, "e3/e3")
     }
