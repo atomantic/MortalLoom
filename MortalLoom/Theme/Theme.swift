@@ -498,7 +498,8 @@ extension LinearGradient {
 ///   `UIPasteboard.string` uses, so ordinary text fields still paste it.
 /// - macOS: the item is `currentHostOnly` (no Universal Clipboard) and tagged with
 ///   `org.nspasteboard.TransientType` and `org.nspasteboard.ConcealedType` so
-///   clipboard managers skip archiving it. Plain Cmd+V still works.
+///   clipboard managers that honor the markers skip archiving it (the markers are
+///   advisory; unmarked managers can still read it). Plain Cmd+V still works.
 enum Clipboard {
     static let sensitiveExpiration: TimeInterval = 300
 
