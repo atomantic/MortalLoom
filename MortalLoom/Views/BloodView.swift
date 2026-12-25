@@ -658,6 +658,7 @@ private struct BloodTestFormView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var testDate: Date
+    @State private var hasUnparsedOriginalDate: Bool
     @State private var markerValues: [String: String]
     @State private var selectedCategory = 0
     @State private var isSaving = false
@@ -669,8 +670,9 @@ private struct BloodTestFormView: View {
         self.existingTest = existingTest
         self.onSave = onSave
 
-        let initialDate = existingTest.flatMap { DateFormatting.dateFromString($0.date) } ?? Date()
-        _testDate = State(initialValue: initialDate)
+        let parsedDate = existingTest.flatMap { DateFormatting.dateFromString($0.date) }
+        _testDate = State(initialValue: parsedDate ?? Date())
+        _hasUnparsedOriginalDate = State(initialValue: existingTest != nil && parsedDate == nil)
 
         let initialMarkers = existingTest?.markers.mapValues(Self.formatInputValue) ?? [:]
         _markerValues = State(initialValue: initialMarkers)
@@ -724,6 +726,9 @@ private struct BloodTestFormView: View {
                         DatePicker("", selection: $testDate, displayedComponents: .date)
                             .datePickerStyle(.compact)
                             .labelsHidden()
+                            .onChange(of: testDate) { _, _ in
+                                hasUnparsedOriginalDate = false
+                            }
                     }
                     .padding(.horizontal)
 
@@ -835,7 +840,9 @@ private struct BloodTestFormView: View {
 
     private func saveTest() {
         guard invalidMarkerKeys.isEmpty else { return }
-        let dateStr = DateFormatting.dateString(testDate)
+        let dateStr = hasUnparsedOriginalDate
+            ? (existingTest?.date ?? DateFormatting.dateString(testDate))
+            : DateFormatting.dateString(testDate)
         let test = BloodTest(
             id: existingTest?.id ?? UUID(),
             date: dateStr,
