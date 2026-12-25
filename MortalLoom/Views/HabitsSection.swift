@@ -2,21 +2,12 @@ import SwiftUI
 
 // MARK: - HabitTab
 
-/// Tabs on the Habits page: user-authored habits plus the built-in alcohol /
-/// nicotine / sauna trackers. The raw values intentionally mirror
-/// `SubstanceTab` so a `HabitTab` can round-trip to a `SubstanceTab` via
-/// `SubstanceTab(rawValue: tab.rawValue)`.
+/// User-authored habits and the built-in alcohol, nicotine and sauna trackers.
 enum HabitTab: String, CaseIterable, Hashable {
     case myHabits = "My Habits"
     case alcohol = "Alcohol"
     case nicotine = "Nicotine"
     case sauna = "Sauna"
-
-    /// `SubstanceTab` counterpart for the built-in tracker tabs. `nil` for
-    /// `.myHabits` since user-authored habits aren't a substance.
-    var substance: SubstanceTab? {
-        SubstanceTab(rawValue: rawValue)
-    }
 
     static let selectedKey = "habits.selectedTab"
     static let showAlcoholKey = "habits.showAlcohol"
@@ -53,11 +44,11 @@ struct HabitsPage: View {
                 case .myHabits:
                     HabitsSection()
                 case .alcohol:
-                    SubstancesView(selectedTab: .alcohol)
+                    AlcoholView()
                 case .nicotine:
-                    SubstancesView(selectedTab: .nicotine)
+                    NicotineView()
                 case .sauna:
-                    SubstancesView(selectedTab: .sauna)
+                    SaunaView()
                 }
             }
             .padding(.vertical)

@@ -115,6 +115,11 @@ struct ActionStateCounts: Sendable {
     var total: Int { pending + inProgress + discussed + done }
 }
 
+enum FindingHiddenState: Equatable, Sendable {
+    case dismissed
+    case snoozed(daysRemaining: Int)
+}
+
 // MARK: - Shared severity helpers
 //
 // The `Color`-returning severity helpers live in the Theme layer
@@ -189,8 +194,7 @@ enum GenomePriorityEngine {
             let matched = actions(for: source, bucketed: bucketed)
             let stateCounts = countStates(for: source, actions: matched, states: states)
 
-            if allDismissed(source: source, actions: matched, states: states) { continue }
-            if anySnoozedAndUnexpired(source: source, actions: matched, states: states, today: today) { continue }
+            if hiddenState(for: source, actions: matched, states: states, today: today) != nil { continue }
 
             let score = severityScore(for: source)
                 * confidenceScore(for: source)
@@ -358,9 +362,31 @@ enum GenomePriorityEngine {
 
     // MARK: - Filtering helpers
 
+    /// Whether a finding is currently hidden from priorities because it was
+    /// dismissed or has an unexpired snooze. Shared by `rank` and the detail
+    /// sheet so priority filtering and restore UI never drift.
+    static func hiddenState(
+        for source: PriorityFindingSource,
+        actions: [GenomeAction],
+        states: [String: GenomeActionState],
+        today: Date = Date()
+    ) -> FindingHiddenState? {
+        if allDismissed(source: source, actions: actions, states: states) {
+            return .dismissed
+        }
+        if let remaining = snoozeDaysRemaining(source: source, actions: actions, states: states, today: today) {
+            return .snoozed(daysRemaining: remaining)
+        }
+        return nil
+    }
+
     private static func allDismissed(source: PriorityFindingSource,
                                      actions: [GenomeAction],
                                      states: [String: GenomeActionState]) -> Bool {
+        let sentinelKey = GenomeActionState.sentinelKey(for: source.findingKey)
+        if states[sentinelKey]?.status == .dismissed {
+            return true
+        }
         guard !actions.isEmpty else { return false }
         return actions.allSatisfy { action in
             let key = GenomeActionState.key(rsid: source.findingKey, actionId: action.id)
@@ -368,17 +394,22 @@ enum GenomePriorityEngine {
         }
     }
 
-    private static func anySnoozedAndUnexpired(source: PriorityFindingSource,
-                                               actions: [GenomeAction],
-                                               states: [String: GenomeActionState],
-                                               today: Date) -> Bool {
-        for action in actions {
-            let key = GenomeActionState.key(rsid: source.findingKey, actionId: action.id)
+    private static func snoozeDaysRemaining(source: PriorityFindingSource,
+                                            actions: [GenomeAction],
+                                            states: [String: GenomeActionState],
+                                            today: Date) -> Int? {
+        var maxRemaining: Int?
+        let candidateKeys = [GenomeActionState.sentinelKey(for: source.findingKey)]
+            + actions.map { GenomeActionState.key(rsid: source.findingKey, actionId: $0.id) }
+        for key in candidateKeys {
             guard let state = states[key], state.status == .snoozed else { continue }
-            let daysSince = DateFormatting.daysSince(state.updatedAt)
-            if daysSince < snoozeDays { return true }
+            let daysSince = DateFormatting.daysSince(state.updatedAt, now: today)
+            if daysSince < snoozeDays {
+                let remaining = snoozeDays - max(0, daysSince)
+                maxRemaining = max(maxRemaining ?? 0, remaining)
+            }
         }
-        return false
+        return maxRemaining
     }
 
     private static func countStates(for source: PriorityFindingSource,

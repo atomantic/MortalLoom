@@ -124,6 +124,7 @@ targets:
     platform: iOS
     sources:
       - MortalLoomWidget
+      - MortalLoom/Models/WidgetSnapshot.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.shadowpuppet.MeatSpaceTracker.widget

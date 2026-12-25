@@ -398,7 +398,8 @@ final class DataStoreCRUDTests: XCTestCase {
         latest.lifestyle.exerciseMinutesPerWeek = 210
         latest.countdownMode = .lev
         latest.locationProfile = LocationProfile(countryCode: "US")
-        await DataStore.shared.updateProfile(latest)
+        let concurrentSave = await DataStore.shared.saveProfile(latest, replacing: original)
+        XCTAssertEqual(concurrentSave, .saved)
 
         let result = await DataStore.shared.saveProfile(draft, replacing: original)
         XCTAssertEqual(result, .saved)
@@ -436,7 +437,8 @@ final class DataStoreCRUDTests: XCTestCase {
         draft.lifestyle.stressLevel = .low
         var latest = original
         latest.lifestyle.stressLevel = .high
-        await DataStore.shared.updateProfile(latest)
+        let concurrentSave = await DataStore.shared.saveProfile(latest, replacing: original)
+        XCTAssertEqual(concurrentSave, .saved)
 
         let result = await DataStore.shared.saveProfile(draft, replacing: original, adding: Goal(title: "My goal"))
         XCTAssertEqual(result, .conflict)
@@ -479,9 +481,11 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: local), try Data(contentsOf: cloud))
     }
 
-    func testUpdateProfileAndCountdownMode() async {
+    func testSaveProfileAndCountdownMode() async {
         let profile = HealthProfile(birthDate: "1990-05-01", biologicalSex: .male, lifestyle: .default)
-        await DataStore.shared.updateProfile(profile)
+        let original = await DataStore.shared.getData().profile
+        let result = await DataStore.shared.saveProfile(profile, replacing: original)
+        XCTAssertEqual(result, .saved)
         var data = await DataStore.shared.getData()
         XCTAssertEqual(data.profile.birthDate, "1990-05-01")
 
@@ -493,6 +497,59 @@ final class DataStoreCRUDTests: XCTestCase {
     }
 
     // MARK: - Genome action state
+
+    func testDeletingGenomeLinkedHabitAndGoalUpdatesActionStates() async {
+        let habit = Habit(name: "Walk")
+        let goal = Goal(title: "Walk a 5k")
+        let previousDate = "2020-01-01"
+        let habitOnly = GenomeActionState(key: "rs123:habit", status: .inProgress,
+                                          updatedAt: previousDate, linkedHabitId: habit.id)
+        let goalOnly = GenomeActionState(key: "rs123:goal", status: .inProgress,
+                                         updatedAt: previousDate, linkedGoalId: goal.id)
+        let both = GenomeActionState(key: "rs123:both", status: .inProgress,
+                                     updatedAt: previousDate, linkedGoalId: goal.id, linkedHabitId: habit.id)
+        let discussed = GenomeActionState(key: "rs123:discussed", status: .discussed,
+                                          updatedAt: previousDate, note: "Discussed at visit",
+                                          linkedGoalId: goal.id, linkedHabitId: habit.id)
+        let done = GenomeActionState(key: "rs123:done", status: .done,
+                                     updatedAt: previousDate, linkedGoalId: goal.id, linkedHabitId: habit.id)
+        let unrelated = GenomeActionState(key: "rs123:other", status: .inProgress,
+                                          updatedAt: previousDate, linkedHabitId: UUID())
+        var initial = AppData.empty
+        initial.habits = [habit]
+        initial.goals = [goal]
+        initial.genomeActionStates = Dictionary(uniqueKeysWithValues:
+            [habitOnly, goalOnly, both, discussed, done, unrelated].map { ($0.key, $0) }
+        )
+        await DataStore.shared.setInMemory(initial)
+
+        let removedHabit = await DataStore.shared.removeHabit(id: habit.id)
+        XCTAssertTrue(removedHabit)
+        var stored = await DataStore.shared.getData()
+        XCTAssertTrue(stored.habits.isEmpty)
+        XCTAssertEqual(stored.genomeActionStates[goalOnly.key], goalOnly)
+        let today = DateFormatting.todayString()
+        var expected = initial.genomeActionStates
+        for action in [habitOnly, both, discussed, done] {
+            expected[action.key]?.linkedHabitId = nil
+        }
+        expected[habitOnly.key]?.status = .pending
+        expected[habitOnly.key]?.updatedAt = today
+        XCTAssertEqual(stored.genomeActionStates, expected)
+
+        let removedGoal = await DataStore.shared.removeGoal(id: goal.id)
+        XCTAssertTrue(removedGoal)
+        stored = await DataStore.shared.getData()
+        XCTAssertTrue(stored.goals.isEmpty)
+        for action in [goalOnly, both, discussed, done] {
+            expected[action.key]?.linkedGoalId = nil
+        }
+        for action in [goalOnly, both] {
+            expected[action.key]?.status = .pending
+            expected[action.key]?.updatedAt = DateFormatting.todayString()
+        }
+        XCTAssertEqual(stored.genomeActionStates, expected)
+    }
 
     func testGenomeActionStatusComposesAndPreservesOnReupdate() async {
         await DataStore.shared.setGenomeActionStatus(
@@ -509,6 +566,63 @@ final class DataStoreCRUDTests: XCTestCase {
         states = await DataStore.shared.getData().genomeActionStates
         XCTAssertEqual(states[key]?.status, .done)
         XCTAssertEqual(states[key]?.note, "discuss with doc", "nil note must coalesce to the existing note")
+    }
+
+    func testSentinelHideAndRestorePreservesCompletedActions() async {
+        // Complete an action before hiding the finding via the sentinel key.
+        await DataStore.shared.setGenomeActionStatus(rsid: "rs555", actionId: "act1", status: .done)
+        await DataStore.shared.setGenomeActionStatus(
+            rsid: "rs555",
+            actionId: GenomeActionState.findingSentinelActionId,
+            status: .snoozed
+        )
+
+        let sentinelKey = GenomeActionState.sentinelKey(for: "rs555")
+        let act1Key = GenomeActionState.key(rsid: "rs555", actionId: "act1")
+
+        var states = await DataStore.shared.getData().genomeActionStates
+        XCTAssertEqual(states[sentinelKey]?.status, .snoozed)
+        XCTAssertEqual(states[act1Key]?.status, .done, "hiding via sentinel must not overwrite completed actions")
+
+        await DataStore.shared.restoreGenomeFinding(rsid: "rs555", actionIds: ["act1"])
+        states = await DataStore.shared.getData().genomeActionStates
+        XCTAssertNil(states[sentinelKey], "restore must remove the finding sentinel entry")
+        XCTAssertEqual(states[act1Key]?.status, .done, "completed action must remain done after restore")
+    }
+
+    func testRestoreLegacyPerActionDismissedFinding() async {
+        await DataStore.shared.setGenomeActionStatus(rsid: "rs556", actionId: "act1", status: .dismissed)
+        await DataStore.shared.setGenomeActionStatus(rsid: "rs556", actionId: "act2", status: .dismissed)
+
+        let act1Key = GenomeActionState.key(rsid: "rs556", actionId: "act1")
+        let act2Key = GenomeActionState.key(rsid: "rs556", actionId: "act2")
+
+        await DataStore.shared.restoreGenomeFinding(rsid: "rs556", actionIds: ["act1", "act2"])
+        let states = await DataStore.shared.getData().genomeActionStates
+        XCTAssertEqual(states[act1Key]?.status, .pending, "legacy all-dismissed actions must reset to pending")
+        XCTAssertEqual(states[act2Key]?.status, .pending, "legacy all-dismissed actions must reset to pending")
+    }
+
+    func testRestoreSentinelPreservesNonHidingDismissedAction() async {
+        // One dismissed + one discussed action does not hide the finding on its own;
+        // restoring a finding-level snooze must remove the sentinel without reactivating act1.
+        await DataStore.shared.setGenomeActionStatus(rsid: "rs557", actionId: "act1", status: .dismissed)
+        await DataStore.shared.setGenomeActionStatus(rsid: "rs557", actionId: "act2", status: .discussed)
+        await DataStore.shared.setGenomeActionStatus(
+            rsid: "rs557",
+            actionId: GenomeActionState.findingSentinelActionId,
+            status: .snoozed
+        )
+
+        let sentinelKey = GenomeActionState.sentinelKey(for: "rs557")
+        let act1Key = GenomeActionState.key(rsid: "rs557", actionId: "act1")
+        let act2Key = GenomeActionState.key(rsid: "rs557", actionId: "act2")
+
+        await DataStore.shared.restoreGenomeFinding(rsid: "rs557", actionIds: ["act1", "act2"])
+        let states = await DataStore.shared.getData().genomeActionStates
+        XCTAssertNil(states[sentinelKey], "sentinel entry must be removed")
+        XCTAssertEqual(states[act1Key]?.status, .dismissed, "partial dismissed action must not be reactivated")
+        XCTAssertEqual(states[act2Key]?.status, .discussed, "discussed action must be preserved")
     }
 
     func testSampleModeIsolatesGenomeAndBackupsFromDisk() async throws {
@@ -564,17 +678,44 @@ final class DataStoreCRUDTests: XCTestCase {
                        "the discussed action must link back to the note")
     }
 
+    func testAddVisitNoteAutoDiscussesUntouchedActionsAndPreservesNonPendingStates() async {
+        let store = DataStore.shared
+        await store.setGenomeActionStatus(rsid: "rs123", actionId: "started", status: .inProgress)
+        await store.setGenomeActionStatus(rsid: "rs123", actionId: "done", status: .done)
+        let untouchedKey = GenomeActionState.key(rsid: "rs123", actionId: "untouched")
+        let startedKey = GenomeActionState.key(rsid: "rs123", actionId: "started")
+        let doneKey = GenomeActionState.key(rsid: "rs123", actionId: "done")
+        let before = await store.getData()
+        XCTAssertNil(before.genomeActionStates[untouchedKey])
+
+        let note = VisitNote(findingKey: "rs123", body: "Discussed at annual physical")
+        let saved = await store.addVisitNote(
+            note, actionIds: ["untouched", "started", "done"], autoDiscussPending: true
+        )
+
+        XCTAssertTrue(saved)
+        let after = await store.getData()
+        XCTAssertEqual(after.genomeVisitNotes.first?.id, note.id)
+        XCTAssertEqual(after.genomeActionStates[untouchedKey]?.status, .discussed)
+        XCTAssertEqual(after.genomeActionStates[untouchedKey]?.linkedVisitNoteId, note.id)
+        XCTAssertEqual(before.genomeActionStates[startedKey]?.status, .inProgress)
+        XCTAssertEqual(before.genomeActionStates[doneKey]?.status, .done)
+        XCTAssertEqual(after.genomeActionStates[startedKey], before.genomeActionStates[startedKey])
+        XCTAssertEqual(after.genomeActionStates[doneKey], before.genomeActionStates[doneKey])
+    }
+
     func testAddVisitNoteWithoutAutoDiscussLeavesPending() async {
         await DataStore.shared.setGenomeActionStatus(rsid: "rs123", actionId: "act1", status: .pending)
         await DataStore.shared.addVisitNote(
             VisitNote(findingKey: "rs123", body: "Visit Mode checklist note"),
-            autoDiscussPending: false
+            actionIds: ["act1", "untouched"], autoDiscussPending: false
         )
 
         let data = await DataStore.shared.getData()
         let key = GenomeActionState.key(rsid: "rs123", actionId: "act1")
         XCTAssertEqual(data.genomeActionStates[key]?.status, .pending,
                        "Visit Mode (autoDiscussPending:false) must not auto-complete a deliberately-pending action")
+        XCTAssertNil(data.genomeActionStates[GenomeActionState.key(rsid: "rs123", actionId: "untouched")])
     }
 
     func testUpdateAndRemoveVisitNote() async {

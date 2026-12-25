@@ -9,8 +9,8 @@ struct NicotineView: View {
     @State private var nicotineEntries: [NicotineEntry] = []
     @State private var nicotinePresets: [NicotinePreset] = []
 
-    // Health metrics for correlation charts
-    @State private var healthMetrics: [HealthMetricEntry] = []
+    @State private var heartRateModel: NicotineHRCorrelation? = nil
+    @State private var cardioRecoveryPoints: [CorrelationEngine.NicotineCardioRecoveryDataPoint] = []
 
     // Form
     @State private var nicoProduct = ""
@@ -19,17 +19,10 @@ struct NicotineView: View {
     @State private var nicoDate = Date()
 
     // Edit sheet
-    @State private var editingNicotine: NicotineEntry?
-    @State private var showDeleteConfirm = false
     @State private var showNicotinePresetManager = false
 
     @State private var toastMessage: String?
-
-    // Edit form state
-    @State private var editNicoProduct = ""
-    @State private var editNicoMg = ""
-    @State private var editNicoCount = ""
-    @State private var editNicoDate = ""
+    @State private var editingNicotine: NicotineEntry?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -47,7 +40,14 @@ struct NicotineView: View {
             Task { await loadData() }
         }
         .sheet(item: $editingNicotine) { entry in
-            nicotineEditSheet(entry)
+            NicotineEditSheet(entry: entry) { updated in
+                let saved = await DataStore.shared.updateNicotineEntry(updated, replacing: entry)
+                await loadData()
+                return saved
+            } onDelete: {
+                await DataStore.shared.removeNicotineEntry(id: entry.id)
+                await loadData()
+            }
         }
         .sheet(isPresented: $showNicotinePresetManager) {
             NicotinePresetManagerView(presets: $nicotinePresets, onSave: { newPresets in
@@ -63,7 +63,14 @@ struct NicotineView: View {
         let data = await DataStore.shared.getData()
         nicotineEntries = data.nicotineEntries
         nicotinePresets = data.nicotinePresets
-        healthMetrics = data.healthMetrics
+        heartRateModel = CorrelationEngine.nicotineHeartRateCorrelation(
+            entries: data.nicotineEntries,
+            healthMetrics: data.healthMetrics
+        )
+        cardioRecoveryPoints = CorrelationEngine.nicotineCardioRecoveryCorrelation(
+            entries: data.nicotineEntries,
+            healthMetrics: data.healthMetrics
+        )
     }
 
     // MARK: Nicotine Stats
@@ -120,17 +127,13 @@ struct NicotineView: View {
 
     @ViewBuilder
     private var nicotineHeartRateCorrelation: some View {
-        let model = CorrelationEngine.nicotineHeartRateCorrelation(
-            entries: nicotineEntries,
-            healthMetrics: healthMetrics
-        )
-        let correlationData = model.correlationData
-        let highLabel = model.highLabel
-        let lowLabel = model.lowLabel
-        let avgHigh = model.avgHigh
-        let avgLow = model.avgLow
+        if let model = heartRateModel, model.hasData {
+            let correlationData = model.correlationData
+            let highLabel = model.highLabel
+            let lowLabel = model.lowLabel
+            let avgHigh = model.avgHigh
+            let avgLow = model.avgLow
 
-        if model.hasData {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Nicotine + Heart Rate Correlation")
                     .font(.headline)
@@ -138,32 +141,29 @@ struct NicotineView: View {
 
                 Chart {
                     ForEach(correlationData, id: \.date) { item in
-                        if let hr = item.hr {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("bpm", hr),
-                                series: .value("Metric", "Heart Rate")
-                            )
-                            .foregroundStyle(by: .value("Metric", "Heart Rate"))
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                        }
-                        if let rhr = item.rhr {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("bpm", rhr),
-                                series: .value("Metric", "Resting HR")
-                            )
-                            .foregroundStyle(by: .value("Metric", "Resting HR"))
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if let hr = item.hr {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("bpm", hr),
+                                    series: .value("Metric", "Heart Rate")
+                                )
+                                .foregroundStyle(by: .value("Metric", "Heart Rate"))
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
+                            if let rhr = item.rhr {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("bpm", rhr),
+                                    series: .value("Metric", "Resting HR")
+                                )
+                                .foregroundStyle(by: .value("Metric", "Resting HR"))
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 7)
                 .chartYAxisLabel("bpm")
                 .chartForegroundStyleScale([
                     "Heart Rate": Color.red,
@@ -220,16 +220,11 @@ struct NicotineView: View {
     /// alcohol → sleep card.
     @ViewBuilder
     private var nicotineCardioRecoveryCorrelation: some View {
-        let dataPoints = CorrelationEngine.nicotineCardioRecoveryCorrelation(
-            entries: nicotineEntries,
-            healthMetrics: healthMetrics
-        )
+        let nicotineDays = cardioRecoveryPoints.filter { $0.nicotineMg > 0 }
+        let cleanDays = cardioRecoveryPoints.filter { $0.nicotineMg == 0 }
 
-        let nicotineDays = dataPoints.filter { $0.nicotineMg > 0 }
-        let cleanDays = dataPoints.filter { $0.nicotineMg == 0 }
-
-        let avgRecoveryNicotine = substanceAverage(nicotineDays.compactMap(\.nextDayCardioRecovery))
-        let avgRecoveryClean = substanceAverage(cleanDays.compactMap(\.nextDayCardioRecovery))
+        let avgRecoveryNicotine = nicotineDays.compactAverage(\.nextDayCardioRecovery)
+        let avgRecoveryClean = cleanDays.compactAverage(\.nextDayCardioRecovery)
 
         let hasData = !nicotineDays.isEmpty && !cleanDays.isEmpty
             && avgRecoveryNicotine != nil && avgRecoveryClean != nil
@@ -241,34 +236,31 @@ struct NicotineView: View {
                     .foregroundColor(.textPrimary)
 
                 // Last 60 data points max for readability
-                let chartData = dataPoints.suffix(60)
+                let chartData = cardioRecoveryPoints.suffix(60)
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
-                        if item.nicotineMg > 0 {
-                            BarMark(
-                                x: .value("Date", item.date),
-                                y: .value("mg", item.nicotineMg)
-                            )
-                            .foregroundStyle(Color.warning.opacity(0.3))
-                        }
-                        if let recovery = item.nextDayCardioRecovery {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("Recovery", recovery),
-                                series: .value("Metric", "Cardio Recovery")
-                            )
-                            .foregroundStyle(Color.success)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if item.nicotineMg > 0 {
+                                BarMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("mg", item.nicotineMg)
+                                )
+                                .foregroundStyle(Color.warning.opacity(0.3))
+                            }
+                            if let recovery = item.nextDayCardioRecovery {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Recovery", recovery),
+                                    series: .value("Metric", "Cardio Recovery")
+                                )
+                                .foregroundStyle(Color.success)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 14)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 14)
                 .chartForegroundStyleScale([
                     "Cardio Recovery": Color.success,
                     "Nicotine": Color.warning.opacity(0.3),
@@ -447,14 +439,6 @@ struct NicotineView: View {
         .cardStyle()
     }
 
-    private func startEditingNicotine(_ entry: NicotineEntry) {
-        editNicoProduct = entry.product
-        editNicoMg = String(format: "%.1f", entry.mgPerUnit)
-        editNicoCount = "\(entry.count)"
-        editNicoDate = entry.date
-        editingNicotine = entry
-    }
-
     private func nicotineRow(_ entry: NicotineEntry, rowIndex: Int) -> some View {
         HStack(spacing: 0) {
             Text(substanceDisplayDate(entry.date))
@@ -474,7 +458,7 @@ struct NicotineView: View {
         .modifier(SubstanceRowChrome(
             rowIndex: rowIndex,
             accessibilityLabel: "\(entry.product): \(String(format: "%.1f", entry.totalMg)) milligrams total, \(String(format: "%.1f", entry.mgPerUnit)) mg per unit, \(entry.count) units",
-            onEdit: { startEditingNicotine(entry) },
+            onEdit: { editingNicotine = entry },
             onDelete: {
                 Task {
                     await DataStore.shared.removeNicotineEntry(id: entry.id)
@@ -482,79 +466,6 @@ struct NicotineView: View {
                 }
             }
         ))
-    }
-
-    // MARK: Nicotine Edit Sheet
-
-    private func nicotineEditSheet(_ entry: NicotineEntry) -> some View {
-        NavigationStack {
-            Form {
-                Section("Entry") {
-                    TextField("Product", text: $editNicoProduct)
-                    TextField("mg/unit", text: $editNicoMg)
-                        #if os(iOS)
-                        .keyboardType(.decimalPad)
-                        #endif
-                    TextField("Count", text: $editNicoCount)
-                        #if os(iOS)
-                        .keyboardType(.numberPad)
-                        #endif
-                    TextField("Date (YYYY-MM-DD)", text: $editNicoDate)
-                }
-
-                Section {
-                    Button(role: .destructive) {
-                        showDeleteConfirm = true
-                    } label: {
-                        Label("Delete Entry", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                    #if os(macOS)
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    #endif
-                }
-            }
-            .macGroupedFormStyle()
-            .macSheetFrame(minHeight: 360, idealHeight: 480)
-            .navigationTitle("Edit Entry")
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { editingNicotine = nil }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        guard let mg = Double(editNicoMg),
-                              let count = Int(editNicoCount) else { return }
-                        let updated = NicotineEntry(
-                            id: entry.id,
-                            product: editNicoProduct,
-                            mgPerUnit: mg,
-                            count: count,
-                            date: editNicoDate
-                        )
-                        Task {
-                            await DataStore.shared.updateNicotineEntry(updated, replacing: entry)
-                            await loadData()
-                        }
-                        editingNicotine = nil
-                    }
-                }
-            }
-            .alert("Delete Entry", isPresented: $showDeleteConfirm) {
-                Button("Delete", role: .destructive) {
-                    Task {
-                        await DataStore.shared.removeNicotineEntry(id: entry.id)
-                        await loadData()
-                    }
-                    editingNicotine = nil
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Are you sure you want to delete this nicotine entry?")
-            }
-        }
     }
 
     // MARK: - Actions
@@ -664,5 +575,105 @@ struct NicotinePresetManagerView: View {
                 #endif
             }
         }
+    }
+}
+
+private struct NicotineEditSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
+    @State private var saveRefused = false
+    @State private var showDeleteConfirm = false
+    @State private var editNicoProduct: String
+    @State private var editNicoMg: String
+    @State private var editNicoCount: String
+    @State private var editNicoDate: Date
+
+    private let entry: NicotineEntry
+    private let onSave: (NicotineEntry) async -> Bool
+    private let onDelete: () async -> Void
+
+    init(
+        entry: NicotineEntry,
+        onSave: @escaping (NicotineEntry) async -> Bool,
+        onDelete: @escaping () async -> Void
+    ) {
+        self.entry = entry
+        self.onSave = onSave
+        self.onDelete = onDelete
+        _editNicoProduct = State(initialValue: entry.product)
+        _editNicoMg = State(initialValue: String(format: "%.1f", entry.mgPerUnit))
+        _editNicoCount = State(initialValue: "\(entry.count)")
+        _editNicoDate = State(initialValue: DateFormatting.dateFromString(entry.date) ?? Date())
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Entry") {
+                    TextField("Product", text: $editNicoProduct)
+                    TextField("mg/unit", text: $editNicoMg)
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
+                        #endif
+                    TextField("Count", text: $editNicoCount)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                    DatePicker("Date", selection: $editNicoDate, in: ...Date(), displayedComponents: .date)
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label("Delete Entry", systemImage: "trash")
+                            .frame(maxWidth: .infinity)
+                    }
+                    #if os(macOS)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    #endif
+                }
+            }
+            .disabled(isSaving)
+            .saveRefusedNotice(saveRefused)
+            .macGroupedFormStyle()
+            .macSheetFrame(minHeight: 360, idealHeight: 480)
+            .navigationTitle("Edit Entry")
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        guard let mg = Double(editNicoMg),
+                              let count = Int(editNicoCount) else { return }
+                        let updated = NicotineEntry(
+                            id: entry.id,
+                            product: editNicoProduct,
+                            mgPerUnit: mg,
+                            count: count,
+                            date: DateFormatting.dateString(editNicoDate)
+                        )
+                        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) {
+                            await onSave(updated)
+                        }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+            .alert("Delete Entry", isPresented: $showDeleteConfirm) {
+                Button("Delete", role: .destructive) {
+                    Task { await onDelete() }
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Are you sure you want to delete this nicotine entry?")
+            }
+        }
+        .interactiveDismissDisabled(isSaving)
     }
 }

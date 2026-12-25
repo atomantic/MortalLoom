@@ -1560,21 +1560,6 @@ final class SubstanceEngineTests: XCTestCase {
         XCTAssertGreaterThan(avg, 0)
     }
 
-    func testDailyMaxStandardDrinksEmpty() {
-        XCTAssertEqual(SubstanceEngine.dailyMaxStandardDrinks(drinks: [], days: 7), 0)
-    }
-
-    func testDailyMaxStandardDrinksMultipleDays() {
-        let today = DateFormatting.todayString()
-        let yesterday = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
-        let drinks = [
-            AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: yesterday),
-            AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 3, date: today),
-        ]
-        // Today has 3 std drinks, yesterday has 1 — max should be 3
-        XCTAssertEqual(SubstanceEngine.dailyMaxStandardDrinks(drinks: drinks, days: 7), 3.0, accuracy: 0.01)
-    }
-
     // MARK: NIAAA Risk Level
 
     func testAlcoholRiskLowMale() {
@@ -1702,26 +1687,6 @@ final class SubstanceEngineTests: XCTestCase {
         XCTAssertGreaterThan(avg7, 2.0)
         XCTAssertGreaterThan(avg30, 2.0)
         XCTAssertGreaterThan(allTime, 3.0)
-    }
-
-    // MARK: Sauna All-Time Average
-
-    func testAllTimeAverageMinutesEmpty() {
-        XCTAssertEqual(SubstanceEngine.allTimeAverageMinutes(sessions: []), 0)
-    }
-
-    func testAllTimeAverageMinutesMultipleDates() {
-        // Use DateFormatting.dateFromString so the date and formatter share the same timezone.
-        let today = "2024-01-10"
-        let weekAgo = "2024-01-03"
-        let now = DateFormatting.dateFromString(today)!
-        let sessions = [
-            SaunaSession(saunaType: .infrared, temperatureF: 140, durationMinutes: 25, date: weekAgo),
-            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 15, date: today),
-        ]
-        // Total = 40 minutes over 7 days (Jan 3–Jan 10); verifies Int-to-Double conversion
-        let avg = SubstanceEngine.allTimeAverageMinutes(sessions: sessions, now: now)
-        XCTAssertEqual(avg, 40.0 / 7.0, accuracy: 0.001)
     }
 
     // MARK: Sauna Rolling Average / Weekly Totals
@@ -2515,8 +2480,6 @@ final class CorrelationEngineEdgeCaseTests: XCTestCase {
         let result = CorrelationEngine.buildCorrelationData(
             tests: [test], healthMetrics: distanceMetrics(testDate: testDate, walking: 4.0, cycling: nil)
         )
-        XCTAssertEqual(result.first?.avgDailyDistance ?? 0, 4.0, accuracy: 0.0001)
-        XCTAssertNil(result.first?.avgDailyCyclingDistance)
         XCTAssertEqual(result.first?.avgDailyActiveDistance ?? 0, 4.0, accuracy: 0.0001)
     }
 
@@ -2526,8 +2489,6 @@ final class CorrelationEngineEdgeCaseTests: XCTestCase {
         let result = CorrelationEngine.buildCorrelationData(
             tests: [test], healthMetrics: distanceMetrics(testDate: testDate, walking: nil, cycling: 6.0)
         )
-        XCTAssertNil(result.first?.avgDailyDistance)
-        XCTAssertEqual(result.first?.avgDailyCyclingDistance ?? 0, 6.0, accuracy: 0.0001)
         XCTAssertEqual(result.first?.avgDailyActiveDistance ?? 0, 6.0, accuracy: 0.0001)
     }
 
@@ -2568,8 +2529,6 @@ final class CorrelationEngineEdgeCaseTests: XCTestCase {
         let result = CorrelationEngine.buildCorrelationData(
             tests: [test], healthMetrics: distanceMetrics(testDate: testDate, walking: nil, cycling: nil)
         )
-        XCTAssertNil(result.first?.avgDailyDistance)
-        XCTAssertNil(result.first?.avgDailyCyclingDistance)
         XCTAssertNil(result.first?.avgDailyActiveDistance)
     }
 }

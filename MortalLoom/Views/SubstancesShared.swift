@@ -1,17 +1,6 @@
 import SwiftUI
 import Charts
 
-// MARK: - Substance Tab Enum
-
-/// Identifies which built-in substance/sauna tracker is being shown. Used by
-/// `HabitsPage` to drive the embedded `SubstancesView` when the user picks a
-/// built-in tab from the Habits page picker.
-enum SubstanceTab: String, CaseIterable {
-    case alcohol = "Alcohol"
-    case nicotine = "Nicotine"
-    case sauna = "Sauna"
-}
-
 // MARK: - Volume Unit
 
 enum VolumeUnit: String, CaseIterable {
@@ -71,12 +60,6 @@ struct DailyAmount: Identifiable {
 }
 
 // MARK: - Stat Math Helpers
-
-/// Mean of the values, or nil for an empty list (so callers can show "no data").
-func substanceAverage(_ values: [Double]) -> Double? {
-    guard !values.isEmpty else { return nil }
-    return values.reduce(0, +) / Double(values.count)
-}
 
 /// Percent change of `comparison` relative to `baseline`, or nil when the
 /// baseline is missing/zero (avoids a divide-by-zero and a meaningless %).
@@ -197,6 +180,22 @@ struct ReorderableChip<T: Identifiable>: ViewModifier where T.ID == UUID {
     }
 }
 
+// MARK: - Chart Axis Helper
+
+extension View {
+    /// Applies a date-stride X axis with abbreviated month/day labels (e.g. "Dec 3").
+    /// Requires the chart's X values to be `Date` so Swift Charts treats the axis
+    /// as temporal rather than categorical.
+    func dayStrideXAxis(every days: Int) -> some View {
+        chartXAxis {
+            AxisMarks(values: .stride(by: .day, count: days)) { _ in
+                AxisGridLine()
+                AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
+            }
+        }
+    }
+}
+
 // MARK: - Daily Bar Chart Card
 
 /// The 30-day daily bar chart shared by the alcohol / nicotine / sauna trackers.
@@ -219,19 +218,16 @@ struct DailyBarChartCard: View {
                 .foregroundColor(.textPrimary)
 
             Chart(data) { item in
-                BarMark(
-                    x: .value("Date", item.date),
-                    y: .value(barValueLabel, item.amount)
-                )
-                .foregroundStyle(color.gradient)
-                .cornerRadius(2)
-            }
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                    AxisGridLine()
-                    AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
+                if let date = DateFormatting.dateFromString(item.date) {
+                    BarMark(
+                        x: .value("Date", date, unit: .day),
+                        y: .value(barValueLabel, item.amount)
+                    )
+                    .foregroundStyle(color.gradient)
+                    .cornerRadius(2)
                 }
             }
+            .dayStrideXAxis(every: 7)
             .chartYAxisLabel(yAxisLabel)
             .frame(height: Layout.chartFrameHeight)
             .accessibilityElement(children: .ignore)

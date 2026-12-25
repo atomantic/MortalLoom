@@ -10,8 +10,9 @@ struct AlcoholView: View {
     @State private var alcoholPresets: [AlcoholPreset] = []
     @State private var biologicalSex: BiologicalSex?
 
-    // Health metrics for correlation charts
-    @State private var healthMetrics: [HealthMetricEntry] = []
+    @State private var sleepPoints: [AlcoholSleepDataPoint] = []
+    @State private var breathingPoints: [CorrelationEngine.AlcoholBreathingDataPoint] = []
+    @State private var hrvCorrelation: AlcoholHRVCorrelation?
 
     // Form
     @State private var alcoName = ""
@@ -22,20 +23,12 @@ struct AlcoholView: View {
     @State private var alcoDate = Date()
 
     // Edit sheet
-    @State private var editingDrink: AlcoholDrink?
-    @State private var showDeleteConfirm = false
     @State private var showAlcoholPresetManager = false
     @State private var containerWidth: CGFloat = Layout.defaultContainerWidth
     private var isWide: Bool { containerWidth >= Layout.wideThreshold }
 
     @State private var toastMessage: String?
-
-    // Edit form state
-    @State private var editAlcoName = ""
-    @State private var editAlcoOz = ""
-    @State private var editAlcoABV = ""
-    @State private var editAlcoCount = ""
-    @State private var editAlcoDate = ""
+    @State private var editingDrink: AlcoholDrink?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -62,7 +55,14 @@ struct AlcoholView: View {
             Task { await loadData() }
         }
         .sheet(item: $editingDrink) { drink in
-            alcoholEditSheet(drink)
+            AlcoholEditSheet(drink: drink) { updated in
+                let saved = await DataStore.shared.updateAlcoholDrink(updated, replacing: drink)
+                await loadData()
+                return saved
+            } onDelete: {
+                await DataStore.shared.removeAlcoholDrink(id: drink.id)
+                await loadData()
+            }
         }
         .sheet(isPresented: $showAlcoholPresetManager) {
             AlcoholPresetManagerView(presets: $alcoholPresets, onSave: { newPresets in
@@ -79,7 +79,19 @@ struct AlcoholView: View {
         alcoholDrinks = data.alcoholDrinks
         alcoholPresets = data.alcoholPresets
         biologicalSex = data.profile.biologicalSex
-        healthMetrics = data.healthMetrics
+        sleepPoints = CorrelationEngine.alcoholSleepCorrelation(
+            drinks: data.alcoholDrinks,
+            healthMetrics: data.healthMetrics
+        )
+        breathingPoints = CorrelationEngine.alcoholBreathingCorrelation(
+            drinks: data.alcoholDrinks,
+            healthMetrics: data.healthMetrics
+        )
+
+        hrvCorrelation = CorrelationEngine.alcoholHRVCorrelation(
+            drinks: data.alcoholDrinks,
+            healthMetrics: data.healthMetrics
+        )
     }
 
     // MARK: Alcohol Stats
@@ -159,47 +171,44 @@ struct AlcoholView: View {
 
     @ViewBuilder
     private var alcoholHrvCorrelation: some View {
-        let model = CorrelationEngine.alcoholHRVCorrelation(drinks: alcoholDrinks, healthMetrics: healthMetrics)
-
-        if let avgDrinking = model.avgDrinking, let avgSober = model.avgSober {
+        if let hrvCorrelation,
+           let avgDrinking = hrvCorrelation.avgDrinking,
+           let avgSober = hrvCorrelation.avgSober {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Alcohol + HRV Correlation")
                     .font(.headline)
                     .foregroundColor(.textPrimary)
 
                 Chart {
-                    ForEach(model.points, id: \.date) { item in
-                        if item.alcoholGrams > 0 {
-                            BarMark(
-                                x: .value("Date", item.date),
-                                y: .value("Alcohol", item.alcoholGrams)
-                            )
-                            .foregroundStyle(Color.accentColor.opacity(0.4))
-                        }
-                        if let hrv = item.hrv {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("HRV", hrv),
-                                series: .value("Metric", "HRV")
-                            )
-                            .foregroundStyle(Color.cyan)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                    ForEach(hrvCorrelation.points, id: \.date) { item in
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if item.alcoholGrams > 0 {
+                                BarMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Alcohol", item.alcoholGrams)
+                                )
+                                .foregroundStyle(Color.accentColor.opacity(0.4))
+                            }
+                            if let hrv = item.hrv {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("HRV", hrv),
+                                    series: .value("Metric", "HRV")
+                                )
+                                .foregroundStyle(Color.cyan)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
 
-                            PointMark(
-                                x: .value("Date", item.date),
-                                y: .value("HRV", hrv)
-                            )
-                            .foregroundStyle(item.alcoholGrams > 1 ? Color.accentColor : Color.cyan)
-                            .symbolSize(item.alcoholGrams > 1 ? 30 : 15)
+                                PointMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("HRV", hrv)
+                                )
+                                .foregroundStyle(item.alcoholGrams > 1 ? Color.accentColor : Color.cyan)
+                                .symbolSize(item.alcoholGrams > 1 ? 30 : 15)
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 7)
                 .chartForegroundStyleScale([
                     "HRV (ms)": Color.cyan,
                     "Alcohol (g)": Color.accentColor.opacity(0.4),
@@ -250,21 +259,16 @@ struct AlcoholView: View {
 
     @ViewBuilder
     private var alcoholSleepCorrelation: some View {
-        let dataPoints = CorrelationEngine.alcoholSleepCorrelation(
-            drinks: alcoholDrinks,
-            healthMetrics: healthMetrics
-        )
-
         // Split into drinking (>0.5 std drinks) vs sober days
-        let drinkingDays = dataPoints.filter { $0.standardDrinks > 0.5 }
-        let soberDays = dataPoints.filter { $0.standardDrinks <= 0.5 }
+        let drinkingDays = sleepPoints.filter { $0.standardDrinks > 0.5 }
+        let soberDays = sleepPoints.filter { $0.standardDrinks <= 0.5 }
 
-        let avgDeepDrinking = substanceAverage(drinkingDays.compactMap(\.nextNightDeepPct))
-        let avgDeepSober = substanceAverage(soberDays.compactMap(\.nextNightDeepPct))
-        let avgRemDrinking = substanceAverage(drinkingDays.compactMap(\.nextNightRemPct))
-        let avgRemSober = substanceAverage(soberDays.compactMap(\.nextNightRemPct))
-        let avgHoursDrinking = substanceAverage(drinkingDays.compactMap(\.nextNightTotalHours))
-        let avgHoursSober = substanceAverage(soberDays.compactMap(\.nextNightTotalHours))
+        let avgDeepDrinking = drinkingDays.compactAverage(\.nextNightDeepPct)
+        let avgDeepSober = soberDays.compactAverage(\.nextNightDeepPct)
+        let avgRemDrinking = drinkingDays.compactAverage(\.nextNightRemPct)
+        let avgRemSober = soberDays.compactAverage(\.nextNightRemPct)
+        let avgHoursDrinking = drinkingDays.compactAverage(\.nextNightTotalHours)
+        let avgHoursSober = soberDays.compactAverage(\.nextNightTotalHours)
 
         let hasData = !drinkingDays.isEmpty && !soberDays.isEmpty
             && avgDeepDrinking != nil && avgDeepSober != nil
@@ -276,43 +280,40 @@ struct AlcoholView: View {
                     .foregroundColor(.textPrimary)
 
                 // Last 60 data points max for readability
-                let chartData = dataPoints.suffix(60)
+                let chartData = sleepPoints.suffix(60)
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
-                        if item.standardDrinks > 0 {
-                            BarMark(
-                                x: .value("Date", item.date),
-                                y: .value("Drinks", item.standardDrinks)
-                            )
-                            .foregroundStyle(Color.accentColor.opacity(0.3))
-                        }
-                        if let deep = item.nextNightDeepPct {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("Deep %", deep),
-                                series: .value("Stage", "Deep Sleep %")
-                            )
-                            .foregroundStyle(Color.indigo)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                        }
-                        if let rem = item.nextNightRemPct {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("REM %", rem),
-                                series: .value("Stage", "REM Sleep %")
-                            )
-                            .foregroundStyle(Color.purple)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if item.standardDrinks > 0 {
+                                BarMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Drinks", item.standardDrinks)
+                                )
+                                .foregroundStyle(Color.accentColor.opacity(0.3))
+                            }
+                            if let deep = item.nextNightDeepPct {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Deep %", deep),
+                                    series: .value("Stage", "Deep Sleep %")
+                                )
+                                .foregroundStyle(Color.indigo)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
+                            if let rem = item.nextNightRemPct {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("REM %", rem),
+                                    series: .value("Stage", "REM Sleep %")
+                                )
+                                .foregroundStyle(Color.purple)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 14)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 14)
                 .chartForegroundStyleScale([
                     "Deep Sleep %": Color.indigo,
                     "REM Sleep %": Color.purple,
@@ -397,16 +398,11 @@ struct AlcoholView: View {
 
     @ViewBuilder
     private var alcoholBreathingCorrelation: some View {
-        let dataPoints = CorrelationEngine.alcoholBreathingCorrelation(
-            drinks: alcoholDrinks,
-            healthMetrics: healthMetrics
-        )
+        let drinkingDays = breathingPoints.filter { $0.standardDrinks > 0.5 }
+        let soberDays = breathingPoints.filter { $0.standardDrinks <= 0.5 }
 
-        let drinkingDays = dataPoints.filter { $0.standardDrinks > 0.5 }
-        let soberDays = dataPoints.filter { $0.standardDrinks <= 0.5 }
-
-        let avgDistDrinking = substanceAverage(drinkingDays.compactMap(\.nextNightDisturbances))
-        let avgDistSober = substanceAverage(soberDays.compactMap(\.nextNightDisturbances))
+        let avgDistDrinking = drinkingDays.compactAverage(\.nextNightDisturbances)
+        let avgDistSober = soberDays.compactAverage(\.nextNightDisturbances)
 
         let hasData = !drinkingDays.isEmpty && !soberDays.isEmpty
             && avgDistDrinking != nil && avgDistSober != nil
@@ -417,41 +413,38 @@ struct AlcoholView: View {
                     .font(.headline)
                     .foregroundColor(.textPrimary)
 
-                let chartData = dataPoints.suffix(60)
+                let chartData = breathingPoints.suffix(60)
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
-                        if item.standardDrinks > 0 {
-                            BarMark(
-                                x: .value("Date", item.date),
-                                y: .value("Drinks", item.standardDrinks)
-                            )
-                            .foregroundStyle(Color.accentColor.opacity(0.3))
-                        }
-                        if let dist = item.nextNightDisturbances {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("Events/hr", dist),
-                                series: .value("Metric", "Disturbances")
-                            )
-                            .foregroundStyle(Color.orange)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if item.standardDrinks > 0 {
+                                BarMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Drinks", item.standardDrinks)
+                                )
+                                .foregroundStyle(Color.accentColor.opacity(0.3))
+                            }
+                            if let dist = item.nextNightDisturbances {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Events/hr", dist),
+                                    series: .value("Metric", "Disturbances")
+                                )
+                                .foregroundStyle(Color.orange)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
 
-                            PointMark(
-                                x: .value("Date", item.date),
-                                y: .value("Events/hr", dist)
-                            )
-                            .foregroundStyle(item.standardDrinks > 0.5 ? Color.accentColor : Color.orange)
-                            .symbolSize(item.standardDrinks > 0.5 ? 30 : 15)
+                                PointMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Events/hr", dist)
+                                )
+                                .foregroundStyle(item.standardDrinks > 0.5 ? Color.accentColor : Color.orange)
+                                .symbolSize(item.standardDrinks > 0.5 ? 30 : 15)
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 14)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 14)
                 .chartForegroundStyleScale([
                     "Disturbances (events/hr)": Color.orange,
                     "Drinks": Color.accentColor.opacity(0.3),
@@ -660,15 +653,6 @@ struct AlcoholView: View {
         .cardStyle()
     }
 
-    private func startEditingDrink(_ drink: AlcoholDrink) {
-        editAlcoName = drink.name
-        editAlcoOz = String(format: "%.1f", drink.oz)
-        editAlcoABV = String(format: "%.1f", drink.abv)
-        editAlcoCount = String(format: "%g", drink.count)
-        editAlcoDate = drink.date
-        editingDrink = drink
-    }
-
     private func alcoholRow(_ drink: AlcoholDrink, rowIndex: Int) -> some View {
         HStack(spacing: 0) {
             Text(substanceDisplayDate(drink.date))
@@ -692,7 +676,7 @@ struct AlcoholView: View {
         .modifier(SubstanceRowChrome(
             rowIndex: rowIndex,
             accessibilityLabel: "\(drink.name): \(String(format: "%.1f", drink.gramsAlcohol)) grams, \(String(format: "%.1f", drink.standardDrinks)) standard drinks",
-            onEdit: { startEditingDrink(drink) },
+            onEdit: { editingDrink = drink },
             onDelete: {
                 Task {
                     await DataStore.shared.removeAlcoholDrink(id: drink.id)
@@ -700,85 +684,6 @@ struct AlcoholView: View {
                 }
             }
         ))
-    }
-
-    // MARK: Alcohol Edit Sheet
-
-    private func alcoholEditSheet(_ drink: AlcoholDrink) -> some View {
-        NavigationStack {
-            Form {
-                Section("Drink") {
-                    TextField("Name", text: $editAlcoName)
-                    TextField("Oz", text: $editAlcoOz)
-                        #if os(iOS)
-                        .keyboardType(.decimalPad)
-                        #endif
-                    TextField("ABV %", text: $editAlcoABV)
-                        #if os(iOS)
-                        .keyboardType(.decimalPad)
-                        #endif
-                    TextField("Count", text: $editAlcoCount)
-                        #if os(iOS)
-                        .keyboardType(.decimalPad)
-                        #endif
-                    TextField("Date (YYYY-MM-DD)", text: $editAlcoDate)
-                }
-
-                Section {
-                    Button(role: .destructive) {
-                        showDeleteConfirm = true
-                    } label: {
-                        Label("Delete Drink", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                    #if os(macOS)
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    #endif
-                }
-            }
-            .macGroupedFormStyle()
-            .macSheetFrame(minHeight: 360, idealHeight: 480)
-            .navigationTitle("Edit Drink")
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { editingDrink = nil }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        guard let oz = Double(editAlcoOz),
-                              let abv = Double(editAlcoABV),
-                              let count = Double(editAlcoCount) else { return }
-                        let updated = AlcoholDrink(
-                            id: drink.id,
-                            name: editAlcoName,
-                            oz: oz,
-                            abv: abv,
-                            count: count,
-                            date: editAlcoDate
-                        )
-                        Task {
-                            await DataStore.shared.updateAlcoholDrink(updated, replacing: drink)
-                            await loadData()
-                        }
-                        editingDrink = nil
-                    }
-                }
-            }
-            .alert("Delete Drink", isPresented: $showDeleteConfirm) {
-                Button("Delete", role: .destructive) {
-                    Task {
-                        await DataStore.shared.removeAlcoholDrink(id: drink.id)
-                        await loadData()
-                    }
-                    editingDrink = nil
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Are you sure you want to delete this drink?")
-            }
-        }
     }
 
     // MARK: - Actions
@@ -905,5 +810,113 @@ struct AlcoholPresetManagerView: View {
                 #endif
             }
         }
+    }
+}
+
+private struct AlcoholEditSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
+    @State private var saveRefused = false
+    @State private var showDeleteConfirm = false
+    @State private var editAlcoName: String
+    @State private var editAlcoOz: String
+    @State private var editAlcoABV: String
+    @State private var editAlcoCount: String
+    @State private var editAlcoDate: Date
+
+    private let drink: AlcoholDrink
+    private let onSave: (AlcoholDrink) async -> Bool
+    private let onDelete: () async -> Void
+
+    init(
+        drink: AlcoholDrink,
+        onSave: @escaping (AlcoholDrink) async -> Bool,
+        onDelete: @escaping () async -> Void
+    ) {
+        self.drink = drink
+        self.onSave = onSave
+        self.onDelete = onDelete
+        _editAlcoName = State(initialValue: drink.name)
+        _editAlcoOz = State(initialValue: String(format: "%.1f", drink.oz))
+        _editAlcoABV = State(initialValue: String(format: "%.1f", drink.abv))
+        _editAlcoCount = State(initialValue: String(format: "%g", drink.count))
+        _editAlcoDate = State(initialValue: DateFormatting.dateFromString(drink.date) ?? Date())
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Drink") {
+                    TextField("Name", text: $editAlcoName)
+                    TextField("Oz", text: $editAlcoOz)
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
+                        #endif
+                    TextField("ABV %", text: $editAlcoABV)
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
+                        #endif
+                    TextField("Count", text: $editAlcoCount)
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
+                        #endif
+                    DatePicker("Date", selection: $editAlcoDate, in: ...Date(), displayedComponents: .date)
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label("Delete Drink", systemImage: "trash")
+                            .frame(maxWidth: .infinity)
+                    }
+                    #if os(macOS)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    #endif
+                }
+            }
+            .disabled(isSaving)
+            .saveRefusedNotice(saveRefused)
+            .macGroupedFormStyle()
+            .macSheetFrame(minHeight: 360, idealHeight: 480)
+            .navigationTitle("Edit Drink")
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        guard let oz = Double(editAlcoOz),
+                              let abv = Double(editAlcoABV),
+                              let count = Double(editAlcoCount) else { return }
+                        let updated = AlcoholDrink(
+                            id: drink.id,
+                            name: editAlcoName,
+                            oz: oz,
+                            abv: abv,
+                            count: count,
+                            date: DateFormatting.dateString(editAlcoDate)
+                        )
+                        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) {
+                            await onSave(updated)
+                        }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+            .alert("Delete Drink", isPresented: $showDeleteConfirm) {
+                Button("Delete", role: .destructive) {
+                    Task { await onDelete() }
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Are you sure you want to delete this drink?")
+            }
+        }
+        .interactiveDismissDisabled(isSaving)
     }
 }

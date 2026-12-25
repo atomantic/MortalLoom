@@ -48,5 +48,9 @@
 	     AirQualityService (Open-Meteo one-shot AQI lookup). -->
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Location — required for LocationService (CLLocationManager) auto-detect
+	     in LifestyleView on sandboxed macOS. -->
+	<key>com.apple.security.personal-information.location</key>
+	<true/>
 </dict>
 </plist>

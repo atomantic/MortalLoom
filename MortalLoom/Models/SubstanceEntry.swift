@@ -33,12 +33,23 @@ struct AlcoholPreset: Codable, Sendable, Equatable, Identifiable {
         self.id = id; self.name = name; self.oz = oz; self.abv = abv
     }
 
+    // Keep the seeded IDs fixed so every device can merge from the same empty store.
     static let defaults: [AlcoholPreset] = [
-        AlcoholPreset(name: "Modelo Especial (12oz)", oz: 12, abv: 4.4),
-        AlcoholPreset(name: "Nitro Guinness (14.9oz)", oz: 14.9, abv: 4.2),
-        AlcoholPreset(name: "Old Fashioned (2oz)", oz: 2, abv: 40),
-        AlcoholPreset(name: "Guinness 0 (14.9oz)", oz: 14.9, abv: 0.4),
-        AlcoholPreset(name: "N/A Beer (12oz)", oz: 12, abv: 0.4),
+        AlcoholPreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                     0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x01)),
+                      name: "Modelo Especial (12oz)", oz: 12, abv: 4.4),
+        AlcoholPreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                     0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x02)),
+                      name: "Nitro Guinness (14.9oz)", oz: 14.9, abv: 4.2),
+        AlcoholPreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                     0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x03)),
+                      name: "Old Fashioned (2oz)", oz: 2, abv: 40),
+        AlcoholPreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                     0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x04)),
+                      name: "Guinness 0 (14.9oz)", oz: 14.9, abv: 0.4),
+        AlcoholPreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                     0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x05)),
+                      name: "N/A Beer (12oz)", oz: 12, abv: 0.4),
     ]
 }
 
@@ -70,10 +81,18 @@ struct NicotinePreset: Codable, Sendable, Equatable, Identifiable {
     /// `AppData.empty` and fresh-start onboarding start with a useful list
     /// instead of an empty Nicotine tab.
     static let defaults: [NicotinePreset] = [
-        NicotinePreset(name: "Stokes Pick 5mg", mgPerUnit: 5),
-        NicotinePreset(name: "Zyn 6mg", mgPerUnit: 6),
-        NicotinePreset(name: "Zyn 3mg", mgPerUnit: 3),
-        NicotinePreset(name: "Lucy 4mg", mgPerUnit: 4),
+        NicotinePreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                      0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x06)),
+                       name: "Stokes Pick 5mg", mgPerUnit: 5),
+        NicotinePreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                      0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x07)),
+                       name: "Zyn 6mg", mgPerUnit: 6),
+        NicotinePreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                      0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x08)),
+                       name: "Zyn 3mg", mgPerUnit: 3),
+        NicotinePreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                      0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x09)),
+                       name: "Lucy 4mg", mgPerUnit: 4),
     ]
 }
 
@@ -124,7 +143,11 @@ struct SaunaPreset: Codable, Sendable, Equatable, Identifiable {
     }
 
     static let defaults: [SaunaPreset] = [
-        SaunaPreset(name: "Infrared (140\u{00B0}F, 25 min)", saunaType: .infrared, temperatureF: 140, durationMinutes: 25),
-        SaunaPreset(name: "Steam (175\u{00B0}F, 15 min)", saunaType: .steam, temperatureF: 175, durationMinutes: 15),
+        SaunaPreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                   0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x0A)),
+                    name: "Infrared (140\u{00B0}F, 25 min)", saunaType: .infrared, temperatureF: 140, durationMinutes: 25),
+        SaunaPreset(id: UUID(uuid: (0xA3, 0xC5, 0x14, 0xBE, 0x77, 0x31, 0x43, 0x1B,
+                                   0x9D, 0x5F, 0x0B, 0x73, 0xA1, 0xEA, 0x10, 0x0B)),
+                    name: "Steam (175\u{00B0}F, 15 min)", saunaType: .steam, temperatureF: 175, durationMinutes: 15),
     ]
 }

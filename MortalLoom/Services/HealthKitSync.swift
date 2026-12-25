@@ -352,7 +352,7 @@ final class HealthKitSync {
         // hops, any of which could interleave with the body sync or an iCloud
         // reload and lose changes (issue #28).
 
-        let newMetrics = Array(byDate.values)
+        let newMetrics = byDate.values.sorted { $0.date < $1.date }
 
         // Sync 30-day average sleep hours into lifestyle profile (HealthKit as source of truth)
         let recentSleepNights = sleepStages.filter { $0.totalHours > 0 }.suffix(30)
@@ -365,23 +365,7 @@ final class HealthKitSync {
         guard !newMetrics.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
 
         return await DataStore.shared.mutate { data -> (persist: Bool, result: Bool) in
-            // Upsert health metrics by date (mirrors DataStore.upsertHealthMetrics).
-            var metricsChanged = false
-            if !newMetrics.isEmpty {
-                var idxByDate: [String: Int] = [:]
-                for (idx, m) in data.healthMetrics.enumerated() { idxByDate[m.date] = idx }
-                for entry in newMetrics {
-                    if let idx = idxByDate[entry.date] {
-                        let before = data.healthMetrics[idx]
-                        data.healthMetrics[idx].mergeFields(from: entry)
-                        if data.healthMetrics[idx] != before { metricsChanged = true }
-                    } else {
-                        idxByDate[entry.date] = data.healthMetrics.count
-                        data.healthMetrics.append(entry)
-                        metricsChanged = true
-                    }
-                }
-            }
+            let metricsChanged = data.upsertHealthMetrics(newMetrics)
 
             var profileChanged = false
             if let avgSleep, abs(data.profile.lifestyle.sleepHoursPerNight - avgSleep) >= 0.05 {

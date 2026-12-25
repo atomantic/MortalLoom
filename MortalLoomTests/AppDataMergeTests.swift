@@ -24,6 +24,35 @@ final class AppDataMergeTests: XCTestCase {
         return data
     }
 
+    func testDefaultPresetIDsAreStableAndUniqueAcrossTrackers() {
+        let ids = AlcoholPreset.defaults.map(\.id)
+            + NicotinePreset.defaults.map(\.id)
+            + SaunaPreset.defaults.map(\.id)
+        let expectedIDs = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "0A", "0B"]
+            .map { "A3C514BE-7731-431B-9D5F-0B73A1EA10\($0)" }
+        XCTAssertEqual(ids.map(\.uuidString), expectedIDs)
+        XCTAssertEqual(Set(ids).count, 11)
+    }
+
+    func testIndependentlySeededStoresMergeWithoutDuplicatingDefaultPresets() throws {
+        let seed = try SharedStoreDocument.encoded(AppData.empty)
+        var local = try JSONDecoder().decode(AppData.self, from: seed)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: seed) as? [String: Any])
+        legacy.removeValue(forKey: "saunaPresets")
+        let legacyBytes = try JSONSerialization.data(withJSONObject: legacy)
+        var cloud = try JSONDecoder().decode(AppData.self, from: legacyBytes)
+        XCTAssertEqual(try SharedStoreDocument.encoded(cloud), seed)
+
+        local.alcoholPresets[0].name = "Local beer"
+        cloud.nicotinePresets[0].name = "Cloud pouch"
+        cloud.saunaPresets[0].durationMinutes += 5
+
+        let result = try merge(local: local, cloud: cloud)
+        XCTAssertEqual(result.alcoholPresets, local.alcoholPresets)
+        XCTAssertEqual(result.nicotinePresets, cloud.nicotinePresets)
+        XCTAssertEqual(result.saunaPresets, cloud.saunaPresets)
+    }
+
     func testConcurrentDrinkInsertsKeepBothRecordsEvenWithIdenticalValues() throws {
         let a = drink("IPA")
         let b = drink("IPA")
@@ -210,5 +239,493 @@ final class AppDataMergeTests: XCTestCase {
         )
         let expected = Data(#"{"extension":{"origin":"PortOS","local":true,"cloud":[1,2]}}"#.utf8)
         XCTAssertEqual(try SharedStoreDocument.parse(bytes), try SharedStoreDocument.parse(expected))
+    }
+
+    func testHealthMetricDeduplicatedByDatePreservesFirstSeenOrderAndMergesDuplicates() {
+        let firstID = UUID()
+        let secondID = UUID()
+        let entries = [
+            HealthMetricEntry(id: firstID, date: "2026-04-05", hrv: 50, steps: 4000),
+            HealthMetricEntry(date: "2026-04-01", steps: 7000),
+            HealthMetricEntry(date: "2026-04-03", sleepHours: 7.5),
+            HealthMetricEntry(id: secondID, date: "2026-04-05", steps: 6500, sleepHours: 8.0),
+            HealthMetricEntry(date: "2026-04-02", restingHeartRate: 54),
+            HealthMetricEntry(date: "2026-04-04", vo2Max: 44)
+        ]
+
+        let deduped = HealthMetricEntry.deduplicatedByDate(entries)
+        XCTAssertEqual(
+            deduped.map(\.date),
+            ["2026-04-05", "2026-04-01", "2026-04-03", "2026-04-02", "2026-04-04"]
+        )
+        XCTAssertEqual(deduped[0].id, firstID)
+        XCTAssertEqual(deduped[0].hrv, 50)
+        XCTAssertEqual(deduped[0].steps, 6500)
+        XCTAssertEqual(deduped[0].sleepHours, 8.0)
+    }
+
+    func testHealthMetricsMergeIgnoresPermutationOrderAndSortsByDate() throws {
+        let d1 = HealthMetricEntry(date: "2026-04-01", hrv: 50, steps: 5000)
+        let d2 = HealthMetricEntry(date: "2026-04-02", hrv: 52, steps: 6000)
+        let d3 = HealthMetricEntry(date: "2026-04-03", hrv: 54, steps: 7000)
+        let d4 = HealthMetricEntry(date: "2026-04-04", hrv: 56, steps: 8000)
+        let d5 = HealthMetricEntry(date: "2026-04-05", hrv: 58, steps: 9000)
+
+        var base = AppData.empty
+        base.healthMetrics = [d1, d2, d3, d4, d5]
+
+        var localD1 = d1
+        localD1.hrv = 61
+        let localAdded = HealthMetricEntry(date: "2026-04-06", steps: 10_000)
+        var local = AppData.empty
+        local.healthMetrics = [d4, localD1, d5, localAdded, d2, d3]
+
+        var cloudD3 = d3
+        cloudD3.steps = 7500
+        let cloudAdded = HealthMetricEntry(date: "2026-04-00", sleepHours: 7.8)
+        var cloud = AppData.empty
+        cloud.healthMetrics = [d5, cloudAdded, d2, d1, d4, cloudD3]
+
+        let bytes = try SharedStoreDocument.merge(
+            base: SharedStoreDocument.encoded(base),
+            local: SharedStoreDocument.encoded(local),
+            cloud: SharedStoreDocument.encoded(cloud)
+        )
+        let rawDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let rawMetrics = try XCTUnwrap(rawDoc["healthMetrics"] as? [[String: Any]])
+        let rawDates = rawMetrics.compactMap { $0["date"] as? String }
+        XCTAssertEqual(
+            rawDates,
+            ["2026-04-00", "2026-04-01", "2026-04-02", "2026-04-03", "2026-04-04", "2026-04-05", "2026-04-06"]
+        )
+
+        let decoded = try JSONDecoder().decode(AppData.self, from: bytes)
+        XCTAssertEqual(decoded.healthMetrics.map(\.date), rawDates)
+        XCTAssertEqual(decoded.healthMetrics.first { $0.date == "2026-04-01" }?.hrv, 61)
+        XCTAssertEqual(decoded.healthMetrics.first { $0.date == "2026-04-03" }?.steps, 7500)
+        XCTAssertEqual(decoded.healthMetrics.first { $0.date == "2026-04-00" }?.sleepHours, 7.8)
+        XCTAssertEqual(decoded.healthMetrics.first { $0.date == "2026-04-06" }?.steps, 10_000)
+    }
+
+    func testOverlayRejectsMalformedRawHealthMetricsRow() throws {
+        let before = AppData.empty
+        var after = AppData.empty
+        after.healthMetrics = [HealthMetricEntry(date: "2026-04-01", steps: 5000)]
+
+        let raw = Data(#"{"healthMetrics":[{"steps":1234}]}"#.utf8)
+        XCTAssertThrowsError(try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: raw
+        )) {
+            XCTAssertTrue($0 is SharedStoreDocument.Conflict)
+        }
+    }
+
+    func testOverlayRejectsConflictingUnknownExtensionOnDuplicateHealthMetricRows() throws {
+        let id1 = UUID()
+        let id2 = UUID()
+        var before = AppData.empty
+        before.healthMetrics = [HealthMetricEntry(id: id1, date: "2026-04-01", hrv: 60, steps: 6500)]
+        var after = before
+        after.healthMetrics.append(HealthMetricEntry(date: "2026-04-02", steps: 8000))
+
+        let conflictingRaw = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSNote":"first"},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","steps":6500,"hrv":60,"portOSNote":"second"}
+          ]
+        }
+        """.utf8)
+        XCTAssertThrowsError(try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: conflictingRaw
+        )) {
+            XCTAssertTrue($0 is SharedStoreDocument.Conflict)
+        }
+
+        let nullThenValueRaw = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSNote":null},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","steps":6500,"hrv":60,"portOSNote":"value"}
+          ]
+        }
+        """.utf8)
+        XCTAssertThrowsError(try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: nullThenValueRaw
+        )) {
+            XCTAssertTrue($0 is SharedStoreDocument.Conflict)
+        }
+
+        let valueThenNullRaw = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSNote":"value"},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","steps":6500,"hrv":60,"portOSNote":null}
+          ]
+        }
+        """.utf8)
+        XCTAssertThrowsError(try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: valueThenNullRaw
+        )) {
+            XCTAssertTrue($0 is SharedStoreDocument.Conflict)
+        }
+
+        let matchingRaw = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSNote":"same"},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","steps":6500,"hrv":60,"portOSNote":"same"}
+          ]
+        }
+        """.utf8)
+        let merged = try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: matchingRaw
+        )
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let metrics = try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
+        let row = try XCTUnwrap(metrics.first { ($0["date"] as? String) == "2026-04-01" })
+        XCTAssertEqual(row["steps"] as? Double, 6500)
+        XCTAssertEqual(row["portOSNote"] as? String, "same")
+    }
+
+    func testMergeReconcilesIndependentEditsFromLegacyDuplicateDateBase() throws {
+        let id1 = UUID()
+        let id2 = UUID()
+        let base = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSOrigin":"legacy"},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","hrv":60,"portOSDevice":"watch"}
+          ]
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":7000,"hrv":60,"portOSOrigin":"legacy","portOSDevice":"watch"},
+            {"id":"\(UUID().uuidString)","date":"2026-04-02","steps":8000}
+          ]
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"hrv":65,"portOSOrigin":"legacy","portOSDevice":"watch"},
+            {"id":"\(UUID().uuidString)","date":"2026-04-03","sleepHours":7.5}
+          ]
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let metrics = try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(metrics.compactMap { $0["date"] as? String }, ["2026-04-01", "2026-04-02", "2026-04-03"])
+        XCTAssertEqual(metrics[0]["id"] as? String, id1.uuidString)
+        XCTAssertEqual(metrics[0]["steps"] as? Double, 7000)
+        XCTAssertEqual(metrics[0]["hrv"] as? Double, 65)
+        XCTAssertEqual(metrics[0]["portOSOrigin"] as? String, "legacy")
+        XCTAssertEqual(metrics[0]["portOSDevice"] as? String, "watch")
+        XCTAssertEqual(metrics[1]["steps"] as? Double, 8000)
+        XCTAssertEqual(metrics[2]["sleepHours"] as? Double, 7.5)
+    }
+
+    func testNestedExtensionHealthMetricsArrayDoesNotCollapseSameDateRows() throws {
+        let id1 = UUID()
+        let id2 = UUID()
+        let id3 = UUID()
+        let base = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id1.uuidString)","date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id1.uuidString)","date":"2026-04-01","steps":1000},
+              {"id":"\(id2.uuidString)","date":"2026-04-01","steps":2000}
+            ]
+          }
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id1.uuidString)","date":"2026-04-01","steps":1000},
+              {"id":"\(id3.uuidString)","date":"2026-04-01","steps":3000}
+            ]
+          }
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let ext = try XCTUnwrap(doc["extension"] as? [String: Any])
+        let rows = try XCTUnwrap(ext["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(Set(rows.compactMap { $0["id"] as? String }), Set([id1.uuidString, id2.uuidString, id3.uuidString]))
+    }
+
+    func testOneSidedHealthMetricsPermutationMergesInSortedDateOrder() throws {
+        let d1 = HealthMetricEntry(date: "2026-04-01", steps: 5000)
+        let d2 = HealthMetricEntry(date: "2026-04-02", steps: 6000)
+        let d3 = HealthMetricEntry(date: "2026-04-03", steps: 7000)
+
+        var base = AppData.empty
+        base.healthMetrics = [d1, d2, d3]
+        var local = base
+        local.healthMetrics = [d3, d1, d2]
+
+        let bytes = try SharedStoreDocument.merge(
+            base: SharedStoreDocument.encoded(base),
+            local: SharedStoreDocument.encoded(local),
+            cloud: SharedStoreDocument.encoded(base)
+        )
+        let rawDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let rawMetrics = try XCTUnwrap(rawDoc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rawMetrics.compactMap { $0["date"] as? String }, ["2026-04-01", "2026-04-02", "2026-04-03"])
+    }
+
+    func testNestedDateKeyedHealthMetricsWithoutUUIDsStillMergesByDate() throws {
+        let base = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":1000},
+              {"date":"2026-04-02","steps":2000}
+            ]
+          }
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":1500},
+              {"date":"2026-04-02","steps":2000}
+            ]
+          }
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":1000},
+              {"date":"2026-04-02","steps":2500}
+            ]
+          }
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let ext = try XCTUnwrap(doc["extension"] as? [String: Any])
+        let rows = try XCTUnwrap(ext["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows.compactMap { $0["date"] as? String }, ["2026-04-01", "2026-04-02"])
+        XCTAssertEqual(rows[0]["steps"] as? Double, 1500)
+        XCTAssertEqual(rows[1]["steps"] as? Double, 2500)
+    }
+
+    func testNestedDateKeyedHealthMetricsAddingUUIDPreservesDateIdentity() throws {
+        let addedID = UUID().uuidString
+        let base = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(addedID)","date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":2500}
+            ]
+          }
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let ext = try XCTUnwrap(doc["extension"] as? [String: Any])
+        let rows = try XCTUnwrap(ext["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0]["id"] as? String, addedID)
+        XCTAssertEqual(rows[0]["steps"] as? Double, 2500)
+    }
+
+    func testHealthMetricOptionalFieldNullAndOmittedAreEquivalentInMerge() throws {
+        let id = UUID().uuidString
+        let base = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","hrv":null,"steps":5000}
+          ]
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","steps":5000}
+          ]
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","hrv":62,"steps":5000}
+          ]
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let rows = try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows[0]["hrv"] as? Double, 62)
+    }
+
+    func testHealthMetricDeletionSucceedsAgainstNullToOmittedNormalization() throws {
+        let id = UUID().uuidString
+        let base = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","hrv":null,"steps":5000}
+          ]
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","steps":5000}
+          ]
+        }
+        """.utf8)
+        let cloud = Data(#"{"healthMetrics":[]}"#.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let rows = try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
+        XCTAssertTrue(rows.isEmpty)
+    }
+
+    func testNestedDateKeyedHealthMetricsUUIDReplacementMergesConcurrentMeasurementEdit() throws {
+        let oldID = UUID().uuidString
+        let newID = UUID().uuidString
+        let base = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(oldID)","date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(newID)","date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(oldID)","date":"2026-04-01","steps":2500}
+            ]
+          }
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let ext = try XCTUnwrap(doc["extension"] as? [String: Any])
+        let rows = try XCTUnwrap(ext["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0]["id"] as? String, newID)
+        XCTAssertEqual(rows[0]["steps"] as? Double, 2500)
+    }
+
+    func testHealthMetricsWholeKeyDeletionSucceedsAgainstNullToOmittedNormalization() throws {
+        let id = UUID().uuidString
+        let base = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","hrv":null,"steps":5000}
+          ]
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","steps":5000}
+          ]
+        }
+        """.utf8)
+        let cloud = Data("{}".utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        XCTAssertNil(doc["healthMetrics"])
+    }
+
+    func testNestedHealthMetricsConcurrentSameDateAdditionsWithDistinctUUIDsUseUUIDIdentity() throws {
+        let id1 = UUID().uuidString
+        let id2 = UUID().uuidString
+        let base = Data(#"{"extension":{"healthMetrics":[]}}"#.utf8)
+        let local = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id1)","date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id2)","date":"2026-04-01","steps":2000}
+            ]
+          }
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let ext = try XCTUnwrap(doc["extension"] as? [String: Any])
+        let rows = try XCTUnwrap(ext["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(Set(rows.compactMap { $0["id"] as? String }), Set([id1, id2]))
     }
 }

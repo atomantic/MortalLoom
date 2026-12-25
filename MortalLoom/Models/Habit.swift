@@ -244,9 +244,4 @@ extension Color {
 
 extension Array where Element == Habit {
     var active: [Habit] { filter { $0.isActive } }
-
-    /// Active habits linked to a given goal (by parentGoalId).
-    func linkedTo(goalId: UUID) -> [Habit] {
-        filter { $0.isActive && $0.parentGoalId == goalId }
-    }
 }

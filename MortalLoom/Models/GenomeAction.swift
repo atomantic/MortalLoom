@@ -290,9 +290,18 @@ struct GenomeActionState: Sendable, Codable, Equatable {
         self.linkedVisitNoteId = linkedVisitNoteId
     }
 
+    /// Sentinel action ID used to record finding-level snooze/dismiss state,
+    /// including for findings that have no curated actions in `GenomeActionLibrary`.
+    static let findingSentinelActionId = "_finding"
+
     /// Compose the storage key used in `AppData.genomeActionStates`.
     static func key(rsid: String, actionId: String) -> String {
         "\(rsid):\(actionId)"
+    }
+
+    /// Compose the finding-level sentinel storage key for a finding's `findingKey`.
+    static func sentinelKey(for findingKey: String) -> String {
+        key(rsid: findingKey, actionId: findingSentinelActionId)
     }
 
     /// Is this state effectively "done with this for now" (excluded from the

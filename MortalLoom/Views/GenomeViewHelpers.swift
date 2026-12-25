@@ -85,8 +85,11 @@ func genomeDetailSheet(
         onMarkDone: { action in vm.markActionStatus(finding: finding, action: action, status: .done) },
         onSnooze: { vm.snoozeAllActions(for: finding) },
         onDismiss: { vm.dismissAllActions(for: finding) },
+        onRestore: { vm.restoreFinding(finding) },
+        actionError: vm.actionError,
+        isSavingFindingState: vm.isSavingFindingState,
         onSaveVisitNote: { note in
-            await vm.addVisitNote(note)
+            await vm.addVisitNote(note, actionIds: vm.actionsForFinding(finding).map(\.id))
         },
         onCloseSheet: { vm.selectedFinding = nil }
     )
@@ -163,17 +166,6 @@ enum GenomeViewHelpers {
         case (.concern, .risk): .orange
         case (.majorConcern, .risk): .red
         case (.notFound, _): .gray
-        }
-    }
-
-    static func iconForStatus(_ status: GenomeMarkerStatus, polarity: MarkerPolarity = .risk) -> String {
-        switch (status, polarity) {
-        case (.beneficial, _): "checkmark.circle.fill"
-        case (.typical, _): "minus.circle.fill"
-        case (.concern, .protective), (.majorConcern, .protective): "minus.circle.fill"
-        case (.concern, .risk): "exclamationmark.triangle.fill"
-        case (.majorConcern, .risk): "exclamationmark.octagon.fill"
-        case (.notFound, _): "questionmark.circle"
         }
     }
 

@@ -1448,16 +1448,25 @@ struct SettingsView: View {
     }
 
     private func resetAllData() async {
-        guard await DataStore.shared.resetAllData() else {
+        let result = await DataStore.shared.resetAllDataDetailed()
+        let defaults = UserDefaults.standard
+        if result.storeCleared {
+            await NotificationService.shared.clearGoalAndDeliveredNotifications()
+            defaults.removeObject(forKey: WeeklyReview.lastDateKey)
+            defaults.removeObject(forKey: MonthlyRethink.lastDateKey)
+            defaults.removeObject(forKey: "lastExportEpoch")
+            defaults.removeObject(forKey: HabitsSection.dailyNudgeDismissedOnKey)
+            exportDocument = nil
+        }
+        guard result.succeeded else {
             importSuccess = false
             importMessage = "Reset didn’t finish. MortalLoom couldn’t safely save or delete all of its data, so some may already be erased. Try again."
             NotificationCenter.default.post(name: .dataDidSync, object: nil)
             return
         }
-        exportDocument = nil
         importMessage = nil
         NotificationCenter.default.post(name: .dataDidSync, object: nil)
-        UserDefaults.standard.set(false, forKey: AppConstants.hasCompletedOnboardingKey)
+        defaults.set(false, forKey: AppConstants.hasCompletedOnboardingKey)
         NotificationCenter.default.post(name: .showOnboarding, object: nil)
     }
 }
