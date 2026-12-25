@@ -159,7 +159,7 @@ final class ClinVarServiceTests: XCTestCase {
 
         assertParseError(badChecksum)
         assertParseError(badLength)
-        assertParseError(valid + valid)  // a second member would be silently skipped
+        assertParseError(valid + gzip(header + "\n" + row(2) + "\n"))  // second member
         assertParseError(valid + Data([0]))
     }
 

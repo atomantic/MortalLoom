@@ -246,13 +246,13 @@ enum ClinVarService {
             // Final line without a trailing newline
             if !line.isEmpty { try finishLine() }
 
-            // The trailer holds the CRC32 and length (mod 2^32) of the decompressed data
+            // The trailer holds the CRC32 and length (mod 2^32) of the decompressed data. Checking the
+            // input's last 8 bytes also rejects trailing junk or a second member, which were not indexed
+            // (libcompression reports such input as consumed, so `src_size` can't detect it).
             func trailerWord(_ offset: Int) -> UInt32 {
                 UInt32(littleEndian: gzip.loadUnaligned(fromByteOffset: gzip.count - offset, as: UInt32.self))
             }
-            // Unconsumed input would be trailing junk or another member, neither of which was indexed
-            guard stream.pointee.src_size == 0,
-                  trailerWord(8) == UInt32(checksum),
+            guard trailerWord(8) == UInt32(checksum),
                   trailerWord(4) == UInt32(truncatingIfNeeded: decompressedBytes) else {
                 throw ClinVarError.parseError
             }
