@@ -586,7 +586,7 @@ private struct NicotineEditSheet: View {
     @State private var editNicoProduct: String
     @State private var editNicoMg: String
     @State private var editNicoCount: String
-    @State private var editNicoDate: String
+    @State private var editNicoDate: Date
 
     private let entry: NicotineEntry
     private let onSave: (NicotineEntry) async -> Bool
@@ -603,7 +603,7 @@ private struct NicotineEditSheet: View {
         _editNicoProduct = State(initialValue: entry.product)
         _editNicoMg = State(initialValue: String(format: "%.1f", entry.mgPerUnit))
         _editNicoCount = State(initialValue: "\(entry.count)")
-        _editNicoDate = State(initialValue: entry.date)
+        _editNicoDate = State(initialValue: DateFormatting.dateFromString(entry.date) ?? Date())
     }
 
     var body: some View {
@@ -619,7 +619,7 @@ private struct NicotineEditSheet: View {
                         #if os(iOS)
                         .keyboardType(.numberPad)
                         #endif
-                    TextField("Date (YYYY-MM-DD)", text: $editNicoDate)
+                    DatePicker("Date", selection: $editNicoDate, in: ...Date(), displayedComponents: .date)
                 }
 
                 Section {
@@ -655,7 +655,7 @@ private struct NicotineEditSheet: View {
                             product: editNicoProduct,
                             mgPerUnit: mg,
                             count: count,
-                            date: editNicoDate
+                            date: DateFormatting.dateString(editNicoDate)
                         )
                         commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) {
                             await onSave(updated)

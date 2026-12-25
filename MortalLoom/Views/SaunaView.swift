@@ -565,7 +565,7 @@ private struct SaunaEditSheet: View {
     @State private var editSaunaType: SaunaType
     @State private var editSaunaTemp: String
     @State private var editSaunaDuration: String
-    @State private var editSaunaDate: String
+    @State private var editSaunaDate: Date
 
     private let session: SaunaSession
     private let onSave: (SaunaSession) async -> Bool
@@ -582,7 +582,7 @@ private struct SaunaEditSheet: View {
         _editSaunaType = State(initialValue: session.saunaType)
         _editSaunaTemp = State(initialValue: "\(session.temperatureF)")
         _editSaunaDuration = State(initialValue: "\(session.durationMinutes)")
-        _editSaunaDate = State(initialValue: session.date)
+        _editSaunaDate = State(initialValue: DateFormatting.dateFromString(session.date) ?? Date())
     }
 
     var body: some View {
@@ -601,7 +601,7 @@ private struct SaunaEditSheet: View {
                     #if os(iOS)
                     .keyboardType(.numberPad)
                     #endif
-                TextField("Date (YYYY-MM-DD)", text: $editSaunaDate)
+                DatePicker("Date", selection: $editSaunaDate, in: ...Date(), displayedComponents: .date)
 
                 Section {
                     Button(role: .destructive) {
@@ -632,7 +632,7 @@ private struct SaunaEditSheet: View {
                             saunaType: editSaunaType,
                             temperatureF: temp,
                             durationMinutes: dur,
-                            date: editSaunaDate
+                            date: DateFormatting.dateString(editSaunaDate)
                         )
                         commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) {
                             await onSave(updated)

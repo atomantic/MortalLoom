@@ -832,7 +832,7 @@ private struct AlcoholEditSheet: View {
     @State private var editAlcoOz: String
     @State private var editAlcoABV: String
     @State private var editAlcoCount: String
-    @State private var editAlcoDate: String
+    @State private var editAlcoDate: Date
 
     private let drink: AlcoholDrink
     private let onSave: (AlcoholDrink) async -> Bool
@@ -850,7 +850,7 @@ private struct AlcoholEditSheet: View {
         _editAlcoOz = State(initialValue: String(format: "%.1f", drink.oz))
         _editAlcoABV = State(initialValue: String(format: "%.1f", drink.abv))
         _editAlcoCount = State(initialValue: String(format: "%g", drink.count))
-        _editAlcoDate = State(initialValue: drink.date)
+        _editAlcoDate = State(initialValue: DateFormatting.dateFromString(drink.date) ?? Date())
     }
 
     var body: some View {
@@ -870,7 +870,7 @@ private struct AlcoholEditSheet: View {
                         #if os(iOS)
                         .keyboardType(.decimalPad)
                         #endif
-                    TextField("Date (YYYY-MM-DD)", text: $editAlcoDate)
+                    DatePicker("Date", selection: $editAlcoDate, in: ...Date(), displayedComponents: .date)
                 }
 
                 Section {
@@ -908,7 +908,7 @@ private struct AlcoholEditSheet: View {
                             oz: oz,
                             abv: abv,
                             count: count,
-                            date: editAlcoDate
+                            date: DateFormatting.dateString(editAlcoDate)
                         )
                         commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) {
                             await onSave(updated)
