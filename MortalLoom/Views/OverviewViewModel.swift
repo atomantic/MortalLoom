@@ -84,6 +84,71 @@ final class OverviewViewModel {
     private var inFlightGenomeScanKey: GenomeScanCacheKey?
     private var genomeLoadTask: Task<Void, Never>?
     private var genomeLoadGeneration: UInt64 = 0
+    private var genomeProbeGeneration: UInt64 = 0
+
+    typealias GenomeScanResult = (
+        summary: GenomeScanSummary,
+        clinvarHits: [ClinVarHit],
+        clinvarSyncedAt: String?
+    )
+    typealias ClinVarStatusLoader = @Sendable () async -> String?
+    typealias GenomeScanLoader = @Sendable (GenomeScanSummary?, String?) async -> GenomeScanResult?
+
+    private let loadClinVarSyncedAt: ClinVarStatusLoader
+    private let runGenomeScan: GenomeScanLoader
+
+    init(
+        loadClinVarSyncedAt: @escaping ClinVarStatusLoader = OverviewViewModel.defaultLoadClinVarSyncedAt,
+        runGenomeScan: @escaping GenomeScanLoader = OverviewViewModel.defaultRunGenomeScan
+    ) {
+        self.loadClinVarSyncedAt = loadClinVarSyncedAt
+        self.runGenomeScan = runGenomeScan
+    }
+
+    private static let defaultLoadClinVarSyncedAt: ClinVarStatusLoader = {
+        await Task.detached(priority: .utility) {
+            ClinVarService.getStatus().syncedAt
+        }.value
+    }
+
+    private static let defaultRunGenomeScan: GenomeScanLoader = { existingSummary, currentClinVarSyncedAt in
+        guard let rawContent = await DataStore.shared.loadGenomeFile() else { return nil }
+        guard !Task.isCancelled else { return nil }
+
+        let worker = Task.detached(priority: .utility) { () -> GenomeScanResult? in
+            let parsed = GenomeParser.parse(rawContent)
+            guard !parsed.variants.isEmpty, !Task.isCancelled else { return nil }
+            let summary = existingSummary ?? GenomeEngine.fullScan(
+                variants: parsed.variants,
+                markers: GenomeEngine.allCuratedMarkers
+            )
+            guard !Task.isCancelled else { return nil }
+            let clinvarHits: [ClinVarHit]
+            let committedClinVarSyncedAt: String?
+            if let expectedSyncedAt = currentClinVarSyncedAt {
+                if let index = ClinVarService.loadIndex() {
+                    clinvarHits = GenomeEngine.scanClinVar(variants: parsed.variants, index: index)
+                    committedClinVarSyncedAt = expectedSyncedAt
+                } else {
+                    // Index temporarily unavailable — cache the curated summary,
+                    // but leave lastClinVarSyncedAt unset so the next refresh retries.
+                    clinvarHits = []
+                    committedClinVarSyncedAt = nil
+                }
+            } else {
+                clinvarHits = []
+                committedClinVarSyncedAt = nil
+            }
+            guard !Task.isCancelled else { return nil }
+            return (summary, clinvarHits, committedClinVarSyncedAt)
+        }
+
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
 
     // MARK: - Derived convenience
 
@@ -161,6 +226,7 @@ final class OverviewViewModel {
                 cachedGenomePriorities = []
             }
         } else {
+            genomeProbeGeneration &+= 1
             cancelInFlightGenomeLoad()
             cachedScanSummary = nil
             cachedClinVarHits = []
@@ -267,14 +333,18 @@ final class OverviewViewModel {
     /// Heavy parsing/indexing runs off the main actor; once landed, priorities
     /// are re-ranked against the latest action states, lifestyle, and
     /// biological sex.
-    private func loadGenomeInputsIfNeeded() async {
+    func loadGenomeInputsIfNeeded() async {
         guard let record = data.genomeScanRecord else { return }
 
-        let currentClinVarSyncedAt = await Task.detached(priority: .utility) {
-            ClinVarService.getStatus().syncedAt
-        }.value
+        genomeProbeGeneration &+= 1
+        let probeGeneration = genomeProbeGeneration
 
-        guard data.genomeScanRecord?.scannedAt == record.scannedAt else { return }
+        let currentClinVarSyncedAt = await loadClinVarSyncedAt()
+
+        // Discard superseded status probes so an older probe resuming late
+        // cannot cancel or override a newer refresh's scan.
+        guard probeGeneration == genomeProbeGeneration,
+              data.genomeScanRecord?.scannedAt == record.scannedAt else { return }
 
         let cacheKey = GenomeScanCacheKey(scannedAt: record.scannedAt, clinvarSyncedAt: currentClinVarSyncedAt)
 
@@ -297,6 +367,7 @@ final class OverviewViewModel {
         let generation = genomeLoadGeneration
 
         let existingSummary = needsFullScan ? nil : cachedScanSummary
+        let scanRunner = runGenomeScan
         let loadTask = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -321,42 +392,7 @@ final class OverviewViewModel {
                 return
             }
 
-            guard let rawContent = await DataStore.shared.loadGenomeFile() else { return }
-            guard !Task.isCancelled, self.genomeLoadGeneration == generation else { return }
-
-            let worker = Task.detached(priority: .utility) { () -> (summary: GenomeScanSummary, clinvarHits: [ClinVarHit], clinvarSyncedAt: String?)? in
-                let parsed = GenomeParser.parse(rawContent)
-                guard !parsed.variants.isEmpty, !Task.isCancelled else { return nil }
-                let summary = existingSummary ?? GenomeEngine.fullScan(
-                    variants: parsed.variants,
-                    markers: GenomeEngine.allCuratedMarkers
-                )
-                guard !Task.isCancelled else { return nil }
-                let clinvarHits: [ClinVarHit]
-                let committedClinVarSyncedAt: String?
-                if let expectedSyncedAt = currentClinVarSyncedAt {
-                    if let index = ClinVarService.loadIndex() {
-                        clinvarHits = GenomeEngine.scanClinVar(variants: parsed.variants, index: index)
-                        committedClinVarSyncedAt = expectedSyncedAt
-                    } else {
-                        // Index temporarily unavailable — cache the curated summary,
-                        // but leave lastClinVarSyncedAt unset so the next refresh retries.
-                        clinvarHits = []
-                        committedClinVarSyncedAt = nil
-                    }
-                } else {
-                    clinvarHits = []
-                    committedClinVarSyncedAt = nil
-                }
-                guard !Task.isCancelled else { return nil }
-                return (summary, clinvarHits, committedClinVarSyncedAt)
-            }
-
-            let result = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
+            let result = await scanRunner(existingSummary, currentClinVarSyncedAt)
 
             guard !Task.isCancelled,
                   self.genomeLoadGeneration == generation,

@@ -706,4 +706,116 @@ final class OverviewGenomePriorityTests: XCTestCase {
             "Synced ClinVar hit should surface in Overview recommendations with its findingKey"
         )
     }
+
+    func testStaleClinVarStatusProbeDoesNotCancelNewerScan() async {
+        let scannedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let summary = GenomeScanSummary(
+            markerResults: [],
+            apoeResult: nil,
+            scannedAt: scannedAt,
+            statusCounts: [:]
+        )
+        let clinvarHit = makeClinVarHit(rsid: "rs999999", gene: "LDLR", condition: "Familial Hypercholesterolemia")
+        let syncedAt = "2026-12-25T21:00:00Z"
+
+        actor ProbeCoordinator {
+            var armed = false
+            var probeCount = 0
+            var staleProbeContinuation: CheckedContinuation<String?, Never>?
+            var scanContinuation: CheckedContinuation<OverviewViewModel.GenomeScanResult?, Never>?
+            var scanStartedContinuation: CheckedContinuation<Void, Never>?
+
+            func arm() {
+                armed = true
+            }
+
+            func nextProbe() async -> String? {
+                guard armed else { return nil }
+                probeCount += 1
+                if probeCount == 1 {
+                    return await withCheckedContinuation { continuation in
+                        staleProbeContinuation = continuation
+                    }
+                }
+                return "2026-12-25T21:00:00Z"
+            }
+
+            func waitForStaleProbeRegistered() async {
+                while staleProbeContinuation == nil {
+                    await Task.yield()
+                }
+            }
+
+            func resumeStaleProbeWithNil() {
+                staleProbeContinuation?.resume(returning: nil)
+                staleProbeContinuation = nil
+            }
+
+            func runScan() async -> OverviewViewModel.GenomeScanResult? {
+                scanStartedContinuation?.resume()
+                scanStartedContinuation = nil
+                return await withCheckedContinuation { continuation in
+                    scanContinuation = continuation
+                }
+            }
+
+            func waitForScanStarted() async {
+                if scanContinuation != nil { return }
+                await withCheckedContinuation { continuation in
+                    scanStartedContinuation = continuation
+                }
+            }
+
+            func finishScan(with result: OverviewViewModel.GenomeScanResult) {
+                scanContinuation?.resume(returning: result)
+                scanContinuation = nil
+            }
+        }
+
+        let coordinator = ProbeCoordinator()
+        let vm = OverviewViewModel(
+            loadClinVarSyncedAt: { await coordinator.nextProbe() },
+            runGenomeScan: { _, _ in await coordinator.runScan() }
+        )
+
+        let data = makeBaseAppData(sex: .male, scannedAt: scannedAt)
+        // Seed curated-only cache with no ClinVar synced yet, and drain the
+        // background probe kicked off by `apply(data:)` before arming the race.
+        vm.apply(data: data)
+        vm.applyGenomeScan(
+            summary: summary,
+            clinvarHits: [],
+            scannedAt: scannedAt,
+            clinvarSyncedAt: nil
+        )
+        await Task.yield()
+        await coordinator.arm()
+
+        // Probe 1 starts (simulating pre-sync status returning nil) and suspends.
+        let staleProbeTask = Task { @MainActor in
+            await vm.loadGenomeInputsIfNeeded()
+        }
+        await coordinator.waitForStaleProbeRegistered()
+
+        // Probe 2 starts after ClinVar syncs, returns syncedAt immediately, and kicks off the scan.
+        await vm.loadGenomeInputsIfNeeded()
+        await coordinator.waitForScanStarted()
+
+        // Probe 1 now finishes late with `nil` — must be discarded instead of cancelling Probe 2's scan.
+        await coordinator.resumeStaleProbeWithNil()
+        await staleProbeTask.value
+
+        // Probe 2's scan finishes and commits the ClinVar finding.
+        await coordinator.finishScan(with: (summary, [clinvarHit], syncedAt))
+        // Yield to let the MainActor loadTask commit.
+        for _ in 0..<10 where vm.cachedRecommendations.first(where: { $0.targetGenomeFindingKey == PriorityFindingSource.clinvar(clinvarHit).findingKey }) == nil {
+            await Task.yield()
+        }
+
+        let expectedKey = PriorityFindingSource.clinvar(clinvarHit).findingKey
+        XCTAssertNotNil(
+            vm.cachedRecommendations.first(where: { $0.targetGenomeFindingKey == expectedKey }),
+            "Newer ClinVar scan should still commit even when an older status probe completes last"
+        )
+    }
 }
