@@ -138,32 +138,29 @@ struct NicotineView: View {
 
                 Chart {
                     ForEach(correlationData, id: \.date) { item in
-                        if let hr = item.hr {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("bpm", hr),
-                                series: .value("Metric", "Heart Rate")
-                            )
-                            .foregroundStyle(by: .value("Metric", "Heart Rate"))
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                        }
-                        if let rhr = item.rhr {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("bpm", rhr),
-                                series: .value("Metric", "Resting HR")
-                            )
-                            .foregroundStyle(by: .value("Metric", "Resting HR"))
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if let hr = item.hr {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("bpm", hr),
+                                    series: .value("Metric", "Heart Rate")
+                                )
+                                .foregroundStyle(by: .value("Metric", "Heart Rate"))
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
+                            if let rhr = item.rhr {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("bpm", rhr),
+                                    series: .value("Metric", "Resting HR")
+                                )
+                                .foregroundStyle(by: .value("Metric", "Resting HR"))
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 7)
                 .chartYAxisLabel("bpm")
                 .chartForegroundStyleScale([
                     "Heart Rate": Color.red,
@@ -245,30 +242,27 @@ struct NicotineView: View {
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
-                        if item.nicotineMg > 0 {
-                            BarMark(
-                                x: .value("Date", item.date),
-                                y: .value("mg", item.nicotineMg)
-                            )
-                            .foregroundStyle(Color.warning.opacity(0.3))
-                        }
-                        if let recovery = item.nextDayCardioRecovery {
-                            LineMark(
-                                x: .value("Date", item.date),
-                                y: .value("Recovery", recovery),
-                                series: .value("Metric", "Cardio Recovery")
-                            )
-                            .foregroundStyle(Color.success)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        if let date = DateFormatting.dateFromString(item.date) {
+                            if item.nicotineMg > 0 {
+                                BarMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("mg", item.nicotineMg)
+                                )
+                                .foregroundStyle(Color.warning.opacity(0.3))
+                            }
+                            if let recovery = item.nextDayCardioRecovery {
+                                LineMark(
+                                    x: .value("Date", date, unit: .day),
+                                    y: .value("Recovery", recovery),
+                                    series: .value("Metric", "Cardio Recovery")
+                                )
+                                .foregroundStyle(Color.success)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                            }
                         }
                     }
                 }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 14)) { _ in
-                        AxisGridLine()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                    }
-                }
+                .dayStrideXAxis(every: 14)
                 .chartForegroundStyleScale([
                     "Cardio Recovery": Color.success,
                     "Nicotine": Color.warning.opacity(0.3),
