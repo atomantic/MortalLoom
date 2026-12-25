@@ -494,6 +494,59 @@ final class DataStoreCRUDTests: XCTestCase {
 
     // MARK: - Genome action state
 
+    func testDeletingGenomeLinkedHabitAndGoalUpdatesActionStates() async {
+        let habit = Habit(name: "Walk")
+        let goal = Goal(title: "Walk a 5k")
+        let previousDate = "2020-01-01"
+        let habitOnly = GenomeActionState(key: "rs123:habit", status: .inProgress,
+                                          updatedAt: previousDate, linkedHabitId: habit.id)
+        let goalOnly = GenomeActionState(key: "rs123:goal", status: .inProgress,
+                                         updatedAt: previousDate, linkedGoalId: goal.id)
+        let both = GenomeActionState(key: "rs123:both", status: .inProgress,
+                                     updatedAt: previousDate, linkedGoalId: goal.id, linkedHabitId: habit.id)
+        let discussed = GenomeActionState(key: "rs123:discussed", status: .discussed,
+                                          updatedAt: previousDate, note: "Discussed at visit",
+                                          linkedGoalId: goal.id, linkedHabitId: habit.id)
+        let done = GenomeActionState(key: "rs123:done", status: .done,
+                                     updatedAt: previousDate, linkedGoalId: goal.id, linkedHabitId: habit.id)
+        let unrelated = GenomeActionState(key: "rs123:other", status: .inProgress,
+                                          updatedAt: previousDate, linkedHabitId: UUID())
+        var initial = AppData.empty
+        initial.habits = [habit]
+        initial.goals = [goal]
+        initial.genomeActionStates = Dictionary(uniqueKeysWithValues:
+            [habitOnly, goalOnly, both, discussed, done, unrelated].map { ($0.key, $0) }
+        )
+        await DataStore.shared.setInMemory(initial)
+
+        let removedHabit = await DataStore.shared.removeHabit(id: habit.id)
+        XCTAssertTrue(removedHabit)
+        var stored = await DataStore.shared.getData()
+        XCTAssertTrue(stored.habits.isEmpty)
+        XCTAssertEqual(stored.genomeActionStates[goalOnly.key], goalOnly)
+        let today = DateFormatting.todayString()
+        var expected = initial.genomeActionStates
+        for action in [habitOnly, both, discussed, done] {
+            expected[action.key]?.linkedHabitId = nil
+        }
+        expected[habitOnly.key]?.status = .pending
+        expected[habitOnly.key]?.updatedAt = today
+        XCTAssertEqual(stored.genomeActionStates, expected)
+
+        let removedGoal = await DataStore.shared.removeGoal(id: goal.id)
+        XCTAssertTrue(removedGoal)
+        stored = await DataStore.shared.getData()
+        XCTAssertTrue(stored.goals.isEmpty)
+        for action in [goalOnly, both, discussed, done] {
+            expected[action.key]?.linkedGoalId = nil
+        }
+        for action in [goalOnly, both] {
+            expected[action.key]?.status = .pending
+            expected[action.key]?.updatedAt = DateFormatting.todayString()
+        }
+        XCTAssertEqual(stored.genomeActionStates, expected)
+    }
+
     func testGenomeActionStatusComposesAndPreservesOnReupdate() async {
         await DataStore.shared.setGenomeActionStatus(
             rsid: "rs123", actionId: "act1", status: .pending, note: "discuss with doc"
