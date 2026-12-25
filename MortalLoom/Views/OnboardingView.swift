@@ -403,7 +403,7 @@ struct OnboardingView: View {
                             .font(.system(size: 64))
                             .foregroundColor(.pink)
 
-                        Text("Your data never leaves your device.")
+                        Text("Your data stays on your device and in your personal iCloud.")
                             .font(.caption)
                             .foregroundColor(.textMuted)
                     }
