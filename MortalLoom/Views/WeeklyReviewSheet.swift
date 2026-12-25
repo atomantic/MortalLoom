@@ -553,8 +553,4 @@ enum WeeklyReview {
         let days = Calendar.current.dateComponents([.day], from: lastDate, to: Date()).day ?? 0
         return days >= interval
     }
-
-    static var lastReviewDate: String? {
-        UserDefaults.standard.string(forKey: lastDateKey)
-    }
 }

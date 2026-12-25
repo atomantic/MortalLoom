@@ -83,10 +83,6 @@ enum ClinVarService {
         return status
     }
 
-    static func hasIndex() -> Bool {
-        FileManager.default.fileExists(atPath: indexFileURL.path)
-    }
-
     // MARK: - Load Index
 
     static func loadIndex() -> [String: ClinVarEntry]? {

@@ -137,14 +137,6 @@ struct OnboardingView: View {
 
     // MARK: - Step 0: Welcome (tag 0)
 
-    private var companionPlatformName: String {
-        #if os(macOS)
-        return "iPhone & iPad"
-        #else
-        return "Mac"
-        #endif
-    }
-
     @ViewBuilder
     private var welcomeStep: some View {
         stepContainer {

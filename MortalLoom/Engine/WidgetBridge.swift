@@ -5,43 +5,14 @@ import WidgetKit
 private let widgetLogger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTracker", category: "Widget")
 
 enum WidgetBridge: Sendable {
-    static let appGroupID = "group.net.shadowpuppet.MeatSpaceTracker"
+    typealias Snapshot = WidgetSnapshot
+
     private static let ioQueue = DispatchQueue(
         label: "net.shadowpuppet.MeatSpaceTracker.widget-bridge",
         qos: .utility
     )
 
-    struct WidgetGoal: Codable, Sendable {
-        let title: String
-        let targetDate: Date?
-        let progressPercent: Double
-        let isOverdue: Bool
-        let needsCheckIn: Bool
-        let category: String?
-    }
-
-    struct Snapshot: Codable, Sendable {
-        let goals: [WidgetGoal]
-        let activeCount: Int
-        let overdueCount: Int
-        let needsCheckInCount: Int
-        let updatedAt: Date
-        /// North Star goal title, if set. The widget uses this to frame
-        /// the alignment score with the user's actual apex.
-        let apexTitle: String?
-        /// Current alignment score (0-100) derived from active standard
-        /// descendants of the apex. Nil when the user has no apex or no
-        /// standard goals to compute from.
-        let alignmentScore: Double?
-        /// One rotating reflection prompt surfaced on the widget so the
-        /// user has a one-tap reflection entry point from the home screen.
-        let todaysPrompt: String?
-        /// Apex goal identifier used to build the widget tap-through URL
-        /// `mortalloom://goal/<uuid>/reflect`. Nil when no apex is set.
-        let apexGoalId: UUID?
-    }
-
-    static func makeSnapshot(data: AppData, now: Date = Date()) -> Snapshot {
+    static func makeSnapshot(data: AppData, now: Date = Date()) -> WidgetSnapshot {
         let activeGoals = data.goals.filter { $0.status == .active }
 
         // Single-pass hierarchy walk — parent goals inherit credit from
@@ -91,7 +62,7 @@ enum WidgetBridge: Sendable {
         // repeatedly.
         let todaysPrompt = apex != nil ? ReflectionPrompts.nextPrompt(for: apex) : nil
 
-        return Snapshot(
+        return WidgetSnapshot(
             goals: widgetGoals,
             activeCount: activeGoals.count,
             overdueCount: activeGoals.filter(\.isOverdue).count,
@@ -107,7 +78,7 @@ enum WidgetBridge: Sendable {
     static func update(data: AppData) {
         #if os(iOS)
         ioQueue.async {
-            guard let url = snapshotURL() else { return }
+            guard let url = WidgetSnapshotStore.fileURL() else { return }
             writeSnapshot(data: data, to: url) {
                 WidgetCenter.shared.reloadAllTimelines()
             }
@@ -123,7 +94,7 @@ enum WidgetBridge: Sendable {
     static func clear() -> Bool {
         #if os(iOS)
         ioQueue.sync {
-            guard let url = snapshotURL() else {
+            guard let url = WidgetSnapshotStore.fileURL() else {
                 widgetLogger.error("⚠️ WidgetBridge.clear could not resolve App Group container URL")
                 return false
             }
@@ -160,11 +131,6 @@ enum WidgetBridge: Sendable {
         ioQueue.sync {}
     }
 
-    private static func snapshotURL() -> URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
-            .appendingPathComponent("widget-snapshot.json")
-    }
-
     @discardableResult
     private static func writeSnapshot(
         data: AppData,
@@ -172,9 +138,7 @@ enum WidgetBridge: Sendable {
         reload: () -> Void
     ) -> Bool {
         let snapshot = makeSnapshot(data: data)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let encoded = try? encoder.encode(snapshot) else {
+        guard let encoded = try? WidgetSnapshotStore.makeEncoder().encode(snapshot) else {
             widgetLogger.error("🧩 Failed to encode widget snapshot")
             return false
         }

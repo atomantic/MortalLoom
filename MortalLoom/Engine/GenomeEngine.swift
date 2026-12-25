@@ -120,12 +120,6 @@ struct GenomeScanSummary: Sendable {
     let statusCounts: [GenomeMarkerStatus: Int]
 }
 
-struct ClinVarScanSummary: Sendable {
-    let hits: [ClinVarHit]
-    let totalMatched: Int
-    let bySeverity: [String: Int]
-}
-
 // MARK: - Genome Engine
 
 enum GenomeEngine {
@@ -183,15 +177,6 @@ enum GenomeEngine {
     }
 
     // MARK: - Marker Scanning
-
-    /// Scan uploaded genome variants against curated markers.
-    /// Builds an rsid->genotype lookup, classifies each marker, returns sorted results.
-    static func scanMarkers(variants: [GenomeVariant], markers: [CuratedMarker]) -> [MarkerResult] {
-        var lookup: [String: String] = [:]
-        lookup.reserveCapacity(variants.count)
-        for variant in variants { lookup[variant.rsID] = variant.genotype }
-        return scanMarkersWithLookup(lookup: lookup, markers: markers)
-    }
 
     static func scanMarkersWithLookup(lookup: [String: String], markers: [CuratedMarker]) -> [MarkerResult] {
         var results: [MarkerResult] = []
@@ -377,22 +362,6 @@ enum GenomeEngine {
         }
 
         return hits
-    }
-
-    /// Scan ClinVar and return a summary with severity counts.
-    static func scanClinVarSummary(variants: [GenomeVariant], index: [String: ClinVarEntry]) -> ClinVarScanSummary {
-        let hits = scanClinVar(variants: variants, index: index)
-
-        var bySeverity: [String: Int] = [:]
-        for hit in hits {
-            bySeverity[hit.entry.severity, default: 0] += 1
-        }
-
-        return ClinVarScanSummary(
-            hits: hits,
-            totalMatched: hits.count,
-            bySeverity: bySeverity
-        )
     }
 
     // MARK: - ClinVar Severity to Genome Status Mapping

@@ -1,17 +1,6 @@
 import SwiftUI
 import Charts
 
-// MARK: - Substance Tab Enum
-
-/// Identifies which built-in substance/sauna tracker is being shown. Used by
-/// `HabitsPage` to drive the embedded `SubstancesView` when the user picks a
-/// built-in tab from the Habits page picker.
-enum SubstanceTab: String, CaseIterable {
-    case alcohol = "Alcohol"
-    case nicotine = "Nicotine"
-    case sauna = "Sauna"
-}
-
 // MARK: - Volume Unit
 
 enum VolumeUnit: String, CaseIterable {
@@ -71,12 +60,6 @@ struct DailyAmount: Identifiable {
 }
 
 // MARK: - Stat Math Helpers
-
-/// Mean of the values, or nil for an empty list (so callers can show "no data").
-func substanceAverage(_ values: [Double]) -> Double? {
-    guard !values.isEmpty else { return nil }
-    return values.reduce(0, +) / Double(values.count)
-}
 
 /// Percent change of `comparison` relative to `baseline`, or nil when the
 /// baseline is missing/zero (avoids a divide-by-zero and a meaningless %).
