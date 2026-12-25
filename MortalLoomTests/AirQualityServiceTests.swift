@@ -57,8 +57,14 @@ final class AirQualityServiceTests: XCTestCase {
         XCTAssertNil(AirQualityService.decodeReading(from: payload(aqi: "-3")))
     }
 
-    func testAboveScaleAQIReturnsNil() {
-        XCTAssertNil(AirQualityService.decodeReading(from: payload(aqi: "501")))
+    func testAQIBeyondPublishedBandsIsHazardous() {
+        let reading = AirQualityService.decodeReading(from: payload(aqi: "742"))
+        XCTAssertEqual(reading?.usAQI, 742)
+        XCTAssertEqual(reading?.level, .hazardous)
+    }
+
+    func testImplausibleAQIReturnsNil() {
+        XCTAssertNil(AirQualityService.decodeReading(from: payload(aqi: "5001")))
     }
 
     func testMissingCurrentReturnsNil() {

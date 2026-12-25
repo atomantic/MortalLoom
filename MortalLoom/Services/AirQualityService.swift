@@ -18,9 +18,10 @@ enum AirQualityService {
     /// correct local AQI reading.
     private static let coordinateRoundingPrecision: Double = 100 // => 1 / 0.01
 
-    /// The EPA US AQI scale tops out at 500. Values outside this range are
-    /// treated as malformed remote data rather than converted.
-    private static let validAQIRange: ClosedRange<Double> = 0...500
+    /// Plausible AQI values. The EPA's published bands end at 500, but extreme
+    /// smoke or dust can push readings past that and those are still hazardous,
+    /// so the ceiling only rejects malformed remote data.
+    private static let validAQIRange: ClosedRange<Double> = 0...5000
 
     struct Reading: Sendable, Equatable {
         let usAQI: Int
@@ -69,7 +70,7 @@ enum AirQualityService {
     }
 
     /// Decode and validate an Open-Meteo air-quality payload. Returns nil when
-    /// `us_aqi` is missing, non-finite, or outside the EPA scale, so the
+    /// `us_aqi` is missing, non-finite, or implausible, so the
     /// Double-to-Int conversion can never trap on remote data.
     static func decodeReading(from data: Data) -> Reading? {
         guard let parsed = try? JSONDecoder().decode(Response.self, from: data),
