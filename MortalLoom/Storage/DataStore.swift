@@ -446,9 +446,11 @@ actor DataStore {
                 continue
             }
             let classifications = contents.map(Self.classifyRecoveryBackupFile)
-            if classifications.contains(.restorable) {
+            if classifications.contains(.unreadable) {
+                continue
+            } else if classifications.contains(.restorable) {
                 usableFolders.append(url)
-            } else if !classifications.contains(.unreadable) {
+            } else {
                 unusableFolders.append(url)
             }
         }
@@ -463,8 +465,35 @@ actor DataStore {
         case unreadable
     }
 
+    private static func isRecoveryBackupFilename(_ url: URL) -> Bool {
+        guard url.pathExtension == "json" else { return false }
+        let name = url.deletingPathExtension().lastPathComponent
+        switch name {
+        case "LastVerifiedCloud", "PreviousVerifiedCloud", "Local", "iCloud":
+            return true
+        case let value where value.hasPrefix("ConflictingEdit-")
+            || value.hasPrefix("ArchivedCloudConflict-")
+            || value.hasPrefix("iCloud Conflict")
+            || value.hasPrefix("ReviewedCloudCopy-")
+            || value.hasPrefix("UnpublishedLocalCopy-")
+            || value.hasPrefix("LocalBeforeCloudAcceptance-"):
+            return true
+        default:
+            return false
+        }
+    }
+
     private static func classifyRecoveryBackupFile(_ url: URL) -> RecoveryBackupFileClassification {
-        guard syncRecoveryCopyLabel(for: url) != nil else { return .nonRestorable }
+        guard isRecoveryBackupFilename(url) else { return .nonRestorable }
+        let values: URLResourceValues
+        do {
+            values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        } catch {
+            return .unreadable
+        }
+        guard values.isRegularFile == true, values.isSymbolicLink != true else {
+            return .nonRestorable
+        }
         let bytes: Data
         do {
             bytes = try Data(contentsOf: url)

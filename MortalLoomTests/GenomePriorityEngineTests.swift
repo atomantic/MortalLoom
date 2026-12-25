@@ -768,42 +768,70 @@ final class OverviewGenomePriorityTests: XCTestCase {
         actor ProbeCoordinator {
             var probeCount = 0
             var autoProbeFinished = false
-            var autoProbeFinishedContinuation: CheckedContinuation<Void, Never>?
+            var autoProbeFinishedContinuation: CheckedContinuation<Bool, Never>?
             var staleProbeContinuation: CheckedContinuation<String?, Never>?
-            var staleProbeRegisteredContinuation: CheckedContinuation<Void, Never>?
+            var staleProbeRegisteredContinuation: CheckedContinuation<Bool, Never>?
             var scanContinuation: CheckedContinuation<OverviewViewModel.GenomeScanResult?, Never>?
-            var scanStartedContinuation: CheckedContinuation<Void, Never>?
+            var scanStartedContinuation: CheckedContinuation<Bool, Never>?
 
             func nextProbe() async -> String? {
                 probeCount += 1
                 if probeCount == 1 {
                     autoProbeFinished = true
-                    autoProbeFinishedContinuation?.resume()
+                    autoProbeFinishedContinuation?.resume(returning: true)
                     autoProbeFinishedContinuation = nil
                     return nil
                 }
                 if probeCount == 2 {
                     return await withCheckedContinuation { continuation in
                         staleProbeContinuation = continuation
-                        staleProbeRegisteredContinuation?.resume()
+                        staleProbeRegisteredContinuation?.resume(returning: true)
                         staleProbeRegisteredContinuation = nil
                     }
                 }
                 return "2026-12-25T21:00:00Z"
             }
 
-            func waitForAutoProbeFinished() async {
-                if autoProbeFinished { return }
-                await withCheckedContinuation { continuation in
-                    autoProbeFinishedContinuation = continuation
+            func waitForAutoProbeFinished(timeoutSeconds: UInt64 = 5) async -> Bool {
+                if autoProbeFinished { return true }
+                let timeoutTask = Task {
+                    try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
+                    await self.timeoutAutoProbeWait()
+                }
+                defer { timeoutTask.cancel() }
+                return await withCheckedContinuation { continuation in
+                    if autoProbeFinished {
+                        continuation.resume(returning: true)
+                    } else {
+                        autoProbeFinishedContinuation = continuation
+                    }
                 }
             }
 
-            func waitForStaleProbeRegistered() async {
-                if staleProbeContinuation != nil { return }
-                await withCheckedContinuation { continuation in
-                    staleProbeRegisteredContinuation = continuation
+            private func timeoutAutoProbeWait() {
+                autoProbeFinishedContinuation?.resume(returning: false)
+                autoProbeFinishedContinuation = nil
+            }
+
+            func waitForStaleProbeRegistered(timeoutSeconds: UInt64 = 5) async -> Bool {
+                if staleProbeContinuation != nil { return true }
+                let timeoutTask = Task {
+                    try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
+                    await self.timeoutStaleProbeWait()
                 }
+                defer { timeoutTask.cancel() }
+                return await withCheckedContinuation { continuation in
+                    if staleProbeContinuation != nil {
+                        continuation.resume(returning: true)
+                    } else {
+                        staleProbeRegisteredContinuation = continuation
+                    }
+                }
+            }
+
+            private func timeoutStaleProbeWait() {
+                staleProbeRegisteredContinuation?.resume(returning: false)
+                staleProbeRegisteredContinuation = nil
             }
 
             func resumeStaleProbeWithNil() {
@@ -812,22 +840,49 @@ final class OverviewGenomePriorityTests: XCTestCase {
             }
 
             func runScan() async -> OverviewViewModel.GenomeScanResult? {
-                scanStartedContinuation?.resume()
+                scanStartedContinuation?.resume(returning: true)
                 scanStartedContinuation = nil
                 return await withCheckedContinuation { continuation in
                     scanContinuation = continuation
                 }
             }
 
-            func waitForScanStarted() async {
-                if scanContinuation != nil { return }
-                await withCheckedContinuation { continuation in
-                    scanStartedContinuation = continuation
+            func waitForScanStarted(timeoutSeconds: UInt64 = 5) async -> Bool {
+                if scanContinuation != nil { return true }
+                let timeoutTask = Task {
+                    try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
+                    await self.timeoutScanWait()
                 }
+                defer { timeoutTask.cancel() }
+                return await withCheckedContinuation { continuation in
+                    if scanContinuation != nil {
+                        continuation.resume(returning: true)
+                    } else {
+                        scanStartedContinuation = continuation
+                    }
+                }
+            }
+
+            private func timeoutScanWait() {
+                scanStartedContinuation?.resume(returning: false)
+                scanStartedContinuation = nil
             }
 
             func finishScan(with result: OverviewViewModel.GenomeScanResult) {
                 scanContinuation?.resume(returning: result)
+                scanContinuation = nil
+            }
+
+            func releasePendingContinuations() {
+                autoProbeFinishedContinuation?.resume(returning: false)
+                autoProbeFinishedContinuation = nil
+                staleProbeRegisteredContinuation?.resume(returning: false)
+                staleProbeRegisteredContinuation = nil
+                scanStartedContinuation?.resume(returning: false)
+                scanStartedContinuation = nil
+                staleProbeContinuation?.resume(returning: nil)
+                staleProbeContinuation = nil
+                scanContinuation?.resume(returning: nil)
                 scanContinuation = nil
             }
         }
@@ -848,17 +903,28 @@ final class OverviewGenomePriorityTests: XCTestCase {
             clinvarSyncedAt: nil
         )
         vm.apply(data: data)
-        await coordinator.waitForAutoProbeFinished()
+        guard await coordinator.waitForAutoProbeFinished() else {
+            await coordinator.releasePendingContinuations()
+            return XCTFail("Timed out waiting for automatic ClinVar status probe to finish")
+        }
 
         // Probe 2 starts (simulating pre-sync status returning nil) and suspends.
         let staleProbeTask = Task { @MainActor in
             await vm.loadGenomeInputsIfNeeded()
         }
-        await coordinator.waitForStaleProbeRegistered()
+        guard await coordinator.waitForStaleProbeRegistered() else {
+            await coordinator.releasePendingContinuations()
+            await staleProbeTask.value
+            return XCTFail("Timed out waiting for stale ClinVar status probe to register")
+        }
 
         // Probe 3 starts after ClinVar syncs, returns syncedAt immediately, and kicks off the scan.
         await vm.loadGenomeInputsIfNeeded()
-        await coordinator.waitForScanStarted()
+        guard await coordinator.waitForScanStarted() else {
+            await coordinator.releasePendingContinuations()
+            await staleProbeTask.value
+            return XCTFail("Timed out waiting for newer ClinVar scan to start")
+        }
 
         // Probe 2 now finishes late with `nil` — must be discarded instead of cancelling Probe 3's scan.
         await coordinator.resumeStaleProbeWithNil()
@@ -867,6 +933,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
         // Probe 3's scan finishes and commits the ClinVar finding.
         await coordinator.finishScan(with: (summary, [clinvarHit], syncedAt))
         await vm.waitForInFlightGenomeLoad()
+        await coordinator.releasePendingContinuations()
 
         let expectedKey = PriorityFindingSource.clinvar(clinvarHit).findingKey
         XCTAssertNotNil(
