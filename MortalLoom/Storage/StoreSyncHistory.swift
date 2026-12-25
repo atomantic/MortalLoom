@@ -26,10 +26,14 @@ struct StoreSyncHistory {
     static func migrateLegacyOwnerIfNeeded(in directory: URL) throws {
         let fm = FileManager.default
         let legacyOwner = directory.appendingPathComponent(legacyOwnerFilename)
-        guard fm.fileExists(atPath: legacyOwner.path) else { return }
+        let bytes: Data
+        do {
+            bytes = try Data(contentsOf: legacyOwner)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return
+        }
         let destination = ownerURL(forHistoryDirectory: directory)
         if !fm.fileExists(atPath: destination.path) {
-            let bytes = try Data(contentsOf: legacyOwner)
             try bytes.write(to: destination, options: [.atomic, .completeFileProtection])
         }
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)

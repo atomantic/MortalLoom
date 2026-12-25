@@ -2269,13 +2269,39 @@ actor DataStore {
         let fm = FileManager.default
         guard fm.fileExists(atPath: folder.path) else { return }
         // Only remove the folder when enumeration succeeds and proves it is
-        // empty; an enumeration error must never delete preserved copies.
-        if let contents = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil),
-           contents.isEmpty {
-            try? fm.removeItemIfPresent(at: folder)
-        } else {
-            pruneRecoveryBackups()
+        // empty or a byte-identical duplicate of an existing preserved Local.json
+        // copy; an enumeration error must never delete preserved copies.
+        if let contents = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+            if contents.isEmpty {
+                try? fm.removeItemIfPresent(at: folder)
+                return
+            }
+            if contents.count == 1,
+               contents[0].lastPathComponent == "Local.json",
+               let localBytes = try? Data(contentsOf: contents[0]),
+               hasDuplicateLocalRecoveryCopy(matching: localBytes, excluding: folder) {
+                try? fm.removeItemIfPresent(at: folder)
+                return
+            }
         }
+        pruneRecoveryBackups()
+    }
+
+    private func hasDuplicateLocalRecoveryCopy(matching bytes: Data, excluding folder: URL) -> Bool {
+        let fm = FileManager.default
+        guard let folders = try? fm.contentsOfDirectory(
+            at: recoveryBackupsDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return false }
+        let excludedPath = folder.standardizedFileURL.path
+        for existing in folders where existing.standardizedFileURL.path != excludedPath {
+            let existingLocal = existing.appendingPathComponent("Local.json")
+            if let existingBytes = try? Data(contentsOf: existingLocal), existingBytes == bytes {
+                return true
+            }
+        }
+        return false
     }
 
     private func preserveRecoveryCopy(at source: URL, in folder: URL, as name: String) throws {

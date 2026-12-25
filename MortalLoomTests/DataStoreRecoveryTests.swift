@@ -1421,10 +1421,20 @@ final class DataStoreRecoveryTests: XCTestCase {
         let afterEmptyFailure = try fm.contentsOfDirectory(at: recoveryDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
         XCTAssertEqual(Set(afterEmptyFailure.map(\.lastPathComponent)), Set(seededFolders.map(\.lastPathComponent)))
 
-        // Non-empty failed recovery folder (Local.json preserved) should stay while pruning oldest to stay at 10.
+        // Repeated failed recovery with a duplicate Local.json should deduplicate
+        // without evicting any distinct seeded backups.
         try good.write(to: local)
-        let failedWithLocal = await store.recoverFromBackup(good)
-        XCTAssertFalse(failedWithLocal)
+        let failedDuplicate = await store.recoverFromBackup(good)
+        XCTAssertFalse(failedDuplicate)
+        let afterDuplicateFailure = try fm.contentsOfDirectory(at: recoveryDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        XCTAssertEqual(Set(afterDuplicateFailure.map(\.lastPathComponent)), Set(seededFolders.map(\.lastPathComponent)))
+
+        // Non-empty failed recovery with a distinct Local.json should stay while pruning oldest to stay at 10.
+        var distinct = existingData()
+        distinct.goals.append(Goal(title: "Distinct local edit"))
+        try SharedStoreDocument.encoded(distinct).write(to: local)
+        let failedWithDistinctLocal = await store.recoverFromBackup(good)
+        XCTAssertFalse(failedWithDistinctLocal)
         let afterNonEmptyFailure = try fm.contentsOfDirectory(at: recoveryDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
         XCTAssertEqual(afterNonEmptyFailure.count, 10)
         XCTAssertFalse(fm.fileExists(atPath: seededFolders[0].path), "Oldest seeded folder should be pruned to stay within cap")
