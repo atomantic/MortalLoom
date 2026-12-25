@@ -123,7 +123,10 @@ enum WidgetBridge: Sendable {
     static func clear() -> Bool {
         #if os(iOS)
         ioQueue.sync {
-            guard let url = snapshotURL() else { return true }
+            guard let url = snapshotURL() else {
+                widgetLogger.error("⚠️ WidgetBridge.clear could not resolve App Group container URL")
+                return false
+            }
             return removeSnapshot(at: url) {
                 WidgetCenter.shared.reloadAllTimelines()
             }
