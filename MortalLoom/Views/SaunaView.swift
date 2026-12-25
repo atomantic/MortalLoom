@@ -9,8 +9,7 @@ struct SaunaView: View {
     @State private var saunaSessions: [SaunaSession] = []
     @State private var saunaPresets: [SaunaPreset] = []
 
-    // Health metrics for correlation charts
-    @State private var healthMetrics: [HealthMetricEntry] = []
+    @State private var recoveryPoints: [SaunaRecoveryDataPoint] = []
 
     // Form
     @State private var saunaType: SaunaType = .infrared
@@ -60,9 +59,12 @@ struct SaunaView: View {
 
     private func loadData() async {
         let data = await DataStore.shared.getData()
-        healthMetrics = data.healthMetrics
         saunaSessions = data.saunaSessions
         saunaPresets = data.saunaPresets
+        recoveryPoints = CorrelationEngine.saunaRecoveryCorrelation(
+            sessions: data.saunaSessions,
+            healthMetrics: data.healthMetrics
+        )
     }
 
     // MARK: Sauna Stats
@@ -116,13 +118,8 @@ struct SaunaView: View {
 
     @ViewBuilder
     private var saunaRecoveryCorrelation: some View {
-        let dataPoints = CorrelationEngine.saunaRecoveryCorrelation(
-            sessions: saunaSessions,
-            healthMetrics: healthMetrics
-        )
-
-        let saunaDays = dataPoints.filter { $0.saunaMinutes > 0 }
-        let restDays = dataPoints.filter { $0.saunaMinutes == 0 }
+        let saunaDays = recoveryPoints.filter { $0.saunaMinutes > 0 }
+        let restDays = recoveryPoints.filter { $0.saunaMinutes == 0 }
 
         let avgHRVSauna = substanceAverage(saunaDays.compactMap(\.nextDayHRV))
         let avgHRVRest = substanceAverage(restDays.compactMap(\.nextDayHRV))
@@ -141,7 +138,7 @@ struct SaunaView: View {
                     .font(.headline)
                     .foregroundColor(.textPrimary)
 
-                let chartData = dataPoints.suffix(60)
+                let chartData = recoveryPoints.suffix(60)
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in

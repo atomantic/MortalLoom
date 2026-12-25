@@ -9,8 +9,8 @@ struct NicotineView: View {
     @State private var nicotineEntries: [NicotineEntry] = []
     @State private var nicotinePresets: [NicotinePreset] = []
 
-    // Health metrics for correlation charts
-    @State private var healthMetrics: [HealthMetricEntry] = []
+    @State private var heartRateModel: NicotineHRCorrelation? = nil
+    @State private var cardioRecoveryPoints: [CorrelationEngine.NicotineCardioRecoveryDataPoint] = []
 
     // Form
     @State private var nicoProduct = ""
@@ -63,7 +63,14 @@ struct NicotineView: View {
         let data = await DataStore.shared.getData()
         nicotineEntries = data.nicotineEntries
         nicotinePresets = data.nicotinePresets
-        healthMetrics = data.healthMetrics
+        heartRateModel = CorrelationEngine.nicotineHeartRateCorrelation(
+            entries: data.nicotineEntries,
+            healthMetrics: data.healthMetrics
+        )
+        cardioRecoveryPoints = CorrelationEngine.nicotineCardioRecoveryCorrelation(
+            entries: data.nicotineEntries,
+            healthMetrics: data.healthMetrics
+        )
     }
 
     // MARK: Nicotine Stats
@@ -120,17 +127,13 @@ struct NicotineView: View {
 
     @ViewBuilder
     private var nicotineHeartRateCorrelation: some View {
-        let model = CorrelationEngine.nicotineHeartRateCorrelation(
-            entries: nicotineEntries,
-            healthMetrics: healthMetrics
-        )
-        let correlationData = model.correlationData
-        let highLabel = model.highLabel
-        let lowLabel = model.lowLabel
-        let avgHigh = model.avgHigh
-        let avgLow = model.avgLow
+        if let model = heartRateModel, model.hasData {
+            let correlationData = model.correlationData
+            let highLabel = model.highLabel
+            let lowLabel = model.lowLabel
+            let avgHigh = model.avgHigh
+            let avgLow = model.avgLow
 
-        if model.hasData {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Nicotine + Heart Rate Correlation")
                     .font(.headline)
@@ -220,13 +223,8 @@ struct NicotineView: View {
     /// alcohol → sleep card.
     @ViewBuilder
     private var nicotineCardioRecoveryCorrelation: some View {
-        let dataPoints = CorrelationEngine.nicotineCardioRecoveryCorrelation(
-            entries: nicotineEntries,
-            healthMetrics: healthMetrics
-        )
-
-        let nicotineDays = dataPoints.filter { $0.nicotineMg > 0 }
-        let cleanDays = dataPoints.filter { $0.nicotineMg == 0 }
+        let nicotineDays = cardioRecoveryPoints.filter { $0.nicotineMg > 0 }
+        let cleanDays = cardioRecoveryPoints.filter { $0.nicotineMg == 0 }
 
         let avgRecoveryNicotine = substanceAverage(nicotineDays.compactMap(\.nextDayCardioRecovery))
         let avgRecoveryClean = substanceAverage(cleanDays.compactMap(\.nextDayCardioRecovery))
@@ -241,7 +239,7 @@ struct NicotineView: View {
                     .foregroundColor(.textPrimary)
 
                 // Last 60 data points max for readability
-                let chartData = dataPoints.suffix(60)
+                let chartData = cardioRecoveryPoints.suffix(60)
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
