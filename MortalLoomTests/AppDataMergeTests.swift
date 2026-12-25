@@ -645,4 +645,58 @@ final class AppDataMergeTests: XCTestCase {
         XCTAssertEqual(rows[0]["id"] as? String, newID)
         XCTAssertEqual(rows[0]["steps"] as? Double, 2500)
     }
+
+    func testHealthMetricsWholeKeyDeletionSucceedsAgainstNullToOmittedNormalization() throws {
+        let id = UUID().uuidString
+        let base = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","hrv":null,"steps":5000}
+          ]
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","steps":5000}
+          ]
+        }
+        """.utf8)
+        let cloud = Data("{}".utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        XCTAssertNil(doc["healthMetrics"])
+    }
+
+    func testNestedHealthMetricsConcurrentSameDateAdditionsWithDistinctUUIDsUseUUIDIdentity() throws {
+        let id1 = UUID().uuidString
+        let id2 = UUID().uuidString
+        let base = Data(#"{"extension":{"healthMetrics":[]}}"#.utf8)
+        let local = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id1)","date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(id2)","date":"2026-04-01","steps":2000}
+            ]
+          }
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let ext = try XCTUnwrap(doc["extension"] as? [String: Any])
+        let rows = try XCTUnwrap(ext["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(Set(rows.compactMap { $0["id"] as? String }), Set([id1, id2]))
+    }
 }

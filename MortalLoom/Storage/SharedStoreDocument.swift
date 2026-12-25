@@ -279,7 +279,17 @@ enum SharedStoreDocument: Codable, Equatable {
            let i1 = indexed(first, by: path, preferDateForNestedHealthMetrics: true),
            let i2 = indexed(second, by: path, preferDateForNestedHealthMetrics: true),
            let i3 = indexed(third, by: path, preferDateForNestedHealthMetrics: true) {
-            return (i1, i2, i3)
+            let sharedAddedDates = Set(i1.order).intersection(i2.order).subtracting(i3.order)
+            let hasDistinctAddedUUIDs = sharedAddedDates.contains { date in
+                guard let id1 = i1.rows[date]?.fields?["id"]?.string, let u1 = UUID(uuidString: id1),
+                      let id2 = i2.rows[date]?.fields?["id"]?.string, let u2 = UUID(uuidString: id2) else {
+                    return false
+                }
+                return u1 != u2
+            }
+            if !hasDistinctAddedUUIDs {
+                return (i1, i2, i3)
+            }
         }
         guard let i1 = indexedOrFolded(first, by: path),
               let i2 = indexedOrFolded(second, by: path),
@@ -294,7 +304,7 @@ enum SharedStoreDocument: Codable, Equatable {
         guard let l = lhs?.rows, let r = rhs?.rows,
               let li = indexedOrFolded(l, by: ["healthMetrics"]),
               let ri = indexedOrFolded(r, by: ["healthMetrics"]) else { return false }
-        return li.rows == ri.rows
+        return li.rows.mapValues(normalizedHealthMetricRow) == ri.rows.mapValues(normalizedHealthMetricRow)
     }
 
     private static func overlay(_ raw: Self?, _ before: Self?, _ after: Self?, path: [String] = []) throws -> Self? {
