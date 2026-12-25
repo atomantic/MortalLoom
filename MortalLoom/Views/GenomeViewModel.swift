@@ -666,6 +666,7 @@ final class GenomeViewModel {
     }
 
     func syncClinVar() {
+        guard !isSyncingClinVar else { return }
         isSyncingClinVar = true
         clinvarError = nil
         clinvarProgress = ""
@@ -689,5 +690,22 @@ final class GenomeViewModel {
                 }
             }
         }
+    }
+
+    func deleteClinVar() {
+        guard !isSyncingClinVar else { return }
+        clinvarScanTask?.cancel()
+        clinvarScanTask = nil
+        ClinVarService.deleteClinVar()
+        clinvarHits = []
+        clinvarStatus = ClinVarService.SyncStatus(synced: false)
+        clinvarProgress = ""
+        clinvarError = nil
+        themeDisplayLimits = [:]
+        expandedThemes = []
+        if case .clinvar = selectedFinding {
+            selectedFinding = nil
+        }
+        recomputePriorities()
     }
 }
