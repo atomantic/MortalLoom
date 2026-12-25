@@ -723,12 +723,22 @@ private struct BloodTestFormView: View {
                             .font(.subheadline)
                             .foregroundColor(.textPrimary)
                         Spacer()
-                        DatePicker("", selection: $testDate, displayedComponents: .date)
-                            .datePickerStyle(.compact)
-                            .labelsHidden()
-                            .onChange(of: testDate) { _, _ in
-                                hasUnparsedOriginalDate = false
+                        if hasUnparsedOriginalDate, let originalDate = existingTest?.date {
+                            HStack(spacing: 8) {
+                                Text(originalDate.isEmpty ? "Unrecognized date" : originalDate)
+                                    .font(.subheadline)
+                                    .foregroundColor(.textSecondary)
+                                Button("Change Date") {
+                                    hasUnparsedOriginalDate = false
+                                }
+                                .font(.caption.weight(.medium))
+                                .buttonStyle(.bordered)
                             }
+                        } else {
+                            DatePicker("", selection: $testDate, displayedComponents: .date)
+                                .datePickerStyle(.compact)
+                                .labelsHidden()
+                        }
                     }
                     .padding(.horizontal)
 

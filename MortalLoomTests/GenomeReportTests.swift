@@ -247,6 +247,39 @@ final class GenomeReportTests: XCTestCase {
         }
     }
 
+    func testPrevisitDeduplicatesDrugResponseTalkingPointsCaseInsensitively() {
+        let finding1 = PriorityFinding(
+            id: "rs4244285:clopidogrel response",
+            source: .clinvar(drugHit(rsid: "rs4244285", gene: "CYP2C19", condition: "clopidogrel response")),
+            score: 0.9,
+            topAction: nil,
+            actionCount: 0,
+            stateCounts: ActionStateCounts(pending: 0, inProgress: 0, discussed: 0, done: 0)
+        )
+        let finding2 = PriorityFinding(
+            id: "rs4986893:Clopidogrel response",
+            source: .clinvar(drugHit(rsid: "rs4986893", gene: "CYP2C19", condition: "Clopidogrel response")),
+            score: 0.85,
+            topAction: nil,
+            actionCount: 0,
+            stateCounts: ActionStateCounts(pending: 0, inProgress: 0, discussed: 0, done: 0)
+        )
+
+        let content = GenomeReport.previsit(
+            priorities: [finding1, finding2],
+            clinvarHits: [],
+            date: date
+        )
+        let points = content.sections
+            .first { $0.title == "Questions for Your Doctor" }?
+            .blocks.compactMap { block -> String? in
+                if case let .talkingPoint(text) = block { return text } else { return nil }
+            } ?? []
+
+        XCTAssertEqual(points.count, 1)
+        XCTAssertTrue(points[0].contains("Before prescribing clopidogrel,"), "Should preserve the first talking point's display text")
+    }
+
     func testPrevisitDrugResponseListsHitAndGenotype() {
         let content = GenomeReport.previsit(priorities: [], clinvarHits: [drugHit()], date: date)
         let blocks = content.sections.first { $0.title == "Drug-Response Variants" }?.blocks ?? []

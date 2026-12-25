@@ -171,8 +171,10 @@ enum GenomeReport {
             for action in GenomePriorityEngine.actions(for: finding.source, bucketed: buckets) {
                 guard let point = action.resolvedTalkingPoint(for: finding.source)?
                     .trimmingCharacters(in: .whitespacesAndNewlines),
-                      !point.isEmpty, !seen.contains(point) else { continue }
-                seen.insert(point)
+                      !point.isEmpty else { continue }
+                let key = point.lowercased()
+                guard !seen.contains(key) else { continue }
+                seen.insert(key)
                 blocks.append(.talkingPoint(point))
             }
         }

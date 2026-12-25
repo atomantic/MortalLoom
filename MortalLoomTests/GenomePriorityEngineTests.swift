@@ -766,30 +766,43 @@ final class OverviewGenomePriorityTests: XCTestCase {
         let syncedAt = "2026-12-25T21:00:00Z"
 
         actor ProbeCoordinator {
-            var armed = false
             var probeCount = 0
+            var autoProbeFinished = false
+            var autoProbeFinishedContinuation: CheckedContinuation<Void, Never>?
             var staleProbeContinuation: CheckedContinuation<String?, Never>?
+            var staleProbeRegisteredContinuation: CheckedContinuation<Void, Never>?
             var scanContinuation: CheckedContinuation<OverviewViewModel.GenomeScanResult?, Never>?
             var scanStartedContinuation: CheckedContinuation<Void, Never>?
 
-            func arm() {
-                armed = true
-            }
-
             func nextProbe() async -> String? {
-                guard armed else { return nil }
                 probeCount += 1
                 if probeCount == 1 {
+                    autoProbeFinished = true
+                    autoProbeFinishedContinuation?.resume()
+                    autoProbeFinishedContinuation = nil
+                    return nil
+                }
+                if probeCount == 2 {
                     return await withCheckedContinuation { continuation in
                         staleProbeContinuation = continuation
+                        staleProbeRegisteredContinuation?.resume()
+                        staleProbeRegisteredContinuation = nil
                     }
                 }
                 return "2026-12-25T21:00:00Z"
             }
 
+            func waitForAutoProbeFinished() async {
+                if autoProbeFinished { return }
+                await withCheckedContinuation { continuation in
+                    autoProbeFinishedContinuation = continuation
+                }
+            }
+
             func waitForStaleProbeRegistered() async {
-                while staleProbeContinuation == nil {
-                    await Task.yield()
+                if staleProbeContinuation != nil { return }
+                await withCheckedContinuation { continuation in
+                    staleProbeRegisteredContinuation = continuation
                 }
             }
 
@@ -826,38 +839,34 @@ final class OverviewGenomePriorityTests: XCTestCase {
         )
 
         let data = makeBaseAppData(sex: .male, scannedAt: scannedAt)
-        // Seed curated-only cache with no ClinVar synced yet, and drain the
-        // background probe kicked off by `apply(data:)` before arming the race.
+        // Seed curated-only cache with no ClinVar synced yet, and wait explicitly
+        // for the automatic probe kicked off by `apply(data:)` to finish.
         vm.apply(data: data)
+        await coordinator.waitForAutoProbeFinished()
         vm.applyGenomeScan(
             summary: summary,
             clinvarHits: [],
             scannedAt: scannedAt,
             clinvarSyncedAt: nil
         )
-        await Task.yield()
-        await coordinator.arm()
 
-        // Probe 1 starts (simulating pre-sync status returning nil) and suspends.
+        // Probe 2 starts (simulating pre-sync status returning nil) and suspends.
         let staleProbeTask = Task { @MainActor in
             await vm.loadGenomeInputsIfNeeded()
         }
         await coordinator.waitForStaleProbeRegistered()
 
-        // Probe 2 starts after ClinVar syncs, returns syncedAt immediately, and kicks off the scan.
+        // Probe 3 starts after ClinVar syncs, returns syncedAt immediately, and kicks off the scan.
         await vm.loadGenomeInputsIfNeeded()
         await coordinator.waitForScanStarted()
 
-        // Probe 1 now finishes late with `nil` — must be discarded instead of cancelling Probe 2's scan.
+        // Probe 2 now finishes late with `nil` — must be discarded instead of cancelling Probe 3's scan.
         await coordinator.resumeStaleProbeWithNil()
         await staleProbeTask.value
 
-        // Probe 2's scan finishes and commits the ClinVar finding.
+        // Probe 3's scan finishes and commits the ClinVar finding.
         await coordinator.finishScan(with: (summary, [clinvarHit], syncedAt))
-        // Yield to let the MainActor loadTask commit.
-        for _ in 0..<10 where vm.cachedRecommendations.first(where: { $0.targetGenomeFindingKey == PriorityFindingSource.clinvar(clinvarHit).findingKey }) == nil {
-            await Task.yield()
-        }
+        await vm.waitForInFlightGenomeLoad()
 
         let expectedKey = PriorityFindingSource.clinvar(clinvarHit).findingKey
         XCTAssertNotNil(

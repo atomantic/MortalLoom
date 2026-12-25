@@ -328,6 +328,10 @@ final class OverviewViewModel {
         inFlightGenomeScanKey = nil
     }
 
+    func waitForInFlightGenomeLoad() async {
+        await genomeLoadTask?.value
+    }
+
     /// Refresh the cached raw genome scan summary and ClinVar hits when the
     /// persisted genome scan record or on-disk ClinVar index has changed.
     /// Heavy parsing/indexing runs off the main actor; once landed, priorities

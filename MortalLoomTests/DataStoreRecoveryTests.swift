@@ -1471,13 +1471,24 @@ final class DataStoreRecoveryTests: XCTestCase {
             emptyFolders.append(emptyFolder)
         }
 
+        // Seed a newer folder containing only a non-restorable artifact to verify
+        // it is kept outside the retention count and cannot evict usable backups.
+        let artifactFolder = recoveryDir.appendingPathComponent("artifact-nonrestorable", isDirectory: true)
+        try fm.createDirectory(at: artifactFolder, withIntermediateDirectories: true)
+        try Data("diagnostic".utf8).write(to: artifactFolder.appendingPathComponent("notes.txt"))
+        try fm.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 6_000)],
+            ofItemAtPath: artifactFolder.path
+        )
+
         let store = DataStore(fixtureURLs: (local, cloud))
         guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery screen") }
         let recovered = await store.recoverFromBackup(good)
         XCTAssertTrue(recovered)
 
         let remaining = try fm.contentsOfDirectory(at: recoveryDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-        XCTAssertEqual(remaining.count, 10)
+        XCTAssertEqual(remaining.count, 11, "10 restorable folders plus the non-restorable artifact folder should remain")
+        XCTAssertTrue(fm.fileExists(atPath: artifactFolder.path))
         for emptyFolder in emptyFolders {
             XCTAssertFalse(fm.fileExists(atPath: emptyFolder.path), "Empty folders must be removed without displacing usable copies")
         }

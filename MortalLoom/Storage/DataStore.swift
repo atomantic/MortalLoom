@@ -422,8 +422,10 @@ actor DataStore {
         pruneDirectory(backupsDirectory, keeping: maxBackups, label: "backup")
     }
 
-    /// Delete confirmed-empty recovery folders and prune oldest usable recovery
-    /// backup folders so at most `maxBackups` remain.
+    /// Delete confirmed-empty recovery folders and prune oldest restorable
+    /// recovery backup folders so at most `maxBackups` remain. Non-restorable
+    /// artifact folders are kept outside the retention count so they cannot
+    /// evict usable backups.
     private func pruneRecoveryBackups() {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
@@ -440,7 +442,7 @@ actor DataStore {
             }
             if contents.isEmpty {
                 removePrunedItem(url, label: "empty recovery backup")
-            } else {
+            } else if contents.contains(where: { Self.syncRecoveryCopyLabel(for: $0) != nil }) {
                 usableFolders.append(url)
             }
         }
@@ -2007,6 +2009,27 @@ actor DataStore {
         return true
     }
 
+    private static func syncRecoveryCopyLabel(for url: URL, numbered: [URL] = []) -> String? {
+        guard url.pathExtension == "json",
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+        let name = url.deletingPathExtension().lastPathComponent
+        switch name {
+        case _ where numbered.contains(url): return "iCloud copy · " + url.lastPathComponent
+        case "LastVerifiedCloud": return "Last verified iCloud copy"
+        case "PreviousVerifiedCloud": return "Previous verified iCloud copy"
+        case "Local": return "Local before restore"
+        case "iCloud": return "iCloud before restore"
+        case let value where value.hasPrefix("ConflictingEdit-"): return "Conflicting local edit"
+        case let value where value.hasPrefix("ArchivedCloudConflict-") || value.hasPrefix("iCloud Conflict"):
+            return "Archived iCloud conflict"
+        case let value where value.hasPrefix("ReviewedCloudCopy-"): return "iCloud copy awaiting review"
+        case let value where value.hasPrefix("UnpublishedLocalCopy-") || value.hasPrefix("LocalBeforeCloudAcceptance-"):
+            return "Earlier local copy"
+        default: return nil
+        }
+    }
+
     /// Only private snapshots and numbered siblings of a missing main file
     /// can be exported. Reviewing iCloud versions never resolves them.
     func listSyncRecoveryCopies(archiveCloudConflicts: Bool = false) -> [SyncRecoveryCopy] {
@@ -2036,26 +2059,9 @@ actor DataStore {
             (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? []
         }
         return copies.compactMap { url in
-            guard url.pathExtension == "json",
-                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
-                  values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
-            let name = url.deletingPathExtension().lastPathComponent
-            let label: String
-            switch name {
-            case _ where numbered.contains(url): label = "iCloud copy · " + url.lastPathComponent
-            case "LastVerifiedCloud": label = "Last verified iCloud copy"
-            case "PreviousVerifiedCloud": label = "Previous verified iCloud copy"
-            case "Local": label = "Local before restore"
-            case "iCloud": label = "iCloud before restore"
-            case let value where value.hasPrefix("ConflictingEdit-"): label = "Conflicting local edit"
-            case let value where value.hasPrefix("ArchivedCloudConflict-") || value.hasPrefix("iCloud Conflict"):
-                label = "Archived iCloud conflict"
-            case let value where value.hasPrefix("ReviewedCloudCopy-"): label = "iCloud copy awaiting review"
-            case let value where value.hasPrefix("UnpublishedLocalCopy-") || value.hasPrefix("LocalBeforeCloudAcceptance-"):
-                label = "Earlier local copy"
-            default: return nil
-            }
-            return SyncRecoveryCopy(id: url, label: label, date: values.contentModificationDate,
+            guard let label = Self.syncRecoveryCopyLabel(for: url, numbered: numbered) else { return nil }
+            let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            return SyncRecoveryCopy(id: url, label: label, date: date,
                                     isNumberedCloudCopy: numbered.contains(url))
         }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
