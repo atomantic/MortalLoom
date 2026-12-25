@@ -398,7 +398,8 @@ final class DataStoreCRUDTests: XCTestCase {
         latest.lifestyle.exerciseMinutesPerWeek = 210
         latest.countdownMode = .lev
         latest.locationProfile = LocationProfile(countryCode: "US")
-        await DataStore.shared.updateProfile(latest)
+        let concurrentSave = await DataStore.shared.saveProfile(latest, replacing: original)
+        XCTAssertEqual(concurrentSave, .saved)
 
         let result = await DataStore.shared.saveProfile(draft, replacing: original)
         XCTAssertEqual(result, .saved)
@@ -436,7 +437,8 @@ final class DataStoreCRUDTests: XCTestCase {
         draft.lifestyle.stressLevel = .low
         var latest = original
         latest.lifestyle.stressLevel = .high
-        await DataStore.shared.updateProfile(latest)
+        let concurrentSave = await DataStore.shared.saveProfile(latest, replacing: original)
+        XCTAssertEqual(concurrentSave, .saved)
 
         let result = await DataStore.shared.saveProfile(draft, replacing: original, adding: Goal(title: "My goal"))
         XCTAssertEqual(result, .conflict)
@@ -479,9 +481,11 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: local), try Data(contentsOf: cloud))
     }
 
-    func testUpdateProfileAndCountdownMode() async {
+    func testSaveProfileAndCountdownMode() async {
         let profile = HealthProfile(birthDate: "1990-05-01", biologicalSex: .male, lifestyle: .default)
-        await DataStore.shared.updateProfile(profile)
+        let original = await DataStore.shared.getData().profile
+        let result = await DataStore.shared.saveProfile(profile, replacing: original)
+        XCTAssertEqual(result, .saved)
         var data = await DataStore.shared.getData()
         XCTAssertEqual(data.profile.birthDate, "1990-05-01")
 

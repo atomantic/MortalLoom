@@ -1297,13 +1297,6 @@ actor DataStore {
     }
 
     @discardableResult
-    func updateProfile(_ profile: HealthProfile) -> Bool {
-        var d = load()
-        d.profile = profile
-        return save(d)
-    }
-
-    @discardableResult
     func updateCountdownMode(_ mode: CountdownMode) -> Bool {
         var d = load()
         d.profile.countdownMode = mode
@@ -1514,18 +1507,7 @@ actor DataStore {
     func upsertHealthMetrics(_ entries: [HealthMetricEntry]) -> Bool {
         guard !entries.isEmpty else { return true }
         var d = load()
-        var byDate: [String: Int] = [:]
-        for (idx, m) in d.healthMetrics.enumerated() {
-            byDate[m.date] = idx
-        }
-        for entry in entries {
-            if let idx = byDate[entry.date] {
-                d.healthMetrics[idx].mergeFields(from: entry)
-            } else {
-                byDate[entry.date] = d.healthMetrics.count
-                d.healthMetrics.append(entry)
-            }
-        }
+        _ = d.upsertHealthMetrics(entries)
         return save(d)
     }
 
