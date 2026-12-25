@@ -45,7 +45,7 @@ enum AirQualityService {
     /// Fetch a single AQI reading for the given coordinate.
     /// Returns nil on any network error, malformed response, or timeout —
     /// callers should gracefully fall back to manual selection.
-    static func fetch(coordinate: CLLocationCoordinate2D, session: URLSession = privateSession) async -> Reading? {
+    static func fetch(coordinate: CLLocationCoordinate2D) async -> Reading? {
         let lat = (coordinate.latitude * coordinateRoundingPrecision).rounded() / coordinateRoundingPrecision
         let lon = (coordinate.longitude * coordinateRoundingPrecision).rounded() / coordinateRoundingPrecision
 
@@ -61,7 +61,7 @@ enum AirQualityService {
         request.timeoutInterval = 8
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = try? await privateSession.data(for: request),
               let http = response as? HTTPURLResponse,
               http.statusCode == 200 else { return nil }
 
@@ -108,6 +108,18 @@ enum AirQualityService {
         struct Current: Decodable {
             let us_aqi: Double?
             let pm2_5: Double?
+
+            // Each value decodes independently: an unrepresentable PM2.5 must
+            // not discard an otherwise valid AQI reading.
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                us_aqi = try? container.decodeIfPresent(Double.self, forKey: .us_aqi)
+                pm2_5 = try? container.decodeIfPresent(Double.self, forKey: .pm2_5)
+            }
+
+            private enum CodingKeys: String, CodingKey {
+                case us_aqi, pm2_5
+            }
         }
         let current: Current?
     }

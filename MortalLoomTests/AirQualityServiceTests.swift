@@ -33,6 +33,12 @@ final class AirQualityServiceTests: XCTestCase {
         XCTAssertEqual(AirQualityService.decodeReading(from: data)?.pm25, 0)
     }
 
+    func testUnrepresentablePM25KeepsValidAQI() {
+        let reading = AirQualityService.decodeReading(from: payload(aqi: "80", pm25: "1e400"))
+        XCTAssertEqual(reading?.usAQI, 80)
+        XCTAssertEqual(reading?.pm25, 0)
+    }
+
     func testNegativePM25DefaultsToZero() {
         XCTAssertEqual(AirQualityService.decodeReading(from: payload(aqi: "80", pm25: "-4"))?.pm25, 0)
     }
