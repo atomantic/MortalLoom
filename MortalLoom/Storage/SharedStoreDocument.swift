@@ -46,6 +46,11 @@ enum SharedStoreDocument: Codable, Equatable {
         return rows
     }
 
+    private var number: Decimal? {
+        guard case .number(let number) = self else { return nil }
+        return number
+    }
+
     private var string: String? {
         guard case .string(let string) = self else { return nil }
         return string
@@ -117,13 +122,37 @@ enum SharedStoreDocument: Codable, Equatable {
         b.removeValue(forKey: replacementKey)
         l.removeValue(forKey: replacementKey)
         r.removeValue(forKey: replacementKey)
+        // A side that has not seen the latest genome deletion holds results
+        // from the deleted file, so only the other side's scan may survive.
+        var deletion: [String: Self] = [:]
+        if l[genomeRemovalKey] != r[genomeRemovalKey] {
+            let newer = l[genomeRemovalKey]?.number ?? 0 > r[genomeRemovalKey]?.number ?? 0 ? l : r
+            for key in [genomeRemovalKey, "genomeScanRecord"] {
+                deletion[key] = newer[key]
+                b[key] = nil
+                l[key] = nil
+                r[key] = nil
+            }
+        }
         guard var result = try mergeValue(.object(b), .object(l), .object(r), key: nil)?.fields else {
             throw Conflict()
         }
         // The remote marker describes an actual remote replacement. It is not
         // manufactured by combining local and remote user data.
         result[replacementKey] = rawRemote.fields?[replacementKey]
+        result.merge(deletion) { _, deleted in deleted }
         return try encoded(Self.object(result))
+    }
+
+    private static let genomeRemovalKey = "genomeDataRemovedAt"
+
+    /// A replacement document (an older export or backup) must not forget a
+    /// later genome deletion, or surviving copies would be read again.
+    static func keepingGenomeRemoval(_ bytes: Data, at marker: Int?) throws -> Data {
+        guard let marker, var fields = try parse(bytes).fields,
+              fields[genomeRemovalKey]?.number ?? 0 < Decimal(marker) else { return bytes }
+        fields[genomeRemovalKey] = .number(Decimal(marker))
+        return try encoded(Self.object(fields))
     }
 
     private static func identity(_ row: Self, by key: String?) -> String? {
@@ -169,10 +198,6 @@ enum SharedStoreDocument: Codable, Equatable {
     private static func mergeValue(_ base: Self?, _ local: Self?, _ remote: Self?, key: String?) throws -> Self? {
         if local == base { return remote }
         if remote == base || local == remote { return local }
-        // Two devices deleting genome data is agreement; the later one wins.
-        if key == "genomeDataRemovedAt", case .number(let l)? = local, case .number(let r)? = remote {
-            return .number(max(l, r))
-        }
         if let left = local?.fields, let right = remote?.fields, base == nil || base?.fields != nil {
             let previous = base?.fields ?? [:]
             var merged: [String: Self] = [:]

@@ -927,6 +927,38 @@ final class DataStoreRecoveryTests: XCTestCase {
         await assertNoGenomeFiles(f)
     }
 
+    func testMergeDropsAScanThatHasNotSeenTheDeletion() throws {
+        var scanned = AppData.empty
+        scanned.genomeScanRecord = GenomeScanRecord(scannedAt: Date(timeIntervalSince1970: 0),
+                                                    apoeHaplotype: "e3/e4", apoeStatus: nil, categoryRisks: [:])
+        var deleted = AppData.empty
+        deleted.genomeDataRemovedAt = 2
+        // Both against a base with no scan, and one with an earlier scan.
+        for base in [AppData.empty, scanned] {
+            for (local, cloud) in [(scanned, deleted), (deleted, scanned)] {
+                let bytes = try SharedStoreDocument.merge(base: SharedStoreDocument.encoded(base),
+                                                          local: SharedStoreDocument.encoded(local),
+                                                          cloud: SharedStoreDocument.encoded(cloud))
+                let merged = try JSONDecoder().decode(AppData.self, from: bytes)
+                XCTAssertNil(merged.genomeScanRecord)
+                XCTAssertEqual(merged.genomeDataRemovedAt, 2)
+            }
+        }
+    }
+
+    func testImportingAnOlderExportKeepsTheDeletion() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let older = try Data(contentsOf: f.cloud)
+        let cleared = await f.store.clearGenomeData()
+        XCTAssertEqual(cleared, .removed)
+        let marker = await f.store.getData().genomeDataRemovedAt
+        let imported = await f.store.importData(from: older)
+        XCTAssertTrue(imported)
+        let after = await f.store.getData().genomeDataRemovedAt
+        XCTAssertEqual(after, marker)
+    }
+
     func testRecoveryBlockedStoreKeepsGenomeFiles() async throws {
         let f = try await makeGenomeFixture()
         defer { try? FileManager.default.removeItem(at: f.dir) }

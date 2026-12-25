@@ -797,7 +797,8 @@ actor DataStore {
                 return false
             }
             if replacementBackupReason != nil {
-                let bytes = try replacementBytes ?? encode(newData)
+                let bytes = try SharedStoreDocument.keepingGenomeRemoval(
+                    replacementBytes ?? encode(newData), at: data.genomeDataRemovedAt)
                 let parent: Data?
                 if case .present(let basis) = cloudBaseline { parent = basis } else { parent = nil }
                 encoded = try SharedStoreDocument.explicitReplacement(bytes, predecessor: parent)
@@ -1464,17 +1465,20 @@ actor DataStore {
 
     // MARK: - Genome File
 
-    func saveGenomeFile(_ content: String) {
-        if sampleDataMode { sampleGenome = content; return }
+    /// Returns `genomeDataRemovedAt` as of this write, for the scan that follows.
+    @discardableResult
+    func saveGenomeFile(_ content: String) -> Int? {
+        if sampleDataMode { sampleGenome = content; return data.genomeDataRemovedAt }
         invalidateGenomeRead()
         // A new import must always read as newer than the last deletion, even
         // within the same millisecond or behind another device's clock.
-        let earliest = load().genomeDataRemovedAt.map { Date(timeIntervalSince1970: Double($0) / 1000 + 1) }
+        let removedAt = load().genomeDataRemovedAt
+        let earliest = removedAt.map { Date(timeIntervalSince1970: (Double($0) + 2) / 1000) }
         let modified = max(Date(), earliest ?? .distantPast)
         func stamp(_ url: URL) {
             try? FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
         }
-        guard let data = content.data(using: .utf8) else { return }
+        guard let data = content.data(using: .utf8) else { return removedAt }
         // Genome data is the most sensitive payload in the app — full data
         // protection while the device is locked.
         do {
@@ -1492,6 +1496,7 @@ actor DataStore {
                 noteICloudUnavailable()
             }
         }
+        return removedAt
     }
 
     /// iCloud can stall a synchronous read even when it reports the file as
@@ -1575,8 +1580,12 @@ actor DataStore {
         return deleteGenomeFile() ? .removed : .fileRemains
     }
 
+    /// Covers every copy visible now, even one stamped by a clock ahead of ours.
     private func nextGenomeRemovalMarker() -> Int {
-        max(Self.genomeMarker(for: Date()), (data.genomeDataRemovedAt ?? 0) + 1)
+        let copies = [localGenomeURL, iCloudGenomeURL].compactMap { $0 }
+            .compactMap { FileManager.default.modificationDate(at: $0) }
+        let previous = min(data.genomeDataRemovedAt ?? 0, Int.max - 1)
+        return (copies + [Date()]).reduce(previous + 1) { max($0, Self.genomeMarker(for: $1)) }
     }
 
     private static func genomeMarker(for date: Date) -> Int {
@@ -1595,9 +1604,15 @@ actor DataStore {
             invalidateGenomeRead()
             _ = removeGenomeItem(at: localGenomeURL)
         }
-        if let cloudURL = iCloudGenomeURL, Self.isRemovedGenomeCopy(cloudURL, removedAt: removedAt) {
+        guard let cloudURL = iCloudGenomeURL else { return }
+        if Self.isRemovedGenomeCopy(cloudURL, removedAt: removedAt) {
             invalidateGenomeRead()
             _ = removeCloudGenomeCopy(cloudURL)
+        } else if fixtureURLs == nil,
+                  FileManager.default.fileExists(atPath: Self.iCloudPlaceholder(for: cloudURL).path) {
+            // A placeholder's age is unknown, and it may be a newer import.
+            // Fetch it so a later pass can tell.
+            try? FileManager.default.startDownloadingUbiquitousItem(at: cloudURL)
         }
     }
 

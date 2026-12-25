@@ -544,8 +544,10 @@ final class GenomeViewModel {
             } else {
                 importError = nil
                 importTask = Task {
-                    await DataStore.shared.saveGenomeFile(cleaned)
-                    removalMarker = await DataStore.shared.getData().genomeDataRemovedAt
+                    let written = await DataStore.shared.saveGenomeFile(cleaned)
+                    // A reset since the write has already deleted this import.
+                    guard await DataStore.shared.getData().genomeDataRemovedAt == written else { return }
+                    removalMarker = written
                     genomeGeneration += 1
                     hasStoredGenomeData = true
                     totalVariantCount = parseResult.variants.count
@@ -583,6 +585,8 @@ final class GenomeViewModel {
             if Task.isCancelled { return }
             let record = GenomeScanRecord.from(summary)
             await DataStore.shared.saveGenomeScanRecord(record, removalMarker: marker)
+            // Deleted mid-scan: don't show results; the sync reload clears up.
+            guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeInOut(duration: 0.3)) {
