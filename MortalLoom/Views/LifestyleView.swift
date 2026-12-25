@@ -19,6 +19,7 @@ struct LifestyleView: View {
     @State private var airQuality: AirQualityLevel? = nil
     @State private var useAutoDetect: Bool = false
     @State private var locationService = LocationService.shared
+    @State private var isAutoDetecting = false
 
     // Socioeconomic (optional, all "prefer not to say" by default)
     @State private var education: EducationLevel? = nil
@@ -189,6 +190,7 @@ struct LifestyleView: View {
                     .font(.caption)
                     .foregroundColor(.textSecondary)
                     .toggleStyle(.switch)
+                    .disabled(autoDetectBusy)
             }
 
             // Air quality
@@ -272,26 +274,30 @@ struct LifestyleView: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .disabled(locationService.status == .requesting || locationService.status == .detecting)
+        .disabled(autoDetectBusy)
     }
 
+    /// Also covers the air-quality lookup, so a slow response from one detection
+    /// can never overwrite the result of a newer one.
+    private var autoDetectBusy: Bool { isAutoDetecting || locationService.isBusy }
+
     private func triggerAutoDetect() async {
+        guard !isAutoDetecting else { return }
+        isAutoDetecting = true
+        defer { isAutoDetecting = false }
         await locationService.detect()
+        // Take the transient coordinate before any further suspension so it is
+        // cleared on every path and never lingers in memory or gets persisted.
+        let coordinate = locationService.takeCoordinate()
         if let code = locationService.detectedCountryCode {
             countryCode = code
         }
         if let region = locationService.detectedRegionCode {
             regionCode = region
         }
-        // Fetch air quality from the transient coordinate, then clear it so the
-        // coordinate never lingers in memory or gets persisted.
-        if let coord = locationService.lastCoordinate {
-            let reading = await AirQualityService.fetch(coordinate: coord)
-            locationService.clearCoordinate()
-            if let reading {
-                airQuality = reading.level
-                showToast($toastMessage, message: "Air quality: \(reading.level.rawValue) (AQI \(reading.usAQI))")
-            }
+        if let coordinate, let reading = await AirQualityService.fetch(coordinate: coordinate) {
+            airQuality = reading.level
+            showToast($toastMessage, message: "Air quality: \(reading.level.rawValue) (AQI \(reading.usAQI))")
         }
     }
 

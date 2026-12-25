@@ -11,7 +11,12 @@
 #   1. Source verification: aborts if DataStore.swift lacks the sampleDataMode
 #      guard. This catches reverts BEFORE we launch the binary.
 #   2. Pre-run backup: copies the current local + iCloud MortalLoom.json files
-#      to /tmp/mortalloom_screenshot_backup_<ts>_{local,icloud}.json with md5.
+#      into a per-run folder under ~/Library/Application Support/MortalLoom/
+#      screenshot-backups (root 0700, files 0600, never /tmp), with md5.
+#      Any backup failure aborts before the app is launched.
+#      NOTE: older versions of this script wrote copies of your health data to
+#      /tmp/mortalloom_screenshot_backup_*. This script does not remove those;
+#      delete them manually if they exist.
 #   3. Post-run integrity check (runs via EXIT trap even on crash): re-hashes
 #      both files. If either changed, ALERTS LOUDLY and auto-restores from
 #      the pre-run backup. If unchanged, the run is declared safe.
@@ -81,27 +86,78 @@ verify_source_safety() {
 }
 
 # ---------------------------------------------------------------
-# Backup: capture md5 + copy both data files to /tmp
+# Backup: capture md5 + copy both data files to a private 0700 root
+# under Application Support (never /tmp). Any failure aborts BEFORE the
+# app is launched, because a run without a backup defeats the purpose.
 # ---------------------------------------------------------------
 BACKUP_TS=$(date +%Y%m%d-%H%M%S)
-BACKUP_DIR="/tmp/mortalloom_screenshot_backup_${BACKUP_TS}"
+BACKUP_ROOT="$HOME/Library/Application Support/MortalLoom/screenshot-backups"
+BACKUP_DIR=""
 PRE_LOCAL_MD5=""
 PRE_ICLOUD_MD5=""
+PRE_LOCAL_PERM=""
+PRE_ICLOUD_PERM=""
+
+abort_backup() {
+    echo "❌ BACKUP FAILED: $1"
+    echo "   Refusing to launch the app without a pre-run backup."
+    # Clear pre-run hashes so the EXIT trap does not report a bogus integrity result
+    PRE_LOCAL_MD5=""
+    PRE_ICLOUD_MD5=""
+    exit 1
+}
 
 backup_real_data() {
-    mkdir -p "$BACKUP_DIR"
+    # Scoped umask: backup files and dirs are private, restored before returning
+    # so screenshots and build output keep their normal permissions.
+    local prev_umask
+    prev_umask=$(umask)
+    umask 077
 
+    local support_dir="$HOME/Library/Application Support/MortalLoom"
+    if [[ -L "$support_dir" || -L "$BACKUP_ROOT" ]]; then
+        abort_backup "backup location is a symlink ($support_dir or $BACKUP_ROOT)"
+    fi
+    mkdir -p "$BACKUP_ROOT" || abort_backup "could not create $BACKUP_ROOT"
+    # mkdir -m only applies to newly created dirs, so fix a pre-existing root too
+    chmod 700 "$BACKUP_ROOT" || abort_backup "could not chmod 700 $BACKUP_ROOT"
+    if [[ ! -d "$BACKUP_ROOT" || -L "$BACKUP_ROOT" ]]; then
+        abort_backup "$BACKUP_ROOT is not a real directory"
+    fi
+
+    # Strip any inherited ACL that could grant other accounts access (mode bits alone do not cover ACLs)
+    chmod -N "$BACKUP_ROOT" || abort_backup "could not remove ACLs from $BACKUP_ROOT"
+
+    BACKUP_DIR=$(mktemp -d "$BACKUP_ROOT/backup_${BACKUP_TS}.XXXXXX") \
+        || abort_backup "could not create per-run backup directory"
+    if [[ -z "$BACKUP_DIR" || ! -d "$BACKUP_DIR" || -L "$BACKUP_DIR" ]]; then
+        abort_backup "per-run backup directory is invalid: $BACKUP_DIR"
+    fi
+    chmod -N "$BACKUP_DIR" || abort_backup "could not remove ACLs from $BACKUP_DIR"
+
+    # Hash the source before and the copy after: a mismatch means the file changed
+    # mid-copy (e.g. iCloud sync), so the recorded hash would not describe the backup.
     if [[ -f "$LOCAL_DATA" ]]; then
-        cp "$LOCAL_DATA" "$BACKUP_DIR/local.json"
-        PRE_LOCAL_MD5=$(md5 -q "$LOCAL_DATA")
+        local src_md5
+        src_md5=$(md5 -q "$LOCAL_DATA") || abort_backup "could not hash local MortalLoom.json"
+        PRE_LOCAL_PERM=$(stat -f %Lp "$LOCAL_DATA") || abort_backup "could not read local file mode"
+        cp "$LOCAL_DATA" "$BACKUP_DIR/local.json" || abort_backup "copy of local MortalLoom.json failed"
+        chmod 600 "$BACKUP_DIR/local.json" || abort_backup "could not chmod 600 local backup"
+        PRE_LOCAL_MD5=$(md5 -q "$BACKUP_DIR/local.json") || abort_backup "could not hash local backup"
+        [[ "$PRE_LOCAL_MD5" == "$src_md5" ]] || abort_backup "local MortalLoom.json changed while being copied"
         echo "  📦 local  backed up (md5 ${PRE_LOCAL_MD5:0:12}…)"
     else
         echo "  📦 local  file does not exist (nothing to back up)"
     fi
 
     if [[ -f "$ICLOUD_DATA" ]]; then
-        cp "$ICLOUD_DATA" "$BACKUP_DIR/icloud.json"
-        PRE_ICLOUD_MD5=$(md5 -q "$ICLOUD_DATA")
+        local src_md5
+        src_md5=$(md5 -q "$ICLOUD_DATA") || abort_backup "could not hash iCloud MortalLoom.json"
+        PRE_ICLOUD_PERM=$(stat -f %Lp "$ICLOUD_DATA") || abort_backup "could not read iCloud file mode"
+        cp "$ICLOUD_DATA" "$BACKUP_DIR/icloud.json" || abort_backup "copy of iCloud MortalLoom.json failed"
+        chmod 600 "$BACKUP_DIR/icloud.json" || abort_backup "could not chmod 600 icloud backup"
+        PRE_ICLOUD_MD5=$(md5 -q "$BACKUP_DIR/icloud.json") || abort_backup "could not hash icloud backup"
+        [[ "$PRE_ICLOUD_MD5" == "$src_md5" ]] || abort_backup "iCloud MortalLoom.json changed while being copied"
         echo "  📦 icloud backed up (md5 ${PRE_ICLOUD_MD5:0:12}…)"
     else
         echo "  📦 icloud file does not exist (nothing to back up)"
@@ -109,11 +165,14 @@ backup_real_data() {
 
     echo "  📦 backup dir: $BACKUP_DIR"
 
-    # Rotate: keep last 5 screenshot backups, delete the rest
-    ls -td /tmp/mortalloom_screenshot_backup_* 2>/dev/null | tail -n +6 | while read -r old; do
+    # Rotate: keep the newest 5 run backups including this one. The current run is
+    # never a candidate, even if clock skew makes it sort oldest.
+    ls -1d "$BACKUP_ROOT"/backup_* 2>/dev/null | grep -v -F -x "$BACKUP_DIR" | sort -r | tail -n +5 | while IFS= read -r old; do
         echo "  🗑  pruning old backup $old"
         rm -rf "$old"
     done
+
+    umask "$prev_umask"
 }
 
 # ---------------------------------------------------------------
@@ -165,13 +224,21 @@ verify_and_restore() {
     killall MortalLoom 2>/dev/null || true
     sleep 1
 
+    # Restore the original file mode too: the backup copy is 0600, not the real file's mode
+    # Each restore is attempted independently; success is reported only if copy AND chmod succeed
     if [[ $local_ok -eq 0 && -f "$BACKUP_DIR/local.json" ]]; then
-        cp "$BACKUP_DIR/local.json" "$LOCAL_DATA"
-        echo "  ♻️  local  restored from backup"
+        if cp "$BACKUP_DIR/local.json" "$LOCAL_DATA" && chmod "$PRE_LOCAL_PERM" "$LOCAL_DATA"; then
+            echo "  ♻️  local  restored from backup"
+        else
+            echo "  ❌ local  restore FAILED (copy or chmod error)"
+        fi
     fi
     if [[ $icloud_ok -eq 0 && -f "$BACKUP_DIR/icloud.json" ]]; then
-        cp "$BACKUP_DIR/icloud.json" "$ICLOUD_DATA"
-        echo "  ♻️  icloud restored from backup"
+        if cp "$BACKUP_DIR/icloud.json" "$ICLOUD_DATA" && chmod "$PRE_ICLOUD_PERM" "$ICLOUD_DATA"; then
+            echo "  ♻️  icloud restored from backup"
+        else
+            echo "  ❌ icloud restore FAILED (copy or chmod error)"
+        fi
     fi
 
     # Re-verify the restore
