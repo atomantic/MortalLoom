@@ -41,6 +41,101 @@ struct GenomeAction: Sendable, Identifiable {
             return true
         }
     }
+
+    /// Returns `doctorTalkingPoint` with `[gene]` and `[medication]` placeholders
+    /// interpolated from `finding` (falling back to rsid and `"a new medication"`
+    /// when metadata is missing or no medication name can be identified).
+    func resolvedTalkingPoint(for finding: PriorityFindingSource) -> String? {
+        guard let template = doctorTalkingPoint else { return nil }
+        let gene: String
+        let medication: String
+        switch finding {
+        case .clinvar(let hit):
+            let trimmedGene = hit.entry.gene.trimmingCharacters(in: .whitespacesAndNewlines)
+            gene = trimmedGene.isEmpty ? hit.rsid : trimmedGene
+            medication = Self.resolvedMedication(from: hit.entry.conditions)
+        case .marker(let result):
+            let trimmedGene = result.marker.gene.trimmingCharacters(in: .whitespacesAndNewlines)
+            gene = trimmedGene.isEmpty ? result.marker.rsid : trimmedGene
+            medication = "a new medication"
+        case .apoe(let apoe):
+            gene = "APOE \(apoe.haplotype)"
+            medication = "a new medication"
+        }
+        return template
+            .replacingOccurrences(of: "[gene]", with: gene)
+            .replacingOccurrences(of: "[medication]", with: medication)
+    }
+
+    /// Extract confirmed medication names from ClinVar drug-response condition
+    /// labels (e.g. `"clopidogrel response"` -> `"clopidogrel"`), resolving known
+    /// aliases before case-insensitive deduplication and formatting multiple
+    /// medications as a disjunctive list. Falls back to `"a new medication"`.
+    private static func resolvedMedication(from conditions: [String]) -> String {
+        let suffixes = [" response", " sensitivity", " hypersensitivity", " toxicity"]
+        var medications: [String] = []
+        var seenCanonical: Set<String> = []
+        for raw in conditions {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let lower = trimmed.lowercased()
+            for suffix in suffixes where lower.hasSuffix(suffix) {
+                let candidate = String(trimmed.dropLast(suffix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let normalized = candidate.lowercased()
+                let canonical = medicationAliases[normalized] ?? normalized
+                if knownPharmacogenomicMedications.contains(canonical),
+                   seenCanonical.insert(canonical).inserted {
+                    medications.append(medicationAliases[normalized] != nil ? canonical : candidate)
+                }
+                break
+            }
+        }
+        return formatDisjunctiveList(medications) ?? "a new medication"
+    }
+
+    private static func formatDisjunctiveList(_ items: [String]) -> String? {
+        switch items.count {
+        case 0: nil
+        case 1: items[0]
+        case 2: "\(items[0]) or \(items[1])"
+        default: "\(items.dropLast().joined(separator: ", ")), or \(items[items.count - 1])"
+        }
+    }
+
+    private static let medicationAliases: [String: String] = [
+        "5-fluorouracil": "fluorouracil",
+        "5-fu": "fluorouracil",
+        "6-mercaptopurine": "mercaptopurine",
+        "6-mp": "mercaptopurine",
+        "6-thioguanine": "thioguanine",
+        "6-tg": "thioguanine"
+    ]
+
+    private static let knownPharmacogenomicMedications: Set<String> = [
+        "abacavir", "acenocoumarol", "allopurinol", "amitriptyline", "aripiprazole",
+        "atazanavir", "atomoxetine", "atorvastatin", "azathioprine",
+        "capecitabine", "carbamazepine", "celecoxib", "cisplatin", "citalopram",
+        "clomipramine", "clopidogrel", "codeine",
+        "dapsone", "daunorubicin", "desflurane", "doxepin", "doxorubicin",
+        "efavirenz", "eliglustat", "enflurane", "escitalopram",
+        "fluorouracil", "fluoxetine", "flurbiprofen", "fluvastatin", "fluvoxamine",
+        "haloperidol", "halothane", "hydralazine", "hydrocodone",
+        "ibuprofen", "imipramine", "irinotecan", "isoflurane", "isoniazid", "ivacaftor",
+        "lansoprazole", "lovastatin",
+        "meloxicam", "mercaptopurine", "methotrexate", "metoprolol", "morphine",
+        "nortriptyline",
+        "omeprazole", "ondansetron", "oxcarbazepine", "oxycodone",
+        "pantoprazole", "paroxetine", "phenprocoumon", "phenytoin", "pimozide",
+        "piroxicam", "prasugrel", "pravastatin", "primaquine", "propranolol",
+        "rasburicase", "risperidone", "rosuvastatin",
+        "sertraline", "sevoflurane", "simvastatin", "siponimod", "succinylcholine",
+        "tacrolimus", "tafenoquine", "tamoxifen", "thioguanine", "ticagrelor",
+        "tramadol", "trimipramine",
+        "venlafaxine", "voriconazole", "vortioxetine",
+        "warfarin",
+        "zuclopenthixol"
+    ]
 }
 
 enum GenomeActionKind: String, Sendable, Codable {

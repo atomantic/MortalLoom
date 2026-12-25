@@ -169,7 +169,7 @@ enum GenomeReport {
         var blocks: [ReportBlock] = []
         for finding in priorities {
             for action in GenomePriorityEngine.actions(for: finding.source, bucketed: buckets) {
-                guard let point = action.doctorTalkingPoint?
+                guard let point = action.resolvedTalkingPoint(for: finding.source)?
                     .trimmingCharacters(in: .whitespacesAndNewlines),
                       !point.isEmpty, !seen.contains(point) else { continue }
                 seen.insert(point)
