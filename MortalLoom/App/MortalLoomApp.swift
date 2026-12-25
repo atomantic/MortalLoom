@@ -386,7 +386,7 @@ struct ContentView: View {
         }
         .onOpenURL { url in
             guard let route = DeepLinkRouter.parse(url) else {
-                appLogger.warning("🔗 unrecognised URL: \(url.absoluteString, privacy: .public)")
+                appLogger.warning("🔗 unrecognised URL: \(url.absoluteString, privacy: .private)")
                 return
             }
             selectedPage = route.targetPage
