@@ -1,90 +1,15 @@
 import WidgetKit
 import SwiftUI
 
-// MARK: - Snapshot Model (must match WidgetBridge.Snapshot in main app)
-
-struct WidgetGoal: Codable, Sendable {
-    let title: String
-    let targetDate: Date?
-    let progressPercent: Double
-    let isOverdue: Bool
-    let needsCheckIn: Bool
-    let category: String?
-}
-
-struct WidgetSnapshot: Codable, Sendable {
-    let goals: [WidgetGoal]
-    let activeCount: Int
-    let overdueCount: Int
-    let needsCheckInCount: Int
-    let healthScore: Double
-    let updatedAt: Date
-    let apexTitle: String?
-    let alignmentScore: Double?
-    let todaysPrompt: String?
-    let apexGoalId: UUID?
-
-    // Back-compat decoder: older snapshot files (written by pre-alignment
-    // builds) don't have the new fields. Default them to nil.
-    private enum CodingKeys: String, CodingKey {
-        case goals, activeCount, overdueCount, needsCheckInCount, healthScore, updatedAt
-        case apexTitle, alignmentScore, todaysPrompt, apexGoalId
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        goals = try c.decode([WidgetGoal].self, forKey: .goals)
-        activeCount = try c.decode(Int.self, forKey: .activeCount)
-        overdueCount = try c.decode(Int.self, forKey: .overdueCount)
-        needsCheckInCount = try c.decode(Int.self, forKey: .needsCheckInCount)
-        healthScore = try c.decode(Double.self, forKey: .healthScore)
-        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
-        apexTitle = try c.decodeIfPresent(String.self, forKey: .apexTitle)
-        alignmentScore = try c.decodeIfPresent(Double.self, forKey: .alignmentScore)
-        todaysPrompt = try c.decodeIfPresent(String.self, forKey: .todaysPrompt)
-        apexGoalId = try c.decodeIfPresent(UUID.self, forKey: .apexGoalId)
-    }
-
-    // Explicit init so the placeholder can construct one.
-    init(
-        goals: [WidgetGoal],
-        activeCount: Int,
-        overdueCount: Int,
-        needsCheckInCount: Int,
-        healthScore: Double,
-        updatedAt: Date,
-        apexTitle: String? = nil,
-        alignmentScore: Double? = nil,
-        todaysPrompt: String? = nil,
-        apexGoalId: UUID? = nil
-    ) {
-        self.goals = goals
-        self.activeCount = activeCount
-        self.overdueCount = overdueCount
-        self.needsCheckInCount = needsCheckInCount
-        self.healthScore = healthScore
-        self.updatedAt = updatedAt
-        self.apexTitle = apexTitle
-        self.alignmentScore = alignmentScore
-        self.todaysPrompt = todaysPrompt
-        self.apexGoalId = apexGoalId
-    }
-}
-
 // MARK: - Data Loading
 
 enum WidgetDataLoader: Sendable {
-    static let appGroupID = "group.net.shadowpuppet.MeatSpaceTracker"
-
     static func load() -> WidgetSnapshot? {
-        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
-                .appendingPathComponent("widget-snapshot.json"),
+        guard let url = WidgetSnapshotStore.fileURL(),
               let raw = try? Data(contentsOf: url) else {
             return nil
         }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(WidgetSnapshot.self, from: raw)
+        return try? WidgetSnapshotStore.makeDecoder().decode(WidgetSnapshot.self, from: raw)
     }
 }
 
