@@ -292,4 +292,48 @@ final class AppDataMergeTests: XCTestCase {
             XCTAssertTrue($0 is SharedStoreDocument.Conflict)
         }
     }
+
+    func testOverlayRejectsConflictingUnknownExtensionOnDuplicateHealthMetricRows() throws {
+        let id1 = UUID()
+        let id2 = UUID()
+        var before = AppData.empty
+        before.healthMetrics = [HealthMetricEntry(id: id1, date: "2026-04-01", hrv: 60, steps: 6500)]
+        var after = before
+        after.healthMetrics.append(HealthMetricEntry(date: "2026-04-02", steps: 8000))
+
+        let conflictingRaw = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSNote":"first"},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","steps":6500,"hrv":60,"portOSNote":"second"}
+          ]
+        }
+        """.utf8)
+        XCTAssertThrowsError(try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: conflictingRaw
+        )) {
+            XCTAssertTrue($0 is SharedStoreDocument.Conflict)
+        }
+
+        let matchingRaw = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id1.uuidString)","date":"2026-04-01","steps":5000,"portOSNote":"same"},
+            {"id":"\(id2.uuidString)","date":"2026-04-01","steps":6500,"hrv":60,"portOSNote":"same"}
+          ]
+        }
+        """.utf8)
+        let merged = try SharedStoreDocument.applyingNativeChange(
+            from: SharedStoreDocument.encoded(before),
+            to: SharedStoreDocument.encoded(after),
+            over: matchingRaw
+        )
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let metrics = try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
+        let row = try XCTUnwrap(metrics.first { ($0["date"] as? String) == "2026-04-01" })
+        XCTAssertEqual(row["steps"] as? Double, 6500)
+        XCTAssertEqual(row["portOSNote"] as? String, "same")
+    }
 }

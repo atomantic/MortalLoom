@@ -183,21 +183,31 @@ enum SharedStoreDocument: Codable, Equatable {
     }
 
     /// Fold duplicate legacy `healthMetrics` rows left-to-right by `"date"`,
-    /// mirroring `HealthMetricEntry.deduplicatedByDate(_:)` while preserving
-    /// unknown extension fields on every merged row.
-    private static func foldedHealthMetrics(_ rows: [Self]) -> (order: [String], rows: [String: Self])? {
+    /// mirroring `HealthMetricEntry.deduplicatedByDate(_:)` for known native
+    /// fields while preserving unknown extension fields losslessly (rejecting
+    /// incompatible values for the same unknown field).
+    private static func foldedHealthMetrics(
+        _ rows: [Self],
+        nativeRows: [String: Self]
+    ) -> (order: [String], rows: [String: Self])? {
         var order: [String] = []
         var index: [String: Self] = [:]
         for row in rows {
             guard let fields = row.fields, let date = fields["date"]?.string else { return nil }
             if var existing = index[date]?.fields {
+                let nativeFields = nativeRows[date]?.fields ?? [:]
                 for (field, value) in fields {
                     if field == "id", let existingID = existing["id"], existingID != .null {
                         continue
                     }
-                    if value != .null || existing[field] == nil {
-                        existing[field] = value
+                    guard value != .null else {
+                        if existing[field] == nil { existing[field] = .null }
+                        continue
                     }
+                    if let prior = existing[field], prior != .null, prior != value, nativeFields[field] == nil {
+                        return nil
+                    }
+                    existing[field] = value
                 }
                 index[date] = .object(existing)
             } else {
@@ -223,7 +233,7 @@ enum SharedStoreDocument: Codable, Equatable {
             // Don't normalize away ambiguous loaded identities on a save,
             // except legacy duplicate-date healthMetrics which AppData already
             // deduplicates on load.
-            let ri = indexed(raw, by: key) ?? (key == "healthMetrics" ? foldedHealthMetrics(raw) : nil)
+            let ri = indexed(raw, by: key) ?? (key == "healthMetrics" ? foldedHealthMetrics(raw, nativeRows: bi.rows) : nil)
             guard let ri else { throw Conflict() }
             // Retain extensions on matching rows but don't resurrect deleted
             // rows. New native rows use the typed encoder's representation.
