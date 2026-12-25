@@ -9,6 +9,47 @@ struct PDFExport: Identifiable {
     let filename: String
 }
 
+/// Stages exported PDFs in a dedicated `pdf-exports/` subdirectory of the temp
+/// directory so the share sheet can read them, and so stale copies left behind
+/// by an interrupted share session can be purged without touching anything else.
+/// Every entry point takes a `directory` so tests can use a private location.
+enum PDFExportStaging {
+    static let directoryName = "pdf-exports"
+    static let fallbackFilename = "MortalLoomExport.pdf"
+    /// Complete protection, relaxed only while the file is already open (an
+    /// in-flight AirPrint/share transfer may still be reading it after lock).
+    static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUnlessOpen]
+
+    static var defaultDirectory: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(directoryName, isDirectory: true)
+    }
+
+    /// Reduces an arbitrary suggested name to a single path component. Anything
+    /// that would resolve to the directory itself or its parent (`""`, `"/"`,
+    /// `".."`, `"."`) falls back to a fixed name, so the write stays inside the
+    /// staging directory.
+    static func safeFilename(_ raw: String) -> String {
+        let base = URL(fileURLWithPath: raw).lastPathComponent.replacingOccurrences(of: "\0", with: "")
+        guard !base.isEmpty, base != ".", base != "..", base != "/" else { return fallbackFilename }
+        return base
+    }
+
+    /// Removes the whole staging directory. It only ever contains PDFs written
+    /// by this type, so nothing outside `pdf-exports/` is affected.
+    static func purgeStale(in directory: URL = defaultDirectory) {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Purges stale exports, then writes `data` under a sanitized name. Returns
+    /// the staged URL, or nil if the write failed.
+    static func stage(_ data: Data, filename: String, in directory: URL = defaultDirectory) -> URL? {
+        purgeStale(in: directory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(safeFilename(filename))
+        return (try? data.write(to: url, options: writeOptions)) != nil ? url : nil
+    }
+}
+
 /// A `FileDocument` wrapping raw PDF bytes for the macOS file exporter. Mirrors
 /// the JSON/markdown document wrappers used elsewhere in the app.
 struct PDFFileDocument: FileDocument {
@@ -59,15 +100,14 @@ private struct PDFActivityView: UIViewControllerRepresentable {
     let export: PDFExport
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(export.filename)
-        let wroteTemp = (try? export.data.write(to: url, options: .atomic)) != nil
+        let staged = PDFExportStaging.stage(export.data, filename: export.filename)
         // Share the temp file URL (gives a filename + the Print/AirPrint path);
         // on the rare write failure, fall back to sharing the raw data.
         let controller = UIActivityViewController(
-            activityItems: [wroteTemp ? url : export.data],
+            activityItems: [staged ?? export.data],
             applicationActivities: nil
         )
-        if wroteTemp {
+        if let url = staged {
             // Reclaim the temp file once the share/print sheet finishes.
             controller.completionWithItemsHandler = { _, _, _, _ in
                 try? FileManager.default.removeItem(at: url)

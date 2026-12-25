@@ -77,6 +77,10 @@ struct MortalLoomApp: App {
         // Set the notification delegate before any scene mounts so a tap that
         // cold-launches the app still routes through its embedded deep link.
         UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
+        #if os(iOS)
+        // Drop PDFs orphaned by a share sheet that was interrupted by a crash or kill.
+        PDFExportStaging.purgeStale()
+        #endif
     }
 
     var body: some Scene {
