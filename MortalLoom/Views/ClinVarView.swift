@@ -38,25 +38,27 @@ struct ClinVarView: View {
                     Spacer()
                 }
 
-                if vm.clinvarStatus.synced && !vm.isSyncingClinVar {
+                if (vm.clinvarStatus.synced || vm.clinvarDeleteFailed) && !vm.isSyncingClinVar {
                     HStack(spacing: 12) {
-                        Button(action: { vm.syncClinVar() }) {
-                            Label("Update", systemImage: "arrow.clockwise")
-                                .font(.caption)
-                                .fontWeight(.medium)
-                                .foregroundColor(.accentColor)
+                        if vm.clinvarStatus.synced {
+                            Button(action: { vm.syncClinVar() }) {
+                                Label("Update", systemImage: "arrow.clockwise")
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                                    .foregroundColor(.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Update ClinVar database")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Update ClinVar database")
 
                         Button(role: .destructive, action: { showDeleteConfirmation = true }) {
-                            Label("Remove", systemImage: "trash")
+                            Label(vm.clinvarDeleteFailed && !vm.clinvarStatus.synced ? "Retry Remove" : "Remove", systemImage: "trash")
                                 .font(.caption)
                                 .fontWeight(.medium)
                                 .foregroundColor(.danger)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Remove ClinVar database")
+                        .accessibilityLabel(vm.clinvarDeleteFailed && !vm.clinvarStatus.synced ? "Retry removing ClinVar database" : "Remove ClinVar database")
 
                         Spacer()
                     }

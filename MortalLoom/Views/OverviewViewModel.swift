@@ -364,10 +364,13 @@ final class OverviewViewModel {
         let needsClinVarScan = lastClinVarSyncedAt != currentClinVarSyncedAt
         guard needsFullScan || needsClinVarScan else { return }
 
-        // Drop superseded ClinVar hits immediately when the index version changes
-        // so stale recommendations don't linger if the genome file is unreadable.
+        // Drop superseded ClinVar hits and invalidate the cached ClinVar version
+        // immediately when the index version changes so stale recommendations
+        // don't linger if the genome file is unreadable, and reverting to the
+        // previous version still triggers a fresh scan.
         if needsClinVarScan && !cachedClinVarHits.isEmpty {
             cachedClinVarHits = []
+            lastClinVarSyncedAt = nil
             recomputeGenomeRecommendations()
         }
 

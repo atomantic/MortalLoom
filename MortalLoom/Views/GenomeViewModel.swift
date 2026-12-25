@@ -64,6 +64,7 @@ final class GenomeViewModel {
     private(set) var isSyncingClinVar = false
     private(set) var clinvarProgress: String = ""
     var clinvarError: String?
+    var clinvarDeleteFailed = false
     var minimumStars: Int = 4
     var themeDisplayLimits: [ClinVarTheme: Int] = [:]
     var expandedThemes: Set<ClinVarTheme> = []
@@ -669,6 +670,7 @@ final class GenomeViewModel {
         guard !isSyncingClinVar else { return }
         isSyncingClinVar = true
         clinvarError = nil
+        clinvarDeleteFailed = false
         clinvarProgress = ""
 
         Task {
@@ -703,6 +705,7 @@ final class GenomeViewModel {
         if removed && !actualStatus.synced {
             clinvarHits = []
             clinvarError = nil
+            clinvarDeleteFailed = false
             themeDisplayLimits = [:]
             expandedThemes = []
             if case .clinvar = selectedFinding {
@@ -710,6 +713,7 @@ final class GenomeViewModel {
             }
             recomputePriorities()
         } else {
+            clinvarDeleteFailed = true
             clinvarError = "Couldn’t remove all ClinVar files. Please try again."
             if !actualStatus.synced {
                 clinvarHits = []

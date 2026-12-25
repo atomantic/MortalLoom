@@ -136,11 +136,13 @@ final class GenomeReportTests: XCTestCase {
             .compactMap { $0.resolvedTalkingPoint(for: source) }
 
         XCTAssertTrue(points.contains {
-            $0.contains("Before prescribing clopidogrel,")
-                && !$0.contains("Clopidogrel")
-                && !$0.contains("non-celiac gluten")
-                && !$0.contains("Acute coronary syndrome")
+            $0.contains("Before prescribing clopidogrel,") && !$0.contains("Clopidogrel")
         })
+        for point in points {
+            XCTAssertFalse(point.contains("non-celiac gluten"))
+            XCTAssertFalse(point.contains("Acute coronary syndrome"))
+            XCTAssertFalse(point.contains("not provided"))
+        }
     }
 
     func testResolvedTalkingPointResolvesAliasesAndFormatsMultipleMedications() {

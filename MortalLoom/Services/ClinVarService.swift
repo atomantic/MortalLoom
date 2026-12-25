@@ -411,9 +411,9 @@ enum ClinVarService {
             urls.append(cloud.appendingPathComponent(metaFileName))
         }
         var succeeded = true
-        for url in urls where fm.fileExists(atPath: url.path) {
+        for url in urls {
             do {
-                try fm.removeItem(at: url)
+                try fm.removeItemIfPresent(at: url)
             } catch {
                 logger.error("🧬 Failed to remove ClinVar file \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .private)")
                 succeeded = false
