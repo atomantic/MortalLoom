@@ -5,7 +5,10 @@ import CoreLocation
 // public Air Quality API (no account, no API key, no tracking cookies). The
 // request includes only a rounded coordinate (0.01° precision ≈ 1 km) and
 // returns a US AQI value that is mapped to MortalLoom's AirQualityLevel bucket.
-// The rounded coordinate is never persisted locally after the call returns.
+// The request runs on a dedicated ephemeral session with no URL cache and no
+// cookie storage, so neither the coordinate-bearing URL nor any Set-Cookie
+// header is written to disk. The rounded coordinate is never persisted locally
+// after the call returns.
 
 enum AirQualityService {
 
@@ -15,16 +18,34 @@ enum AirQualityService {
     /// correct local AQI reading.
     private static let coordinateRoundingPrecision: Double = 100 // => 1 / 0.01
 
+    /// The EPA US AQI scale tops out at 500. Values outside this range are
+    /// treated as malformed remote data rather than converted.
+    private static let validAQIRange: ClosedRange<Double> = 0...500
+
     struct Reading: Sendable, Equatable {
         let usAQI: Int
         let pm25: Double
         let level: AirQualityLevel
     }
 
+    /// Session used for the AQI request. Ephemeral, with caching and cookies
+    /// disabled, so the rounded coordinate in the request URL is not persisted.
+    static func makePrivateSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: configuration)
+    }
+
+    private static let privateSession = makePrivateSession()
+
     /// Fetch a single AQI reading for the given coordinate.
     /// Returns nil on any network error, malformed response, or timeout —
     /// callers should gracefully fall back to manual selection.
-    static func fetch(coordinate: CLLocationCoordinate2D) async -> Reading? {
+    static func fetch(coordinate: CLLocationCoordinate2D, session: URLSession = privateSession) async -> Reading? {
         let lat = (coordinate.latitude * coordinateRoundingPrecision).rounded() / coordinateRoundingPrecision
         let lon = (coordinate.longitude * coordinateRoundingPrecision).rounded() / coordinateRoundingPrecision
 
@@ -40,27 +61,32 @@ enum AirQualityService {
         request.timeoutInterval = 8
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse,
               http.statusCode == 200 else { return nil }
 
-        struct Response: Decodable {
-            struct Current: Decodable {
-                let us_aqi: Double?
-                let pm2_5: Double?
-            }
-            let current: Current?
-        }
+        return decodeReading(from: data)
+    }
 
+    /// Decode and validate an Open-Meteo air-quality payload. Returns nil when
+    /// `us_aqi` is missing, non-finite, or outside the EPA scale, so the
+    /// Double-to-Int conversion can never trap on remote data.
+    static func decodeReading(from data: Data) -> Reading? {
         guard let parsed = try? JSONDecoder().decode(Response.self, from: data),
               let current = parsed.current,
-              let aqi = current.us_aqi else { return nil }
+              let aqi = current.us_aqi,
+              aqi.isFinite,
+              validAQIRange.contains(aqi) else { return nil }
 
-        return Reading(
-            usAQI: Int(aqi),
-            pm25: current.pm2_5 ?? 0,
-            level: level(forUSAQI: Int(aqi))
-        )
+        let usAQI = Int(aqi.rounded())
+        let pm25: Double
+        if let raw = current.pm2_5, raw.isFinite, raw >= 0 {
+            pm25 = raw
+        } else {
+            pm25 = 0
+        }
+
+        return Reading(usAQI: usAQI, pm25: pm25, level: level(forUSAQI: usAQI))
     }
 
     /// Map a US EPA AQI value to MortalLoom's AirQualityLevel bucket.
@@ -76,5 +102,13 @@ enum AirQualityService {
         case 101...200: return .unhealthy
         default:       return .hazardous
         }
+    }
+
+    private struct Response: Decodable {
+        struct Current: Decodable {
+            let us_aqi: Double?
+            let pm2_5: Double?
+        }
+        let current: Current?
     }
 }

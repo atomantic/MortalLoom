@@ -17,6 +17,7 @@
 		074F2310D31D7D43C8D8F2DA /* FunctionalAgeEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A958F184A59416E6D2C6C478 /* FunctionalAgeEngineTests.swift */; };
 		0828A3F7576705197A9BE2B8 /* DeathClockEngineMortalityMathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F60EF4D97E9758161DB0627 /* DeathClockEngineMortalityMathTests.swift */; };
 		082BE98CD23921F4AE51F134 /* SleepEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4866C551187394E53C4FA23A /* SleepEngine.swift */; };
+		0892F3BBE259C4B6EA2F4171 /* AirQualityServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9416592BC214B98D5A6ACA /* AirQualityServiceTests.swift */; };
 		0A491EA766254514F8C2D373 /* CuratedMarkers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69B73CEA0F3655CDD11A007C /* CuratedMarkers.swift */; };
 		0A4B66907EB40284D5CBECD4 /* Products.storekit in Resources */ = {isa = PBXBuildFile; fileRef = 223CD2E2AB78B4665CCC4255 /* Products.storekit */; };
 		0AE06067E0CA1F3B14B3AD30 /* GenomeSeverityColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E42AF1A7595E94B79859A0 /* GenomeSeverityColors.swift */; };
@@ -139,6 +140,7 @@
 		6A67D5676C3084DDC09ED308 /* GenomeScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A953CF0633A4E3BA09593D5E /* GenomeScanView.swift */; };
 		6B4C00F0E0B21BEDAE6656D2 /* GenomeVisit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 867DC664E8C2F244D4AF5195 /* GenomeVisit.swift */; };
 		6B55E49F18136F5F6D016FAC /* AppearanceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 765271B94F125643F18F3646 /* AppearanceManager.swift */; };
+		6B898A6F38A4371D07A2BDC1 /* AirQualityServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9416592BC214B98D5A6ACA /* AirQualityServiceTests.swift */; };
 		6B8B783AAD61B073B9042045 /* StagnationSeverityColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F71ACAAACD81AA160F874BC /* StagnationSeverityColors.swift */; };
 		6BF9BE408C71949F1E582340 /* HealthProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FCF31AF121B47E7C7DF22B1 /* HealthProfile.swift */; };
 		6CEB3FF79006A46E3F409A5C /* HabitStreakCalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09E617ECE4D1EFB88F2EEC34 /* HabitStreakCalendarView.swift */; };
@@ -521,6 +523,7 @@
 		BAA10C00C827D34156F99647 /* ReviewHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewHistory.swift; sourceTree = "<group>"; };
 		BC45951559904ACA4287CC6C /* ReviewHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewHistoryTests.swift; sourceTree = "<group>"; };
 		BC7FF09623E4F8E66F45E59F /* PaywallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallView.swift; sourceTree = "<group>"; };
+		BD9416592BC214B98D5A6ACA /* AirQualityServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirQualityServiceTests.swift; sourceTree = "<group>"; };
 		BEB68C77C3325AF758E23E9D /* MortalLoomTests_iOS.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MortalLoomTests_iOS.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		BEDEBF77B9539CDD83293A44 /* HealthKitSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitSync.swift; sourceTree = "<group>"; };
 		C204F5FE0B519C1DEDB7AF47 /* SubstanceEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubstanceEngine.swift; sourceTree = "<group>"; };
@@ -710,6 +713,7 @@
 		A6EFBCD1490A7CAFF8E0FDA4 /* MortalLoomTests */ = {
 			isa = PBXGroup;
 			children = (
+				BD9416592BC214B98D5A6ACA /* AirQualityServiceTests.swift */,
 				859D4E25FD093A28421D8FC3 /* AppDataMergeTests.swift */,
 				28486DC9B3D8C77B45838667 /* BloodReportPDFTests.swift */,
 				71F3FCA56AD265801EE97643 /* CardioFitnessEngineTests.swift */,
@@ -1019,6 +1023,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0892F3BBE259C4B6EA2F4171 /* AirQualityServiceTests.swift in Sources */,
 				A1FBD8F4C173AA81799B2489 /* AppDataMergeTests.swift in Sources */,
 				E70CE45F1301808B378077EC /* BloodReportPDFTests.swift in Sources */,
 				19289FFA2C96047B0983D646 /* CardioFitnessEngineTests.swift in Sources */,
@@ -1060,6 +1065,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6B898A6F38A4371D07A2BDC1 /* AirQualityServiceTests.swift in Sources */,
 				B9F53FBE8CD41370F1F66ACD /* AppDataMergeTests.swift in Sources */,
 				2B1D0EB00F831476D3F59807 /* BloodReportPDFTests.swift in Sources */,
 				5A5205FAA6BF6145DC427E3B /* CardioFitnessEngineTests.swift in Sources */,
