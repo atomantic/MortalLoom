@@ -143,6 +143,46 @@ final class GenomeReportTests: XCTestCase {
         })
     }
 
+    func testResolvedTalkingPointResolvesAliasesAndFormatsMultipleMedications() {
+        let aliasHit = ClinVarHit(
+            rsid: "rs3918290",
+            genotype: "C/T",
+            entry: ClinVarEntry(
+                gene: "DPYD",
+                severity: "drug_response",
+                conditions: ["5-fluorouracil response", "fluorouracil toxicity"],
+                reviewStars: 3,
+                significance: "",
+                submissions: 1
+            )
+        )
+        let aliasSource = PriorityFindingSource.clinvar(aliasHit)
+        let aliasPoints = GenomePriorityEngine.actions(for: aliasSource)
+            .compactMap { $0.resolvedTalkingPoint(for: aliasSource) }
+        XCTAssertTrue(aliasPoints.contains {
+            $0.contains("in DPYD.") && $0.contains("Before prescribing fluorouracil,")
+        })
+
+        let multiHit = ClinVarHit(
+            rsid: "rs4244285",
+            genotype: "A/A",
+            entry: ClinVarEntry(
+                gene: "CYP2C19",
+                severity: "drug_response",
+                conditions: ["clopidogrel response", "omeprazole response"],
+                reviewStars: 3,
+                significance: "",
+                submissions: 1
+            )
+        )
+        let multiSource = PriorityFindingSource.clinvar(multiHit)
+        let multiPoints = GenomePriorityEngine.actions(for: multiSource)
+            .compactMap { $0.resolvedTalkingPoint(for: multiSource) }
+        XCTAssertTrue(multiPoints.contains {
+            $0.contains("Before prescribing clopidogrel or omeprazole,")
+        })
+    }
+
     func testResolvedTalkingPointFallsBackWhenGeneAndConditionMissing() {
         let hit = ClinVarHit(
             rsid: "rs9999999",

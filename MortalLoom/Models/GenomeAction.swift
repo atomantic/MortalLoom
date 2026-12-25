@@ -68,13 +68,13 @@ struct GenomeAction: Sendable, Identifiable {
     }
 
     /// Extract confirmed medication names from ClinVar drug-response condition
-    /// labels (e.g. `"clopidogrel response"` -> `"clopidogrel"`), ignoring
-    /// non-medication conditions and deduplicating case-insensitively while
-    /// preserving first-seen display casing. Falls back to `"a new medication"`.
+    /// labels (e.g. `"clopidogrel response"` -> `"clopidogrel"`), resolving known
+    /// aliases before case-insensitive deduplication and formatting multiple
+    /// medications as a disjunctive list. Falls back to `"a new medication"`.
     private static func resolvedMedication(from conditions: [String]) -> String {
         let suffixes = [" response", " sensitivity", " hypersensitivity", " toxicity"]
         var medications: [String] = []
-        var seenLowercased: Set<String> = []
+        var seenCanonical: Set<String> = []
         for raw in conditions {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
@@ -83,15 +83,34 @@ struct GenomeAction: Sendable, Identifiable {
                 let candidate = String(trimmed.dropLast(suffix.count))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let normalized = candidate.lowercased()
-                if knownPharmacogenomicMedications.contains(normalized),
-                   seenLowercased.insert(normalized).inserted {
-                    medications.append(candidate)
+                let canonical = medicationAliases[normalized] ?? normalized
+                if knownPharmacogenomicMedications.contains(canonical),
+                   seenCanonical.insert(canonical).inserted {
+                    medications.append(medicationAliases[normalized] != nil ? canonical : candidate)
                 }
                 break
             }
         }
-        return medications.isEmpty ? "a new medication" : medications.joined(separator: ", ")
+        return formatDisjunctiveList(medications) ?? "a new medication"
     }
+
+    private static func formatDisjunctiveList(_ items: [String]) -> String? {
+        switch items.count {
+        case 0: nil
+        case 1: items[0]
+        case 2: "\(items[0]) or \(items[1])"
+        default: "\(items.dropLast().joined(separator: ", ")), or \(items[items.count - 1])"
+        }
+    }
+
+    private static let medicationAliases: [String: String] = [
+        "5-fluorouracil": "fluorouracil",
+        "5-fu": "fluorouracil",
+        "6-mercaptopurine": "mercaptopurine",
+        "6-mp": "mercaptopurine",
+        "6-thioguanine": "thioguanine",
+        "6-tg": "thioguanine"
+    ]
 
     private static let knownPharmacogenomicMedications: Set<String> = [
         "abacavir", "acenocoumarol", "allopurinol", "amitriptyline", "aripiprazole",
