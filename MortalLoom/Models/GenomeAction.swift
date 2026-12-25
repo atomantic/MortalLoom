@@ -41,6 +41,35 @@ struct GenomeAction: Sendable, Identifiable {
             return true
         }
     }
+
+    /// Returns `doctorTalkingPoint` with `[gene]` and `[medication]` placeholders
+    /// interpolated from `finding` (falling back to rsid and `"a new medication"`
+    /// when metadata is missing).
+    func resolvedTalkingPoint(for finding: PriorityFindingSource) -> String? {
+        guard let template = doctorTalkingPoint else { return nil }
+        let gene: String
+        let medication: String
+        switch finding {
+        case .clinvar(let hit):
+            let trimmedGene = hit.entry.gene.trimmingCharacters(in: .whitespacesAndNewlines)
+            gene = trimmedGene.isEmpty ? hit.rsid : trimmedGene
+            let joinedConditions = hit.entry.conditions
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
+            medication = joinedConditions.isEmpty ? "a new medication" : joinedConditions
+        case .marker(let result):
+            let trimmedGene = result.marker.gene.trimmingCharacters(in: .whitespacesAndNewlines)
+            gene = trimmedGene.isEmpty ? result.marker.rsid : trimmedGene
+            medication = "a new medication"
+        case .apoe(let apoe):
+            gene = "APOE \(apoe.haplotype)"
+            medication = "a new medication"
+        }
+        return template
+            .replacingOccurrences(of: "[gene]", with: gene)
+            .replacingOccurrences(of: "[medication]", with: medication)
+    }
 }
 
 enum GenomeActionKind: String, Sendable, Codable {

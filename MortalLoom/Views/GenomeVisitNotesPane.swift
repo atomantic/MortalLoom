@@ -278,7 +278,7 @@ struct GenomeVisitNotesPane: View {
     }
 
     private var talkingPoint: String? {
-        actions.compactMap(\.doctorTalkingPoint).first
+        actions.compactMap { $0.resolvedTalkingPoint(for: finding) }.first
     }
 
     private var statusColor: Color { severityColor(for: finding) }

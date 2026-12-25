@@ -96,6 +96,82 @@ final class GenomeReportTests: XCTestCase {
         XCTAssertEqual(points.count, Set(points).count, "talking points should be deduped")
     }
 
+    func testResolvedTalkingPointInterpolatesDrugResponseGeneAndCondition() {
+        let hit = drugHit(rsid: "rs4244285", gene: "CYP2C19", condition: "clopidogrel response")
+        let source = PriorityFindingSource.clinvar(hit)
+        let actions = GenomePriorityEngine.actions(for: source)
+        let points = actions.compactMap { $0.resolvedTalkingPoint(for: source) }
+
+        XCTAssertFalse(points.isEmpty, "drug-response finding should match pharmacist talking point")
+        for point in points {
+            XCTAssertFalse(point.contains("[gene]"))
+            XCTAssertFalse(point.contains("[medication]"))
+        }
+        XCTAssertTrue(points.contains { $0.contains("CYP2C19") && $0.contains("clopidogrel response") })
+    }
+
+    func testResolvedTalkingPointFallsBackWhenGeneAndConditionMissing() {
+        let hit = ClinVarHit(
+            rsid: "rs9999999",
+            genotype: "G/G",
+            entry: ClinVarEntry(
+                gene: "",
+                severity: "drug_response",
+                conditions: [],
+                reviewStars: 2,
+                significance: "",
+                submissions: 1
+            )
+        )
+        let source = PriorityFindingSource.clinvar(hit)
+        let actions = GenomePriorityEngine.actions(for: source)
+        let points = actions.compactMap { $0.resolvedTalkingPoint(for: source) }
+
+        XCTAssertFalse(points.isEmpty)
+        for point in points {
+            XCTAssertFalse(point.contains("[gene]"))
+            XCTAssertFalse(point.contains("[medication]"))
+        }
+        XCTAssertTrue(points.contains { $0.contains("rs9999999") && $0.contains("a new medication") })
+    }
+
+    func testPrevisitPreservesDistinctDrugResponseTalkingPoints() {
+        let finding1 = PriorityFinding(
+            id: "rs4244285:clopidogrel response",
+            source: .clinvar(drugHit(rsid: "rs4244285", gene: "CYP2C19", condition: "clopidogrel response")),
+            score: 0.9,
+            topAction: nil,
+            actionCount: 0,
+            stateCounts: ActionStateCounts(pending: 0, inProgress: 0, discussed: 0, done: 0)
+        )
+        let finding2 = PriorityFinding(
+            id: "rs4149056:simvastatin response",
+            source: .clinvar(drugHit(rsid: "rs4149056", gene: "SLCO1B1", condition: "simvastatin response")),
+            score: 0.8,
+            topAction: nil,
+            actionCount: 0,
+            stateCounts: ActionStateCounts(pending: 0, inProgress: 0, discussed: 0, done: 0)
+        )
+        let content = GenomeReport.previsit(
+            priorities: [finding1, finding2],
+            clinvarHits: [],
+            date: date
+        )
+        let points = content.sections
+            .first { $0.title == "Questions for Your Doctor" }?
+            .blocks.compactMap { block -> String? in
+                if case let .talkingPoint(text) = block { return text } else { return nil }
+            } ?? []
+
+        XCTAssertEqual(points.count, 2)
+        XCTAssertTrue(points.contains { $0.contains("CYP2C19") && $0.contains("clopidogrel response") })
+        XCTAssertTrue(points.contains { $0.contains("SLCO1B1") && $0.contains("simvastatin response") })
+        for point in points {
+            XCTAssertFalse(point.contains("[gene]"))
+            XCTAssertFalse(point.contains("[medication]"))
+        }
+    }
+
     func testPrevisitDrugResponseListsHitAndGenotype() {
         let content = GenomeReport.previsit(priorities: [], clinvarHits: [drugHit()], date: date)
         let blocks = content.sections.first { $0.title == "Drug-Response Variants" }?.blocks ?? []
