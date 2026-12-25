@@ -175,10 +175,13 @@ final class OverviewViewModel {
     func load() async {
         let generation = NotificationService.shared.currentReconciliationGeneration
         let loaded = await DataStore.shared.getData()
-        apply(data: loaded)
+        apply(data: loaded, generation: generation)
     }
 
-    func apply(data loaded: AppData) {
+    func apply(
+        data loaded: AppData,
+        generation: UInt64 = NotificationService.shared.currentReconciliationGeneration
+    ) {
         data = loaded
         dataGeneration = generation
         sortedBloodTests = loaded.bloodTests.sorted(by: { $0.date > $1.date })
