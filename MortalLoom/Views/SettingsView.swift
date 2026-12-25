@@ -1013,7 +1013,7 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This permanently removes all automatic backups, recovery backups, and archived sync snapshots from this device. Your current data and active iCloud sync are not affected.")
+            Text("This permanently removes automatic backups, recovery backups, and archived sync snapshots from this device. Your current data and active iCloud sync baseline are retained.")
         }
     }
 
@@ -1127,8 +1127,8 @@ struct SettingsView: View {
         let success = await DataStore.shared.purgeLocalBackupsAndRecoveryHistory()
         restoreSuccess = success
         restoreMessage = success
-            ? "Deleted all local backups and recovery copies."
-            : "Couldn’t delete all local backups and recovery copies."
+            ? "Deleted automatic backups, recovery backups, and archived sync snapshots. Active sync baseline retained."
+            : "Couldn’t delete all automatic backups, recovery backups, and archived sync snapshots."
         await refreshBackups()
     }
 

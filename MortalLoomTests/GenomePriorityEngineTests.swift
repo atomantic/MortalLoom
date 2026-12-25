@@ -839,16 +839,16 @@ final class OverviewGenomePriorityTests: XCTestCase {
         )
 
         let data = makeBaseAppData(sex: .male, scannedAt: scannedAt)
-        // Seed curated-only cache with no ClinVar synced yet, and wait explicitly
-        // for the automatic probe kicked off by `apply(data:)` to finish.
-        vm.apply(data: data)
-        await coordinator.waitForAutoProbeFinished()
+        // Seed curated-only cache with no ClinVar synced BEFORE calling `apply(data:)`
+        // so the automatic nil-status probe sees a matching cache and cannot start a scan.
         vm.applyGenomeScan(
             summary: summary,
             clinvarHits: [],
             scannedAt: scannedAt,
             clinvarSyncedAt: nil
         )
+        vm.apply(data: data)
+        await coordinator.waitForAutoProbeFinished()
 
         // Probe 2 starts (simulating pre-sync status returning nil) and suspends.
         let staleProbeTask = Task { @MainActor in

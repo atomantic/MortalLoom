@@ -247,7 +247,7 @@ final class GenomeReportTests: XCTestCase {
         }
     }
 
-    func testPrevisitDeduplicatesDrugResponseTalkingPointsCaseInsensitively() {
+    func testPrevisitDeduplicatesDrugResponseTalkingPointsCaseInsensitively() throws {
         let finding1 = PriorityFinding(
             id: "rs4244285:clopidogrel response",
             source: .clinvar(drugHit(rsid: "rs4244285", gene: "CYP2C19", condition: "clopidogrel response")),
@@ -277,7 +277,8 @@ final class GenomeReportTests: XCTestCase {
             } ?? []
 
         XCTAssertEqual(points.count, 1)
-        XCTAssertTrue(points[0].contains("Before prescribing clopidogrel,"), "Should preserve the first talking point's display text")
+        let first = try XCTUnwrap(points.first)
+        XCTAssertTrue(first.contains("Before prescribing clopidogrel,"), "Should preserve the first talking point's display text")
     }
 
     func testPrevisitDrugResponseListsHitAndGenotype() {

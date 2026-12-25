@@ -442,12 +442,19 @@ actor DataStore {
             }
             if contents.isEmpty {
                 removePrunedItem(url, label: "empty recovery backup")
-            } else if contents.contains(where: { Self.syncRecoveryCopyLabel(for: $0) != nil }) {
+            } else if contents.contains(where: Self.isRestorableRecoveryBackupFile) {
                 usableFolders.append(url)
             }
         }
 
         pruneSortedEntries(usableFolders, keeping: maxBackups, label: "recovery backup")
+    }
+
+    private static func isRestorableRecoveryBackupFile(_ url: URL) -> Bool {
+        guard syncRecoveryCopyLabel(for: url) != nil,
+              let bytes = try? Data(contentsOf: url) else { return false }
+        return (try? SharedStoreDocument.parse(bytes)) != nil
+            && (try? JSONDecoder().decode(AppData.self, from: bytes)) != nil
     }
 
     private func pruneDirectory(_ directory: URL, keeping limit: Int, label: String) {

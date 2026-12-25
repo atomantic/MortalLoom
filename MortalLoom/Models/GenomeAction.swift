@@ -91,7 +91,10 @@ struct GenomeAction: Sendable, Identifiable {
                 break
             }
         }
-        return formatDisjunctiveList(medications) ?? "a new medication"
+        let orderedMedications = medications.sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+        return formatDisjunctiveList(orderedMedications) ?? "a new medication"
     }
 
     private static func formatDisjunctiveList(_ items: [String]) -> String? {
