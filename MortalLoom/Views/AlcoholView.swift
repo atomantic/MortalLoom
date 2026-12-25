@@ -10,11 +10,9 @@ struct AlcoholView: View {
     @State private var alcoholPresets: [AlcoholPreset] = []
     @State private var biologicalSex: BiologicalSex?
 
-    // Health metrics for correlation charts
-    @State private var healthMetrics: [HealthMetricEntry] = []
-    private var metricsByDate: [String: HealthMetricEntry] {
-        Dictionary(healthMetrics.map { ($0.date, $0) }, uniquingKeysWith: { _, latest in latest })
-    }
+    @State private var sleepPoints: [AlcoholSleepDataPoint] = []
+    @State private var breathingPoints: [CorrelationEngine.AlcoholBreathingDataPoint] = []
+    @State private var hrvCorrelationData: [(date: String, hrv: Double?, alcoholGrams: Double)] = []
 
     // Form
     @State private var alcoName = ""
@@ -81,7 +79,24 @@ struct AlcoholView: View {
         alcoholDrinks = data.alcoholDrinks
         alcoholPresets = data.alcoholPresets
         biologicalSex = data.profile.biologicalSex
-        healthMetrics = data.healthMetrics
+        sleepPoints = CorrelationEngine.alcoholSleepCorrelation(
+            drinks: data.alcoholDrinks,
+            healthMetrics: data.healthMetrics
+        )
+        breathingPoints = CorrelationEngine.alcoholBreathingCorrelation(
+            drinks: data.alcoholDrinks,
+            healthMetrics: data.healthMetrics
+        )
+
+        let metricsByDate = Dictionary(
+            data.healthMetrics.map { ($0.date, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let drinksByDate = Dictionary(grouping: data.alcoholDrinks.filter { $0.abv > 1.0 }, by: \.date)
+        hrvCorrelationData = last30DayStrings().map { day in
+            let grams = (drinksByDate[day] ?? []).reduce(0.0) { $0 + $1.gramsAlcohol }
+            return (day, metricsByDate[day]?.hrv, grams)
+        }
     }
 
     // MARK: Alcohol Stats
@@ -161,19 +176,9 @@ struct AlcoholView: View {
 
     @ViewBuilder
     private var alcoholHrvCorrelation: some View {
-        let days = last30DayStrings()
-        let drinksByDate = Dictionary(grouping: alcoholDrinks.filter { $0.abv > 1.0 }, by: \.date)
-
-        // Build correlation data
-        let correlationData: [(date: String, hrv: Double?, alcoholGrams: Double)] = days.map { day in
-            let metric = metricsByDate[day]
-            let grams = (drinksByDate[day] ?? []).reduce(0.0) { $0 + $1.gramsAlcohol }
-            return (day, metric?.hrv, grams)
-        }
-
         // Calculate summary stats
-        let drinkingDays = correlationData.filter { $0.alcoholGrams > 1 && $0.hrv != nil }
-        let soberDays = correlationData.filter { $0.alcoholGrams <= 1 && $0.hrv != nil }
+        let drinkingDays = hrvCorrelationData.filter { $0.alcoholGrams > 1 && $0.hrv != nil }
+        let soberDays = hrvCorrelationData.filter { $0.alcoholGrams <= 1 && $0.hrv != nil }
         let avgDrinking = drinkingDays.compactAverage(\.hrv) ?? 0
         let avgSober = soberDays.compactAverage(\.hrv) ?? 0
         let hasData = !drinkingDays.isEmpty && !soberDays.isEmpty
@@ -185,7 +190,7 @@ struct AlcoholView: View {
                     .foregroundColor(.textPrimary)
 
                 Chart {
-                    ForEach(correlationData, id: \.date) { item in
+                    ForEach(hrvCorrelationData, id: \.date) { item in
                         if item.alcoholGrams > 0 {
                             BarMark(
                                 x: .value("Date", item.date),
@@ -267,14 +272,9 @@ struct AlcoholView: View {
 
     @ViewBuilder
     private var alcoholSleepCorrelation: some View {
-        let dataPoints = CorrelationEngine.alcoholSleepCorrelation(
-            drinks: alcoholDrinks,
-            healthMetrics: healthMetrics
-        )
-
         // Split into drinking (>0.5 std drinks) vs sober days
-        let drinkingDays = dataPoints.filter { $0.standardDrinks > 0.5 }
-        let soberDays = dataPoints.filter { $0.standardDrinks <= 0.5 }
+        let drinkingDays = sleepPoints.filter { $0.standardDrinks > 0.5 }
+        let soberDays = sleepPoints.filter { $0.standardDrinks <= 0.5 }
 
         let avgDeepDrinking = drinkingDays.compactAverage(\.nextNightDeepPct)
         let avgDeepSober = soberDays.compactAverage(\.nextNightDeepPct)
@@ -293,7 +293,7 @@ struct AlcoholView: View {
                     .foregroundColor(.textPrimary)
 
                 // Last 60 data points max for readability
-                let chartData = dataPoints.suffix(60)
+                let chartData = sleepPoints.suffix(60)
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
@@ -414,13 +414,8 @@ struct AlcoholView: View {
 
     @ViewBuilder
     private var alcoholBreathingCorrelation: some View {
-        let dataPoints = CorrelationEngine.alcoholBreathingCorrelation(
-            drinks: alcoholDrinks,
-            healthMetrics: healthMetrics
-        )
-
-        let drinkingDays = dataPoints.filter { $0.standardDrinks > 0.5 }
-        let soberDays = dataPoints.filter { $0.standardDrinks <= 0.5 }
+        let drinkingDays = breathingPoints.filter { $0.standardDrinks > 0.5 }
+        let soberDays = breathingPoints.filter { $0.standardDrinks <= 0.5 }
 
         let avgDistDrinking = drinkingDays.compactAverage(\.nextNightDisturbances)
         let avgDistSober = soberDays.compactAverage(\.nextNightDisturbances)
@@ -434,7 +429,7 @@ struct AlcoholView: View {
                     .font(.headline)
                     .foregroundColor(.textPrimary)
 
-                let chartData = dataPoints.suffix(60)
+                let chartData = breathingPoints.suffix(60)
 
                 Chart {
                     ForEach(Array(chartData), id: \.date) { item in
