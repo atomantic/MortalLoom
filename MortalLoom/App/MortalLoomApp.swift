@@ -368,9 +368,6 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .dataStoreNeedsRecovery)) { _ in
             Task { await showSyncRecovery() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .cloudIdentityDidReset)) { _ in
-            Task { await NotificationService.shared.clearGoalAndDeliveredNotifications() }
-        }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
             guard waitingForCloud else { return }
             Task { await openDataStore() }

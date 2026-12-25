@@ -117,9 +117,11 @@ actor DataStore {
         isICloudReachable = nil
         didWarnICloudUnavailable = false
         clearWidgetSnapshot()
-        // Notify only after clearing the old account's cached container.
+        // Clear prior-account notifications before notifying observers so any
+        // subsequent reload for the new identity reconciles after cleanup.
         if fixtureURLs == nil {
             Task { @MainActor in
+                await NotificationService.shared.clearGoalAndDeliveredNotifications()
                 NotificationCenter.default.post(name: .cloudIdentityDidReset, object: nil)
             }
         }
