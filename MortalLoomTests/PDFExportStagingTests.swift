@@ -81,15 +81,42 @@ final class PDFExportStagingTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: kept.appendingPathComponent("Other.pdf").path))
     }
 
+    func testStageRemovesOldSessionAndKeepsRecentOne() throws {
+        let old = try XCTUnwrap(PDFExportStaging.stage(payload, filename: "old.pdf", in: directory))
+        let oldSession = old.deletingLastPathComponent()
+        let twoHoursAgo = Date().addingTimeInterval(-7200)
+        try FileManager.default.setAttributes([.modificationDate: twoHoursAgo], ofItemAtPath: oldSession.path)
+        let recent = try XCTUnwrap(PDFExportStaging.stage(payload, filename: "recent.pdf", in: directory))
+
+        // The second stage runs the age purge: the two-hour-old session goes,
+        // the session written moments ago stays.
+        _ = try XCTUnwrap(PDFExportStaging.stage(payload, filename: "third.pdf", in: directory))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldSession.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recent.path))
+    }
+
+    func testPurgeOldSessionsHonorsInjectedAge() throws {
+        let staged = try XCTUnwrap(PDFExportStaging.stage(payload, filename: "a.pdf", in: directory))
+        let session = staged.deletingLastPathComponent()
+        let future = Date().addingTimeInterval(7200)
+
+        PDFExportStaging.purgeOldSessions(in: directory, olderThan: 3600, now: future)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.path))
+    }
+
     func testPurgeStaleRemovesOnlyTheStagingDirectory() throws {
         let sibling = directory.deletingLastPathComponent()
             .appendingPathComponent("pdf-export-sibling-\(UUID().uuidString).txt")
         try Data("keep".utf8).write(to: sibling)
         defer { try? FileManager.default.removeItem(at: sibling) }
-        _ = PDFExportStaging.stage(payload, filename: "a.pdf", in: directory)
+        let staged = try XCTUnwrap(PDFExportStaging.stage(payload, filename: "a.pdf", in: directory))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
 
         PDFExportStaging.purgeStale(in: directory)
 
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: sibling.path))
     }
