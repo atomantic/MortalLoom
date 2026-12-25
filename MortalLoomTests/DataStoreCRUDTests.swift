@@ -240,16 +240,38 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertNil(BodyView.validateManualMeasurements(weightText: "175", bodyFatText: "abc"))
     }
 
-    func testManualBodyEntriesFilteringAndSort() {
+    func testManualBodyEntriesFilteringAndSort() async {
         let manualOlder = BodyEntry(date: "2026-01-01", weightLbs: 180)
         let manualNewer = BodyEntry(date: "2026-01-05", weightLbs: 178, bodyFatPct: 16.2)
-        var hkWeight = BodyEntry(date: "2026-01-06", weightLbs: 177)
-        hkWeight.weightFromHealthKit = true
-        var hkFat = BodyEntry(date: "2026-01-04", weightLbs: 179, bodyFatPct: 17.0)
-        hkFat.bodyFatFromHealthKit = true
+        var hkOnlyWeight = BodyEntry(date: "2026-01-06", weightLbs: 177)
+        hkOnlyWeight.weightFromHealthKit = true
+        var mixedEntry = BodyEntry(date: "2026-01-04", weightLbs: 179, bodyFatPct: 17.0)
+        mixedEntry.bodyFatFromHealthKit = true
 
-        let result = BodyView.manualBodyEntries(from: [manualOlder, hkWeight, hkFat, manualNewer])
-        XCTAssertEqual(result.map(\.id), [manualNewer.id, manualOlder.id])
+        let result = BodyView.manualBodyEntries(from: [manualOlder, hkOnlyWeight, mixedEntry, manualNewer])
+        XCTAssertEqual(result.map(\.id), [manualNewer.id, mixedEntry.id, manualOlder.id])
+        // Mixed entry summary shows only the manual measurement, not the HealthKit body fat.
+        XCTAssertEqual(BodyView.manualEntrySummary(mixedEntry), "179.0 lbs")
+        XCTAssertEqual(BodyView.manualEntrySummary(manualNewer), "178.0 lbs · 16.2% fat")
+
+        // Deleting a pure manual entry removes the row; deleting a mixed entry clears only manual fields.
+        await DataStore.shared.addBodyEntry(manualNewer)
+        await DataStore.shared.addBodyEntry(mixedEntry)
+
+        let removedPure = await BodyView.removeManualEntry(manualNewer)
+        XCTAssertTrue(removedPure)
+        let removedMixed = await BodyView.removeManualEntry(mixedEntry)
+        XCTAssertTrue(removedMixed)
+
+        let data = await DataStore.shared.getData()
+        XCTAssertEqual(data.bodyEntries.count, 1)
+        let remaining = try? XCTUnwrap(data.bodyEntries.first)
+        XCTAssertEqual(remaining?.id, mixedEntry.id)
+        XCTAssertNil(remaining?.weightLbs)
+        XCTAssertNil(remaining?.weightFromHealthKit)
+        XCTAssertEqual(remaining?.bodyFatPct, 17.0)
+        XCTAssertEqual(remaining?.bodyFatFromHealthKit, true)
+        XCTAssertTrue(BodyView.manualBodyEntries(from: data.bodyEntries).isEmpty)
     }
 
     func testEpigeneticTestAddRemove() async {

@@ -265,7 +265,7 @@ struct BodyView: View {
                 Text(DateFormatting.displayDate(entry.date))
                     .font(.caption.bold())
                     .foregroundColor(.textPrimary)
-                Text(manualEntrySummary(entry))
+                Text(Self.manualEntrySummary(entry))
                     .font(.caption)
                     .foregroundColor(.textSecondary)
                     .monospacedDigit()
@@ -286,12 +286,12 @@ struct BodyView: View {
         .padding(.vertical, 6)
     }
 
-    private func manualEntrySummary(_ entry: BodyEntry) -> String {
+    nonisolated static func manualEntrySummary(_ entry: BodyEntry) -> String {
         var parts: [String] = []
-        if let weight = entry.weightLbs {
+        if let weight = entry.weightLbs, entry.weightFromHealthKit != true {
             parts.append(String(format: "%.1f lbs", weight))
         }
-        if let fat = entry.bodyFatPct {
+        if let fat = entry.bodyFatPct, entry.bodyFatFromHealthKit != true {
             parts.append(String(format: "%.1f%% fat", fat))
         }
         return parts.isEmpty ? "—" : parts.joined(separator: " · ")
@@ -310,8 +310,36 @@ struct BodyView: View {
 
     nonisolated static func manualBodyEntries(from entries: [BodyEntry]) -> [BodyEntry] {
         entries
-            .filter { $0.weightFromHealthKit != true && $0.bodyFatFromHealthKit != true }
+            .filter {
+                ($0.weightLbs != nil && $0.weightFromHealthKit != true) ||
+                ($0.bodyFatPct != nil && $0.bodyFatFromHealthKit != true)
+            }
             .sorted { $0.date > $1.date }
+    }
+
+    nonisolated static func removeManualEntry(_ entry: BodyEntry, from store: DataStore = .shared) async -> Bool {
+        let hasHealthKitWeight = entry.weightLbs != nil && entry.weightFromHealthKit == true
+        let hasHealthKitFat = entry.bodyFatPct != nil && entry.bodyFatFromHealthKit == true
+        if hasHealthKitWeight || hasHealthKitFat {
+            return await store.mutate { data -> (persist: Bool, result: Bool) in
+                guard let index = data.bodyEntries.firstIndex(where: { $0.id == entry.id }) else {
+                    return (false, true)
+                }
+                if data.bodyEntries[index].weightFromHealthKit != true {
+                    data.bodyEntries[index].weightLbs = nil
+                    data.bodyEntries[index].weightFromHealthKit = nil
+                }
+                if data.bodyEntries[index].bodyFatFromHealthKit != true {
+                    data.bodyEntries[index].bodyFatPct = nil
+                    data.bodyEntries[index].bodyFatFromHealthKit = nil
+                }
+                if data.bodyEntries[index].weightLbs == nil && data.bodyEntries[index].bodyFatPct == nil {
+                    data.bodyEntries.remove(at: index)
+                }
+                return (true, true)
+            } ?? false
+        }
+        return await store.removeBodyEntry(id: entry.id)
     }
 
     private var manualMeasurements: (weight: Double, fat: Double?)? {
@@ -1426,7 +1454,7 @@ struct BodyView: View {
         guard weightSave != .saving else { return }
         weightSave = .saving
         Task {
-            guard await DataStore.shared.removeBodyEntry(id: entry.id) else {
+            guard await Self.removeManualEntry(entry) else {
                 weightSave = .refused
                 return
             }
