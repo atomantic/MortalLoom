@@ -451,4 +451,24 @@ final class AppDataMergeTests: XCTestCase {
         XCTAssertEqual(rows.count, 3)
         XCTAssertEqual(Set(rows.compactMap { $0["id"] as? String }), Set([id1.uuidString, id2.uuidString, id3.uuidString]))
     }
+
+    func testOneSidedHealthMetricsPermutationMergesInSortedDateOrder() throws {
+        let d1 = HealthMetricEntry(date: "2026-04-01", steps: 5000)
+        let d2 = HealthMetricEntry(date: "2026-04-02", steps: 6000)
+        let d3 = HealthMetricEntry(date: "2026-04-03", steps: 7000)
+
+        var base = AppData.empty
+        base.healthMetrics = [d1, d2, d3]
+        var local = base
+        local.healthMetrics = [d3, d1, d2]
+
+        let bytes = try SharedStoreDocument.merge(
+            base: SharedStoreDocument.encoded(base),
+            local: SharedStoreDocument.encoded(local),
+            cloud: SharedStoreDocument.encoded(base)
+        )
+        let rawDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let rawMetrics = try XCTUnwrap(rawDoc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rawMetrics.compactMap { $0["date"] as? String }, ["2026-04-01", "2026-04-02", "2026-04-03"])
+    }
 }

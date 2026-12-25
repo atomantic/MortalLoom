@@ -259,8 +259,16 @@ enum SharedStoreDocument: Codable, Equatable {
     }
 
     private static func mergeValue(_ base: Self?, _ local: Self?, _ remote: Self?, path: [String] = []) throws -> Self? {
-        if local == base { return remote }
-        if remote == base || local == remote { return local }
+        if local == base && remote == base { return remote }
+        let isHealthMetrics = isTopLevelHealthMetrics(path)
+        let hasTopLevelHealthMetricsDiff = path.isEmpty && (
+            local?.fields?["healthMetrics"] != base?.fields?["healthMetrics"]
+            || remote?.fields?["healthMetrics"] != base?.fields?["healthMetrics"]
+        )
+        if !isHealthMetrics && !hasTopLevelHealthMetricsDiff {
+            if local == base { return remote }
+            if remote == base || local == remote { return local }
+        }
         if let left = local?.fields, let right = remote?.fields, base == nil || base?.fields != nil {
             let previous = base?.fields ?? [:]
             var merged: [String: Self] = [:]
@@ -273,7 +281,6 @@ enum SharedStoreDocument: Codable, Equatable {
            let li = indexedOrFolded(l, by: path),
            let ri = indexedOrFolded(r, by: path),
            let bi = indexedOrFolded(base?.rows ?? [], by: path) {
-            let isHealthMetrics = isTopLevelHealthMetrics(path)
             let common = Set(bi.order).intersection(li.order).intersection(ri.order)
             let baseOrder = bi.order.filter { common.contains($0) }
             let localOrder = li.order.filter { common.contains($0) }
@@ -307,6 +314,10 @@ enum SharedStoreDocument: Codable, Equatable {
                 }.map(\.element))
             }
             return .array(merged)
+        }
+        if isHealthMetrics {
+            if local == base { return remote }
+            if remote == base || local == remote { return local }
         }
         throw Conflict()
     }
