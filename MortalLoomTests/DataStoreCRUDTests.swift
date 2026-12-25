@@ -258,9 +258,9 @@ final class DataStoreCRUDTests: XCTestCase {
         await DataStore.shared.addBodyEntry(manualNewer)
         await DataStore.shared.addBodyEntry(mixedEntry)
 
-        let removedPure = await BodyView.removeManualEntry(manualNewer)
+        let removedPure = await DataStore.shared.removeBodyEntry(id: manualNewer.id, manualOnly: true)
         XCTAssertTrue(removedPure)
-        let removedMixed = await BodyView.removeManualEntry(mixedEntry)
+        let removedMixed = await DataStore.shared.removeBodyEntry(id: mixedEntry.id, manualOnly: true)
         XCTAssertTrue(removedMixed)
 
         let data = await DataStore.shared.getData()

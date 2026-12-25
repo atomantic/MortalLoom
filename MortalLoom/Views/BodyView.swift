@@ -317,31 +317,6 @@ struct BodyView: View {
             .sorted { $0.date > $1.date }
     }
 
-    nonisolated static func removeManualEntry(_ entry: BodyEntry, from store: DataStore = .shared) async -> Bool {
-        let hasHealthKitWeight = entry.weightLbs != nil && entry.weightFromHealthKit == true
-        let hasHealthKitFat = entry.bodyFatPct != nil && entry.bodyFatFromHealthKit == true
-        if hasHealthKitWeight || hasHealthKitFat {
-            return await store.mutate { data -> (persist: Bool, result: Bool) in
-                guard let index = data.bodyEntries.firstIndex(where: { $0.id == entry.id }) else {
-                    return (false, true)
-                }
-                if data.bodyEntries[index].weightFromHealthKit != true {
-                    data.bodyEntries[index].weightLbs = nil
-                    data.bodyEntries[index].weightFromHealthKit = nil
-                }
-                if data.bodyEntries[index].bodyFatFromHealthKit != true {
-                    data.bodyEntries[index].bodyFatPct = nil
-                    data.bodyEntries[index].bodyFatFromHealthKit = nil
-                }
-                if data.bodyEntries[index].weightLbs == nil && data.bodyEntries[index].bodyFatPct == nil {
-                    data.bodyEntries.remove(at: index)
-                }
-                return (true, true)
-            } ?? false
-        }
-        return await store.removeBodyEntry(id: entry.id)
-    }
-
     private var manualMeasurements: (weight: Double, fat: Double?)? {
         Self.validateManualMeasurements(weightText: manualWeight, bodyFatText: manualBodyFat)
     }
@@ -1454,7 +1429,7 @@ struct BodyView: View {
         guard weightSave != .saving else { return }
         weightSave = .saving
         Task {
-            guard await Self.removeManualEntry(entry) else {
+            guard await DataStore.shared.removeBodyEntry(id: entry.id, manualOnly: true) else {
                 weightSave = .refused
                 return
             }

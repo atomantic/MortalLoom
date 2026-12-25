@@ -1239,10 +1239,28 @@ actor DataStore {
     }
 
     @discardableResult
-    func removeBodyEntry(id: UUID) -> Bool {
-        var d = load()
-        d.bodyEntries.removeAll { $0.id == id }
-        return save(d)
+    func removeBodyEntry(id: UUID, manualOnly: Bool = false) -> Bool {
+        mutate { data -> (persist: Bool, result: Bool) in
+            guard let index = data.bodyEntries.firstIndex(where: { $0.id == id }) else {
+                return (false, true)
+            }
+            if manualOnly {
+                if data.bodyEntries[index].weightFromHealthKit != true {
+                    data.bodyEntries[index].weightLbs = nil
+                    data.bodyEntries[index].weightFromHealthKit = nil
+                }
+                if data.bodyEntries[index].bodyFatFromHealthKit != true {
+                    data.bodyEntries[index].bodyFatPct = nil
+                    data.bodyEntries[index].bodyFatFromHealthKit = nil
+                }
+                if data.bodyEntries[index].weightLbs == nil && data.bodyEntries[index].bodyFatPct == nil {
+                    data.bodyEntries.remove(at: index)
+                }
+            } else {
+                data.bodyEntries.remove(at: index)
+            }
+            return (true, true)
+        } ?? false
     }
 
     @discardableResult
