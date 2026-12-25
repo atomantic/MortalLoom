@@ -66,6 +66,8 @@ enum PriorityFindingSource: Sendable, Hashable, Identifiable {
     /// Status pill text.
     var statusLabel: String {
         switch self {
+        case .marker(let r) where r.isNeutralProtective:
+            "No Benefit Variant"
         case .marker(let r):
             switch r.status {
             case .majorConcern: "Major Concern"
@@ -129,6 +131,18 @@ func clinvarSeverityLabel(_ severity: String) -> String {
     }
 }
 
+// MARK: - Neutral protective markers
+
+extension MarkerResult {
+    /// A `.protective` marker's `.concern`/`.majorConcern` means "lacks the
+    /// rare beneficial allele" — the majority-population baseline, not a
+    /// finding. Views render these as "No Benefit Variant" (neutral), so the
+    /// priority engine must not rank or score them either.
+    var isNeutralProtective: Bool {
+        marker.polarity == .protective && (status == .concern || status == .majorConcern)
+    }
+}
+
 // MARK: - Priority Engine
 
 enum GenomePriorityEngine {
@@ -150,7 +164,7 @@ enum GenomePriorityEngine {
         let bucketed = bucketActions(library)
         var sources: [PriorityFindingSource] = []
 
-        for result in summary.markerResults where result.status != .notFound && result.status != .typical {
+        for result in summary.markerResults where result.status != .notFound && result.status != .typical && !result.isNeutralProtective {
             if result.status == .beneficial {
                 if actions(for: .marker(result), bucketed: bucketed).isEmpty { continue }
             }
@@ -258,6 +272,8 @@ enum GenomePriorityEngine {
 
     static func severityScore(for source: PriorityFindingSource) -> Double {
         switch source {
+        case .marker(let r) where r.isNeutralProtective:
+            0.0
         case .marker(let r):
             switch r.status {
             case .majorConcern: 1.0
