@@ -97,11 +97,14 @@ final class LocationServiceTests: XCTestCase {
             results.append(service.detectedCountryCode)
         }
         try await waitUntil { manager.authorizationRequests == 1 }
+        var secondStarted = false
         let second = Task {
+            // No suspension separates this from joining the detection in flight.
+            secondStarted = true
             await service.detect()
             results.append(service.detectedCountryCode)
         }
-        for _ in 0..<20 { await Task.yield() }
+        try await waitUntil { secondStarted }
         XCTAssertTrue(results.isEmpty)
 
         service.authorizationDidChange(granted)
