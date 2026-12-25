@@ -169,8 +169,13 @@ enum SharedStoreDocument: Codable, Equatable {
 
     private static func identity(_ row: Self, by path: [String]) -> String? {
         if isTopLevelHealthMetrics(path) { return row.fields?["date"]?.string }
-        guard let id = row.fields?["id"]?.string, let uuid = UUID(uuidString: id) else { return nil }
-        return uuid.uuidString
+        if let id = row.fields?["id"]?.string, let uuid = UUID(uuidString: id) {
+            return uuid.uuidString
+        }
+        if path.last == "healthMetrics" {
+            return row.fields?["date"]?.string
+        }
+        return nil
     }
 
     /// Only arrays with unique, stable identities may be merged item by item.

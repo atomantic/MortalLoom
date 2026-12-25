@@ -471,4 +471,45 @@ final class AppDataMergeTests: XCTestCase {
         let rawMetrics = try XCTUnwrap(rawDoc["healthMetrics"] as? [[String: Any]])
         XCTAssertEqual(rawMetrics.compactMap { $0["date"] as? String }, ["2026-04-01", "2026-04-02", "2026-04-03"])
     }
+
+    func testNestedDateKeyedHealthMetricsWithoutUUIDsStillMergesByDate() throws {
+        let base = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":1000},
+              {"date":"2026-04-02","steps":2000}
+            ]
+          }
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":1500},
+              {"date":"2026-04-02","steps":2000}
+            ]
+          }
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":1000},
+              {"date":"2026-04-02","steps":2500}
+            ]
+          }
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let ext = try XCTUnwrap(doc["extension"] as? [String: Any])
+        let rows = try XCTUnwrap(ext["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows.compactMap { $0["date"] as? String }, ["2026-04-01", "2026-04-02"])
+        XCTAssertEqual(rows[0]["steps"] as? Double, 1500)
+        XCTAssertEqual(rows[1]["steps"] as? Double, 2500)
+    }
 }
