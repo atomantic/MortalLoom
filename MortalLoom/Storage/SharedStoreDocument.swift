@@ -186,21 +186,17 @@ enum SharedStoreDocument: Codable, Equatable {
     /// mirroring `HealthMetricEntry.deduplicatedByDate(_:)` for known native
     /// fields while preserving unknown extension fields losslessly (rejecting
     /// incompatible values for the same unknown field).
-    private static func foldedHealthMetrics(
-        _ rows: [Self],
-        nativeRows: [String: Self]
-    ) -> (order: [String], rows: [String: Self])? {
+    private static func foldedHealthMetrics(_ rows: [Self]) -> (order: [String], rows: [String: Self])? {
         var order: [String] = []
         var index: [String: Self] = [:]
         for row in rows {
             guard let fields = row.fields, let date = fields["date"]?.string else { return nil }
             if var existing = index[date]?.fields {
-                let nativeFields = nativeRows[date]?.fields ?? [:]
                 for (field, value) in fields {
                     if field == "id", let existingID = existing["id"], existingID != .null {
                         continue
                     }
-                    if nativeFields[field] != nil {
+                    if HealthMetricEntry.codingFieldNames.contains(field) {
                         if value != .null || existing[field] == nil {
                             existing[field] = value
                         }
@@ -220,9 +216,13 @@ enum SharedStoreDocument: Codable, Equatable {
     }
 
     private static func overlay(_ raw: Self?, _ before: Self?, _ after: Self?, key: String?) throws -> Self? {
-        let needsLegacyHealthMetricsFold = key == "healthMetrics"
-            && raw?.rows.map({ indexed($0, by: key) == nil }) == true
-        if before == after && !needsLegacyHealthMetricsFold { return raw }
+        if before == after {
+            if key == "healthMetrics", let rawRows = raw?.rows, indexed(rawRows, by: key) == nil,
+               let folded = foldedHealthMetrics(rawRows) {
+                return .array(folded.order.compactMap { folded.rows[$0] })
+            }
+            return raw
+        }
         guard let after else { return nil }
         if let now = after.fields, let old = before?.fields {
             var result = raw?.fields ?? [:]
@@ -236,7 +236,7 @@ enum SharedStoreDocument: Codable, Equatable {
             // Don't normalize away ambiguous loaded identities on a save,
             // except legacy duplicate-date healthMetrics which AppData already
             // deduplicates on load.
-            let ri = indexed(raw, by: key) ?? (key == "healthMetrics" ? foldedHealthMetrics(raw, nativeRows: bi.rows) : nil)
+            let ri = indexed(raw, by: key) ?? (key == "healthMetrics" ? foldedHealthMetrics(raw) : nil)
             guard let ri else { throw Conflict() }
             // Retain extensions on matching rows but don't resurrect deleted
             // rows. New native rows use the typed encoder's representation.

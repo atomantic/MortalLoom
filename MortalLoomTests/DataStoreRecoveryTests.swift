@@ -1358,4 +1358,44 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(healedRow["portOSDevice"] as? String, "apple-watch")
     }
 
+    func testUnrelatedSaveKeepsConflictingLegacyHealthMetricRowsIntact() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+
+        let baseBytes = try JSONEncoder().encode(existingData())
+        var doc = try XCTUnwrap(JSONSerialization.jsonObject(with: baseBytes) as? [String: Any])
+        doc["healthMetrics"] = [
+            [
+                "id": UUID().uuidString,
+                "date": "2026-04-01",
+                "steps": 5000,
+                "portOSNote": "first"
+            ],
+            [
+                "id": UUID().uuidString,
+                "date": "2026-04-01",
+                "hrv": 62,
+                "portOSNote": "second"
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: doc).write(to: cloud)
+
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await store.ensureLoaded() else {
+            return XCTFail("Expected store to load cleanly")
+        }
+
+        var updated = await store.getData()
+        updated.profile.countdownMode = .lev
+        let saved = await store.save(updated)
+        XCTAssertTrue(saved)
+
+        let savedDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cloud)) as? [String: Any])
+        let savedMetrics = try XCTUnwrap(savedDoc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(savedMetrics.count, 2)
+        XCTAssertEqual(savedMetrics.compactMap { $0["portOSNote"] as? String }, ["first", "second"])
+    }
+
 }

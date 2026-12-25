@@ -208,6 +208,11 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
         if let v = source.walkingSteadiness { walkingSteadiness = v }
     }
 
+    /// Exact JSON key names owned by `HealthMetricEntry`'s synthesized `Codable` schema.
+    static let codingFieldNames: Set<String> = Set(
+        Mirror(reflecting: HealthMetricEntry(date: "")).children.compactMap(\.label)
+    )
+
     static func deduplicatedByDate(_ metrics: [HealthMetricEntry]) -> [HealthMetricEntry] {
         var byDate: [String: HealthMetricEntry] = [:]
         var order: [String] = []
