@@ -471,15 +471,37 @@ final class DataStoreCRUDTests: XCTestCase {
 
     func testRestoreLegacyPerActionDismissedFinding() async {
         await DataStore.shared.setGenomeActionStatus(rsid: "rs556", actionId: "act1", status: .dismissed)
-        await DataStore.shared.setGenomeActionStatus(rsid: "rs556", actionId: "act2", status: .discussed)
+        await DataStore.shared.setGenomeActionStatus(rsid: "rs556", actionId: "act2", status: .dismissed)
 
         let act1Key = GenomeActionState.key(rsid: "rs556", actionId: "act1")
         let act2Key = GenomeActionState.key(rsid: "rs556", actionId: "act2")
 
         await DataStore.shared.restoreGenomeFinding(rsid: "rs556", actionIds: ["act1", "act2"])
         let states = await DataStore.shared.getData().genomeActionStates
-        XCTAssertEqual(states[act1Key]?.status, .pending, "legacy dismissed action must reset to pending")
-        XCTAssertEqual(states[act2Key]?.status, .discussed, "discussed action must be preserved on restore")
+        XCTAssertEqual(states[act1Key]?.status, .pending, "legacy all-dismissed actions must reset to pending")
+        XCTAssertEqual(states[act2Key]?.status, .pending, "legacy all-dismissed actions must reset to pending")
+    }
+
+    func testRestoreSentinelPreservesNonHidingDismissedAction() async {
+        // One dismissed + one discussed action does not hide the finding on its own;
+        // restoring a finding-level snooze must remove the sentinel without reactivating act1.
+        await DataStore.shared.setGenomeActionStatus(rsid: "rs557", actionId: "act1", status: .dismissed)
+        await DataStore.shared.setGenomeActionStatus(rsid: "rs557", actionId: "act2", status: .discussed)
+        await DataStore.shared.setGenomeActionStatus(
+            rsid: "rs557",
+            actionId: GenomeActionState.findingSentinelActionId,
+            status: .snoozed
+        )
+
+        let sentinelKey = GenomeActionState.sentinelKey(for: "rs557")
+        let act1Key = GenomeActionState.key(rsid: "rs557", actionId: "act1")
+        let act2Key = GenomeActionState.key(rsid: "rs557", actionId: "act2")
+
+        await DataStore.shared.restoreGenomeFinding(rsid: "rs557", actionIds: ["act1", "act2"])
+        let states = await DataStore.shared.getData().genomeActionStates
+        XCTAssertNil(states[sentinelKey], "sentinel entry must be removed")
+        XCTAssertEqual(states[act1Key]?.status, .dismissed, "partial dismissed action must not be reactivated")
+        XCTAssertEqual(states[act2Key]?.status, .discussed, "discussed action must be preserved")
     }
 
     func testSampleModeIsolatesGenomeAndBackupsFromDisk() async throws {

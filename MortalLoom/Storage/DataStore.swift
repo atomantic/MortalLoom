@@ -1423,19 +1423,28 @@ actor DataStore {
     }
 
     /// Restore a snoozed or dismissed genome finding back to active priorities
-    /// in a single save. Removes the finding-level sentinel entry and resets
-    /// any legacy snoozed/dismissed action states for the finding back to
-    /// `.pending`, leaving completed/discussed/in-progress actions intact.
+    /// in a single save. Removes the finding-level sentinel entry first, then
+    /// resets only legacy per-action states that would still hide the finding
+    /// (unexpired `.snoozed` actions, or `.dismissed` actions when every
+    /// matched action is dismissed).
     @discardableResult
-    func restoreGenomeFinding(rsid: String, actionIds: [String]) -> Bool {
+    func restoreGenomeFinding(rsid: String, actionIds: [String], now: Date = Date()) -> Bool {
         var d = load()
         let sentinelKey = GenomeActionState.sentinelKey(for: rsid)
         d.genomeActionStates.removeValue(forKey: sentinelKey)
-        let today = DateFormatting.todayString()
+
+        let today = DateFormatting.dateString(now)
+        let resetAllDismissed = !actionIds.isEmpty && actionIds.allSatisfy { actionId in
+            let key = GenomeActionState.key(rsid: rsid, actionId: actionId)
+            return d.genomeActionStates[key]?.status == .dismissed
+        }
+
         for actionId in actionIds {
             let key = GenomeActionState.key(rsid: rsid, actionId: actionId)
-            guard let existing = d.genomeActionStates[key],
-                  existing.status == .snoozed || existing.status == .dismissed else { continue }
+            guard let existing = d.genomeActionStates[key] else { continue }
+            let isUnexpiredSnooze = existing.status == .snoozed
+                && DateFormatting.daysSince(existing.updatedAt, now: now) < GenomePriorityEngine.snoozeDays
+            guard isUnexpiredSnooze || (resetAllDismissed && existing.status == .dismissed) else { continue }
             d.genomeActionStates[key] = GenomeActionState(
                 key: key,
                 status: .pending,
