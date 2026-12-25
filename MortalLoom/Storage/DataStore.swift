@@ -40,6 +40,27 @@ extension FileManager {
         let localDate = modificationDate(at: local) ?? .distantPast
         return cloudDate >= localDate ? cloud : local
     }
+
+    /// Creates a private directory with owner-only (`0o700`) permissions and
+    /// excludes it from iOS device backups (iCloud Device Backup / Finder).
+    func createPrivateExcludedDirectory(at url: URL) throws {
+        try createDirectory(at: url, withIntermediateDirectories: true,
+                            attributes: [.posixPermissions: 0o700])
+        try setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        var mutableURL = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try mutableURL.setResourceValues(values)
+    }
+
+    /// Removes the item at `url` if it exists, ignoring missing-file errors.
+    func removeItemIfPresent(at url: URL) throws {
+        do {
+            try removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return
+        }
+    }
 }
 
 actor DataStore {
@@ -285,6 +306,14 @@ actor DataStore {
         return ubiquityContainerURL?.appendingPathComponent("Documents/MortalLoom.json")
     }
 
+    private var syncHistoryDirectory: URL {
+        localURL.deletingLastPathComponent().appendingPathComponent("MortalLoomSyncHistory", isDirectory: true)
+    }
+
+    private var recoveryBackupsDirectory: URL {
+        localURL.deletingLastPathComponent().appendingPathComponent("Recovery Backups", isDirectory: true)
+    }
+
     private func syncHistory() throws -> StoreSyncHistory? {
         let scope: String
         if let fixtureURLs {
@@ -296,7 +325,7 @@ actor DataStore {
             scope = SharedStoreDocument.signature(token)
         }
         return StoreSyncHistory(
-            directory: localURL.deletingLastPathComponent().appendingPathComponent("MortalLoomSyncHistory", isDirectory: true),
+            directory: syncHistoryDirectory,
             scope: scope
         )
     }
@@ -345,7 +374,7 @@ actor DataStore {
         }
 
         do {
-            try fm.createDirectory(at: backupsDirectory, withIntermediateDirectories: true)
+            try fm.createPrivateExcludedDirectory(at: backupsDirectory)
         } catch {
             logger.error("💾 backup dir create failed: \(error.localizedDescription, privacy: .private)")
             return nil
@@ -368,9 +397,18 @@ actor DataStore {
 
     /// Delete oldest backups so at most `maxBackups` remain.
     private func pruneBackups() {
+        pruneDirectory(backupsDirectory, keeping: maxBackups, label: "backup")
+    }
+
+    /// Delete oldest recovery backup folders so at most `maxBackups` remain.
+    private func pruneRecoveryBackups() {
+        pruneDirectory(recoveryBackupsDirectory, keeping: maxBackups, label: "recovery backup")
+    }
+
+    private func pruneDirectory(_ directory: URL, keeping limit: Int, label: String) {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
-            at: backupsDirectory,
+            at: directory,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else { return }
@@ -381,11 +419,44 @@ actor DataStore {
             return ld > rd // newest first
         }
 
-        guard sorted.count > maxBackups else { return }
-        for url in sorted[maxBackups...] {
+        guard sorted.count > limit else { return }
+        for url in sorted[limit...] {
             try? fm.removeItem(at: url)
-            logger.info("💾 pruned old backup \(url.lastPathComponent, privacy: .public)")
+            logger.info("💾 pruned old \(label, privacy: .public) \(url.lastPathComponent, privacy: .public)")
         }
+    }
+
+    /// Permanently deletes local automatic backups, recovery backups, and
+    /// archived sync snapshots (plus foreign account sync-history scopes) while
+    /// keeping the active iCloud sync baseline intact. When no iCloud account
+    /// is active, removes `MortalLoomSyncHistory/` entirely.
+    @discardableResult
+    func purgeLocalBackupsAndRecoveryHistory() -> Bool {
+        guard !sampleDataMode else { return false }
+        let fm = FileManager.default
+        var succeeded = true
+
+        for directory in [backupsDirectory, recoveryBackupsDirectory] {
+            do {
+                try fm.removeItemIfPresent(at: directory)
+            } catch {
+                logger.error("💾 failed to purge \(directory.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .private)")
+                succeeded = false
+            }
+        }
+
+        do {
+            if let history = try syncHistory() {
+                try history.purgeArchivedSnapshots()
+            } else {
+                try fm.removeItemIfPresent(at: syncHistoryDirectory)
+            }
+        } catch {
+            logger.error("💾 failed to purge sync history snapshots: \(error.localizedDescription, privacy: .private)")
+            succeeded = false
+        }
+
+        return succeeded
     }
 
     /// List current backups (most recent first). Used by the Restore from
@@ -998,7 +1069,7 @@ actor DataStore {
 
     private func backupCloudBytes(_ bytes: Data, reason: String) -> Bool {
         do {
-            try FileManager.default.createDirectory(at: backupsDirectory, withIntermediateDirectories: true)
+            try FileManager.default.createPrivateExcludedDirectory(at: backupsDirectory)
             let path = backupsDirectory.appendingPathComponent("MortalLoom-\(Self.backupStampFormatter.string(from: Date())).\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))-cloud-\(reason).json")
             try bytes.write(to: path, options: [.completeFileProtection, .withoutOverwriting])
             return true
@@ -1705,8 +1776,7 @@ actor DataStore {
                 }
             }
         }
-        let legacyDir = localURL.deletingLastPathComponent().appendingPathComponent("Recovery Backups", isDirectory: true)
-        let legacyFolders = (try? fm.contentsOfDirectory(at: legacyDir, includingPropertiesForKeys: nil)) ?? []
+        let legacyFolders = (try? fm.contentsOfDirectory(at: recoveryBackupsDirectory, includingPropertiesForKeys: nil)) ?? []
         let numbered = cloudWait == .missingFile && recoveryReason != .accountChanged
             ? iCloudURL.flatMap { try? RenamedCloudDocument.siblings(of: $0) } ?? [] : []
         let copies = numbered + (history?.snapshotURLs() ?? []) + legacyFolders.flatMap {
@@ -1810,14 +1880,12 @@ actor DataStore {
         let cloudURL = iCloudURL
         let fm = FileManager.default
         guard cloudURL != nil || fixtureURLs != nil || fm.ubiquityIdentityToken == nil else { return false }
-        let folder = localURL.deletingLastPathComponent()
-            .appendingPathComponent("Recovery Backups", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = recoveryBackupsDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var restoredBytes = backup
         do {
             if let cloudURL, !ensureICloudReachable(cloudURL) { return false }
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true,
-                                   attributes: [.posixPermissions: 0o700])
+            try fm.createPrivateExcludedDirectory(at: recoveryBackupsDirectory)
+            try fm.createPrivateExcludedDirectory(at: folder)
             try preserveRecoveryCopy(at: localURL, in: folder, as: "Local.json")
             if let cloudURL {
                 let coordinator = NSFileCoordinator()
@@ -1868,6 +1936,7 @@ actor DataStore {
             logger.error("💾 Explicit recovery could not complete: \(error.localizedDescription, privacy: .private)")
             return false
         }
+        pruneRecoveryBackups()
         needsRecovery = false
         loaded = false
         cloudBaseline = nil

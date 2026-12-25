@@ -80,6 +80,43 @@ struct StoreSyncHistory {
         catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {}
     }
 
+    private static let archivedPrefixes = [
+        "ConflictingEdit-",
+        "ArchivedCloudConflict-",
+        "ReviewedCloudCopy-",
+        "UnpublishedLocalCopy-",
+        "LocalBeforeCloudAcceptance-",
+    ]
+
+    /// Removes archived historical snapshots and foreign account scopes while
+    /// preserving active 3-way iCloud sync state (`LastVerifiedCloud.json`,
+    /// `PendingLocalRevision`, `KnownNumberedCopies`, and `LocalCopyOwner`).
+    func purgeArchivedSnapshots() throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: scopedDirectory.path) {
+            let items = try fm.contentsOfDirectory(at: scopedDirectory, includingPropertiesForKeys: nil)
+            for item in items {
+                let name = item.lastPathComponent
+                let isArchived = name == previous.lastPathComponent
+                    || Self.archivedPrefixes.contains { name.hasPrefix($0) }
+                guard isArchived else { continue }
+                try fm.removeItemIfPresent(at: item)
+            }
+        }
+        if fm.fileExists(atPath: directory.path) {
+            let entries = try fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+            for entry in entries where entry.lastPathComponent != scope && entry.lastPathComponent != owner.lastPathComponent {
+                let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                guard isDirectory else { continue }
+                try fm.removeItemIfPresent(at: entry)
+            }
+        }
+    }
+
     private func verified(at url: URL) -> Data? {
         guard let data = try? Data(contentsOf: url),
               (try? JSONDecoder().decode(AppData.self, from: data)) != nil else { return nil }
@@ -87,9 +124,8 @@ struct StoreSyncHistory {
     }
 
     private func createDirectory() throws {
-        try FileManager.default.createDirectory(at: scopedDirectory, withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try FileManager.default.createPrivateExcludedDirectory(at: directory)
+        try FileManager.default.createPrivateExcludedDirectory(at: scopedDirectory)
     }
 
     private func write(_ bytes: Data, to url: URL) throws {
