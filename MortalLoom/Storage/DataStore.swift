@@ -1243,21 +1243,26 @@ actor DataStore {
         mutate { data -> (persist: Bool, result: Bool) in
             var changed = false
             for index in data.bodyEntries.indices.reversed() where data.bodyEntries[index].id == id {
-                changed = true
                 if manualOnly {
-                    if data.bodyEntries[index].weightFromHealthKit != true {
+                    if data.bodyEntries[index].weightFromHealthKit != true,
+                       data.bodyEntries[index].weightLbs != nil || data.bodyEntries[index].weightFromHealthKit != nil {
                         data.bodyEntries[index].weightLbs = nil
                         data.bodyEntries[index].weightFromHealthKit = nil
+                        changed = true
                     }
-                    if data.bodyEntries[index].bodyFatFromHealthKit != true {
+                    if data.bodyEntries[index].bodyFatFromHealthKit != true,
+                       data.bodyEntries[index].bodyFatPct != nil || data.bodyEntries[index].bodyFatFromHealthKit != nil {
                         data.bodyEntries[index].bodyFatPct = nil
                         data.bodyEntries[index].bodyFatFromHealthKit = nil
+                        changed = true
                     }
                     if data.bodyEntries[index].weightLbs == nil && data.bodyEntries[index].bodyFatPct == nil {
                         data.bodyEntries.remove(at: index)
+                        changed = true
                     }
                 } else {
                     data.bodyEntries.remove(at: index)
+                    changed = true
                 }
             }
             return (changed, true)
