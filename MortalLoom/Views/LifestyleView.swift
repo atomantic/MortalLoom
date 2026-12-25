@@ -19,6 +19,7 @@ struct LifestyleView: View {
     @State private var airQuality: AirQualityLevel? = nil
     @State private var useAutoDetect: Bool = false
     @State private var locationService = LocationService.shared
+    @State private var isAutoDetecting = false
 
     // Socioeconomic (optional, all "prefer not to say" by default)
     @State private var education: EducationLevel? = nil
@@ -189,7 +190,7 @@ struct LifestyleView: View {
                     .font(.caption)
                     .foregroundColor(.textSecondary)
                     .toggleStyle(.switch)
-                    .disabled(locationService.isBusy)
+                    .disabled(autoDetectBusy)
             }
 
             // Air quality
@@ -273,10 +274,17 @@ struct LifestyleView: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .disabled(locationService.isBusy)
+        .disabled(autoDetectBusy)
     }
 
+    /// Also covers the air-quality lookup, so a slow response from one detection
+    /// can never overwrite the result of a newer one.
+    private var autoDetectBusy: Bool { isAutoDetecting || locationService.isBusy }
+
     private func triggerAutoDetect() async {
+        guard !isAutoDetecting else { return }
+        isAutoDetecting = true
+        defer { isAutoDetecting = false }
         await locationService.detect()
         // Take the transient coordinate before any further suspension so it is
         // cleared on every path and never lingers in memory or gets persisted.
