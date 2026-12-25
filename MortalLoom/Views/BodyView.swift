@@ -1419,9 +1419,9 @@ struct BodyView: View {
             manualWeight = ""
             manualBodyFat = ""
             showingManualEntry = false
-            weightSave = .idle
             await loadData()
             await loadHealthKitData()
+            weightSave = .idle
         }
     }
 
@@ -1433,9 +1433,9 @@ struct BodyView: View {
                 weightSave = .refused
                 return
             }
-            weightSave = .idle
             await loadData()
             await loadHealthKitData()
+            weightSave = .idle
         }
     }
 
