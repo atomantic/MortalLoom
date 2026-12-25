@@ -125,7 +125,7 @@ enum SharedStoreDocument: Codable, Equatable {
         // A side that has not seen the latest genome deletion holds results
         // from the deleted file, so only the other side's scan may survive.
         var deletion: [String: Self] = [:]
-        if l[genomeRemovalKey] != r[genomeRemovalKey] {
+        if removalMarker(in: l) != removalMarker(in: r) {
             let newer = removalMarker(in: l) > removalMarker(in: r) ? l : r
             for key in [genomeRemovalKey, "genomeScanRecord"] {
                 deletion[key] = newer[key]

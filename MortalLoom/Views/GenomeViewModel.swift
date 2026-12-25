@@ -186,7 +186,7 @@ final class GenomeViewModel {
         clearGenomeState()
         hasStoredGenomeData = result == .fileRemains
         importError = result == .fileRemains
-            ? "Scan results were removed, but the genome file could not be deleted. MortalLoom won’t read it again. Tap Remove to retry."
+            ? "Scan results were removed, but the genome file could not be deleted. MortalLoom won’t read it again and will try to delete it again later."
             : nil
         NotificationCenter.default.post(name: .dataDidSync, object: nil)
     }

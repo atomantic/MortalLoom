@@ -107,6 +107,32 @@ final class DataStoreConcurrencyTests: XCTestCase {
         XCTAssertNil(result)
     }
 
+    func testSyncedDeletionDiscardsAReadAlreadyInFlight() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let started = expectation(description: "Captured original bytes")
+        let release = DispatchSemaphore(value: 0)
+        let store = DataStore(fixtureURLs: (folder.appendingPathComponent("local.json"), nil), readGenomeData: { url in
+            let bytes = try? Data(contentsOf: url)
+            started.fulfill()
+            XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+            return bytes
+        })
+        await store.saveGenomeFile("original")
+        let reading = Task { await store.loadGenomeFile() }
+        await fulfillment(of: [started], timeout: 2)
+        // The file is already gone, so only the marker tells of the deletion.
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("genome-raw.txt"))
+        var deleted = await store.getData()
+        deleted.genomeDataRemovedAt = 5
+        let saved = await store.save(deleted)
+        XCTAssertTrue(saved)
+        release.signal()
+        let result = await reading.value
+        XCTAssertNil(result)
+    }
+
     // MARK: - The fix: concurrent atomic mutations all survive
 
     /// Pre-populate bodyEntries, then concurrently append to bodyEntries (the

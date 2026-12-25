@@ -304,6 +304,7 @@ actor DataStore {
     private var sampleGenome: String?
     private var genomeRead: Task<String?, Never>?
     private var genomeRevision = 0
+    private var genomeReadMarker: Int?
 
     private var localGenomeURL: URL {
         localURL.deletingLastPathComponent().appendingPathComponent("genome-raw.txt")
@@ -1514,7 +1515,8 @@ actor DataStore {
         let removedAt = data.genomeDataRemovedAt
         let revision = genomeRevision
         let read: Task<String?, Never>
-        if let genomeRead {
+        // Never join a read that began before a newer deletion.
+        if let genomeRead, genomeReadMarker == removedAt {
             read = genomeRead
         } else {
             let local = localGenomeURL
@@ -1531,10 +1533,12 @@ actor DataStore {
                 }
             }
             genomeRead = read
+            genomeReadMarker = removedAt
         }
         let content = await read.value
         if genomeRead == read { genomeRead = nil }
-        guard revision == genomeRevision, !Task.isCancelled else { return nil }
+        guard revision == genomeRevision, data.genomeDataRemovedAt == removedAt,
+              !Task.isCancelled else { return nil }
         return content
     }
 
