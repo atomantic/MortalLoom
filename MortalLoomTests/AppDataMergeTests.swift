@@ -581,4 +581,28 @@ final class AppDataMergeTests: XCTestCase {
         let rows = try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
         XCTAssertEqual(rows[0]["hrv"] as? Double, 62)
     }
+
+    func testHealthMetricDeletionSucceedsAgainstNullToOmittedNormalization() throws {
+        let id = UUID().uuidString
+        let base = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","hrv":null,"steps":5000}
+          ]
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","steps":5000}
+          ]
+        }
+        """.utf8)
+        let cloud = Data(#"{"healthMetrics":[]}"#.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let rows = try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
+        XCTAssertTrue(rows.isEmpty)
+    }
 }
