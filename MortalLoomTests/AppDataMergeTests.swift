@@ -512,4 +512,73 @@ final class AppDataMergeTests: XCTestCase {
         XCTAssertEqual(rows[0]["steps"] as? Double, 1500)
         XCTAssertEqual(rows[1]["steps"] as? Double, 2500)
     }
+
+    func testNestedDateKeyedHealthMetricsAddingUUIDPreservesDateIdentity() throws {
+        let addedID = UUID().uuidString
+        let base = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"id":"\(addedID)","date":"2026-04-01","steps":1000}
+            ]
+          }
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "extension": {
+            "healthMetrics": [
+              {"date":"2026-04-01","steps":2500}
+            ]
+          }
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let ext = try XCTUnwrap(doc["extension"] as? [String: Any])
+        let rows = try XCTUnwrap(ext["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0]["id"] as? String, addedID)
+        XCTAssertEqual(rows[0]["steps"] as? Double, 2500)
+    }
+
+    func testHealthMetricOptionalFieldNullAndOmittedAreEquivalentInMerge() throws {
+        let id = UUID().uuidString
+        let base = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","hrv":null,"steps":5000}
+          ]
+        }
+        """.utf8)
+        let local = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","steps":5000}
+          ]
+        }
+        """.utf8)
+        let cloud = Data("""
+        {
+          "healthMetrics": [
+            {"id":"\(id)","date":"2026-04-01","hrv":62,"steps":5000}
+          ]
+        }
+        """.utf8)
+
+        let merged = try SharedStoreDocument.merge(base: base, local: local, cloud: cloud)
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: merged) as? [String: Any])
+        let rows = try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
+        XCTAssertEqual(rows[0]["hrv"] as? Double, 62)
+    }
 }

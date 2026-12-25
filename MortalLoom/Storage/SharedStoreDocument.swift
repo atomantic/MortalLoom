@@ -167,24 +167,45 @@ enum SharedStoreDocument: Codable, Equatable {
         path == ["healthMetrics"]
     }
 
-    private static func identity(_ row: Self, by path: [String]) -> String? {
-        if isTopLevelHealthMetrics(path) { return row.fields?["date"]?.string }
-        if let id = row.fields?["id"]?.string, let uuid = UUID(uuidString: id) {
-            return uuid.uuidString
-        }
-        if path.last == "healthMetrics" {
+    private static func isNestedHealthMetrics(_ path: [String]) -> Bool {
+        !isTopLevelHealthMetrics(path) && path.last == "healthMetrics"
+    }
+
+    private static func isOptionalNativeHealthMetricField(_ path: [String]) -> Bool {
+        path.count == 3 && path[0] == "healthMetrics" && path[1] == "*"
+            && HealthMetricEntry.codingFieldNames.contains(path[2])
+            && path[2] != "id" && path[2] != "date"
+    }
+
+    private static func hasUUID(_ row: Self) -> Bool {
+        guard let id = row.fields?["id"]?.string else { return false }
+        return UUID(uuidString: id) != nil
+    }
+
+    private static func identity(
+        _ row: Self,
+        by path: [String],
+        preferDateForNestedHealthMetrics: Bool = false
+    ) -> String? {
+        if isTopLevelHealthMetrics(path) || (preferDateForNestedHealthMetrics && isNestedHealthMetrics(path)) {
             return row.fields?["date"]?.string
         }
-        return nil
+        guard let id = row.fields?["id"]?.string, let uuid = UUID(uuidString: id) else { return nil }
+        return uuid.uuidString
     }
 
     /// Only arrays with unique, stable identities may be merged item by item.
     /// Positional arrays, duplicates and unknown shapes are handled atomically.
-    private static func indexed(_ rows: [Self], by path: [String]) -> (order: [String], rows: [String: Self])? {
+    private static func indexed(
+        _ rows: [Self],
+        by path: [String],
+        preferDateForNestedHealthMetrics: Bool = false
+    ) -> (order: [String], rows: [String: Self])? {
         var order: [String] = []
         var index: [String: Self] = [:]
         for row in rows {
-            guard let id = identity(row, by: path), index[id] == nil else { return nil }
+            guard let id = identity(row, by: path, preferDateForNestedHealthMetrics: preferDateForNestedHealthMetrics),
+                  index[id] == nil else { return nil }
             index[id] = row
             order.append(id)
         }
@@ -224,8 +245,13 @@ enum SharedStoreDocument: Codable, Equatable {
         return (order, index)
     }
 
-    private static func indexedOrFolded(_ rows: [Self], by path: [String]) -> (order: [String], rows: [String: Self])? {
-        indexed(rows, by: path) ?? (isTopLevelHealthMetrics(path) ? foldedHealthMetrics(rows) : nil)
+    private static func indexedOrFolded(
+        _ rows: [Self],
+        by path: [String],
+        preferDateForNestedHealthMetrics: Bool = false
+    ) -> (order: [String], rows: [String: Self])? {
+        indexed(rows, by: path, preferDateForNestedHealthMetrics: preferDateForNestedHealthMetrics)
+            ?? (isTopLevelHealthMetrics(path) ? foldedHealthMetrics(rows) : nil)
     }
 
     private static func sameHealthMetrics(_ lhs: Self?, _ rhs: Self?) -> Bool {
@@ -253,15 +279,21 @@ enum SharedStoreDocument: Codable, Equatable {
             }
             return .object(result)
         }
-        if let a = after.rows, let b = before?.rows, let raw = raw?.rows,
-           let ai = indexed(a, by: path), let bi = indexed(b, by: path) {
-            // Don't normalize away ambiguous loaded identities on a save,
-            // except legacy duplicate-date healthMetrics which AppData already
-            // deduplicates on load.
-            guard let ri = indexedOrFolded(raw, by: path) else { throw Conflict() }
-            // Retain extensions on matching rows but don't resurrect deleted
-            // rows. New native rows use the typed encoder's representation.
-            return .array(try ai.order.compactMap { try overlay(ri.rows[$0], bi.rows[$0], ai.rows[$0], path: path + ["*"]) })
+        if let a = after.rows, let b = before?.rows, let raw = raw?.rows {
+            let useDateForNested = isNestedHealthMetrics(path)
+                && !(a.allSatisfy(hasUUID) && b.allSatisfy(hasUUID) && raw.allSatisfy(hasUUID))
+            if let ai = indexed(a, by: path, preferDateForNestedHealthMetrics: useDateForNested),
+               let bi = indexed(b, by: path, preferDateForNestedHealthMetrics: useDateForNested) {
+                // Don't normalize away ambiguous loaded identities on a save,
+                // except legacy duplicate-date healthMetrics which AppData already
+                // deduplicates on load.
+                guard let ri = indexedOrFolded(raw, by: path, preferDateForNestedHealthMetrics: useDateForNested) else {
+                    throw Conflict()
+                }
+                // Retain extensions on matching rows but don't resurrect deleted
+                // rows. New native rows use the typed encoder's representation.
+                return .array(try ai.order.compactMap { try overlay(ri.rows[$0], bi.rows[$0], ai.rows[$0], path: path + ["*"]) })
+            }
         }
         return after
     }
@@ -276,6 +308,13 @@ enum SharedStoreDocument: Codable, Equatable {
         if !isHealthMetrics && !hasTopLevelHealthMetricsDiff {
             if local == base { return remote }
             if remote == base || local == remote { return local }
+            if isOptionalNativeHealthMetricField(path) {
+                let normalizedBase = base == .null ? nil : base
+                let normalizedLocal = local == .null ? nil : local
+                let normalizedRemote = remote == .null ? nil : remote
+                if normalizedLocal == normalizedBase { return remote }
+                if normalizedRemote == normalizedBase || normalizedLocal == normalizedRemote { return local }
+            }
         }
         if let left = local?.fields, let right = remote?.fields, base == nil || base?.fields != nil {
             let previous = base?.fields ?? [:]
@@ -285,10 +324,13 @@ enum SharedStoreDocument: Codable, Equatable {
             }
             return .object(merged)
         }
-        if let l = local?.rows, let r = remote?.rows, base == nil || base?.rows != nil,
-           let li = indexedOrFolded(l, by: path),
-           let ri = indexedOrFolded(r, by: path),
-           let bi = indexedOrFolded(base?.rows ?? [], by: path) {
+        if let l = local?.rows, let r = remote?.rows, base == nil || base?.rows != nil {
+            let baseRows = base?.rows ?? []
+            let useDateForNested = isNestedHealthMetrics(path)
+                && !(baseRows.allSatisfy(hasUUID) && l.allSatisfy(hasUUID) && r.allSatisfy(hasUUID))
+            if let li = indexedOrFolded(l, by: path, preferDateForNestedHealthMetrics: useDateForNested),
+               let ri = indexedOrFolded(r, by: path, preferDateForNestedHealthMetrics: useDateForNested),
+               let bi = indexedOrFolded(baseRows, by: path, preferDateForNestedHealthMetrics: useDateForNested) {
             let common = Set(bi.order).intersection(li.order).intersection(ri.order)
             let baseOrder = bi.order.filter { common.contains($0) }
             let localOrder = li.order.filter { common.contains($0) }
@@ -322,6 +364,7 @@ enum SharedStoreDocument: Codable, Equatable {
                 }.map(\.element))
             }
             return .array(merged)
+            }
         }
         if isHealthMetrics {
             if sameHealthMetrics(local, base) { return remote }

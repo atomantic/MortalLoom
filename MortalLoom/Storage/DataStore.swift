@@ -1784,7 +1784,7 @@ actor DataStore {
         guard save(empty, replacementBackupReason: "reset") else {
             return ResetResult(storeCleared: false, genomeDeleted: false, widgetCleared: false)
         }
-        let widgetCleared = clearWidgetSnapshot()
+        let widgetCleared = sampleDataMode ? true : clearWidgetSnapshot()
         let genomeDeleted = deleteGenomeFile()
         return ResetResult(storeCleared: true, genomeDeleted: genomeDeleted, widgetCleared: widgetCleared)
     }
