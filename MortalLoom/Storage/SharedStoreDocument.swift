@@ -275,15 +275,15 @@ enum SharedStoreDocument: Codable, Equatable {
         second: (order: [String], rows: [String: Self]),
         third: (order: [String], rows: [String: Self])
     )? {
-        if let i1 = indexedOrFolded(first, by: path),
-           let i2 = indexedOrFolded(second, by: path),
-           let i3 = indexedOrFolded(third, by: path) {
+        if isNestedHealthMetrics(path),
+           let i1 = indexed(first, by: path, preferDateForNestedHealthMetrics: true),
+           let i2 = indexed(second, by: path, preferDateForNestedHealthMetrics: true),
+           let i3 = indexed(third, by: path, preferDateForNestedHealthMetrics: true) {
             return (i1, i2, i3)
         }
-        guard isNestedHealthMetrics(path),
-              let i1 = indexed(first, by: path, preferDateForNestedHealthMetrics: true),
-              let i2 = indexed(second, by: path, preferDateForNestedHealthMetrics: true),
-              let i3 = indexed(third, by: path, preferDateForNestedHealthMetrics: true) else {
+        guard let i1 = indexedOrFolded(first, by: path),
+              let i2 = indexedOrFolded(second, by: path),
+              let i3 = indexedOrFolded(third, by: path) else {
             return nil
         }
         return (i1, i2, i3)
@@ -315,23 +315,19 @@ enum SharedStoreDocument: Codable, Equatable {
             return .object(result)
         }
         if let a = after.rows, let b = before?.rows, let raw = raw?.rows {
+            if isNestedHealthMetrics(path),
+               let ai = indexed(a, by: path, preferDateForNestedHealthMetrics: true),
+               let bi = indexed(b, by: path, preferDateForNestedHealthMetrics: true),
+               let ri = indexed(raw, by: path, preferDateForNestedHealthMetrics: true) {
+                return .array(try ai.order.compactMap { try overlay(ri.rows[$0], bi.rows[$0], ai.rows[$0], path: path + ["*"]) })
+            }
             if let ai = indexed(a, by: path), let bi = indexed(b, by: path) {
                 // Don't normalize away ambiguous loaded identities on a save,
                 // except legacy duplicate-date healthMetrics which AppData already
                 // deduplicates on load.
-                if let ri = indexedOrFolded(raw, by: path) {
-                    // Retain extensions on matching rows but don't resurrect deleted
-                    // rows. New native rows use the typed encoder's representation.
-                    return .array(try ai.order.compactMap { try overlay(ri.rows[$0], bi.rows[$0], ai.rows[$0], path: path + ["*"]) })
-                }
-                if !isNestedHealthMetrics(path) { throw Conflict() }
-            }
-            if isNestedHealthMetrics(path),
-               let ai = indexed(a, by: path, preferDateForNestedHealthMetrics: true),
-               let bi = indexed(b, by: path, preferDateForNestedHealthMetrics: true) {
-                guard let ri = indexed(raw, by: path, preferDateForNestedHealthMetrics: true) else {
-                    throw Conflict()
-                }
+                guard let ri = indexedOrFolded(raw, by: path) else { throw Conflict() }
+                // Retain extensions on matching rows but don't resurrect deleted
+                // rows. New native rows use the typed encoder's representation.
                 return .array(try ai.order.compactMap { try overlay(ri.rows[$0], bi.rows[$0], ai.rows[$0], path: path + ["*"]) })
             }
         }
