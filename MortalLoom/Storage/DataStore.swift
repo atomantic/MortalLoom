@@ -55,7 +55,7 @@ actor DataStore {
     // Writes or clears the widget snapshot. Nil for fixture-backed stores
     // unless a test injects a recorder.
     private let widgetPublisher: (@Sendable (AppData) -> Void)?
-    private let widgetClearer: (@Sendable () -> Void)?
+    private let widgetClearer: (@Sendable () -> Bool)?
 
     enum CloudStatus: Sendable {
         case current, downloaded, notDownloaded, conflicted, uploading
@@ -66,7 +66,7 @@ actor DataStore {
          renameGracePeriod: Duration = .seconds(5),
          readGenomeData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) },
          widgetPublisher: (@Sendable (AppData) -> Void)? = nil,
-         widgetClearer: (@Sendable () -> Void)? = nil) {
+         widgetClearer: (@Sendable () -> Bool)? = nil) {
         self.fixtureURLs = fixtureURLs
         self.renameGracePeriod = renameGracePeriod
         self.readGenomeData = readGenomeData
@@ -654,7 +654,7 @@ actor DataStore {
         WidgetBridge.update(data: data)
     }
 
-    private static let clearWidget: @Sendable () -> Void = {
+    private static let clearWidget: @Sendable () -> Bool = {
         WidgetBridge.clear()
     }
 
@@ -663,9 +663,10 @@ actor DataStore {
         widgetPublisher(data)
     }
 
-    private func clearWidgetSnapshot(allowInSampleMode: Bool = false) {
-        guard let widgetClearer, allowInSampleMode || !sampleDataMode else { return }
-        widgetClearer()
+    @discardableResult
+    private func clearWidgetSnapshot(allowInSampleMode: Bool = false) -> Bool {
+        guard let widgetClearer, allowInSampleMode || !sampleDataMode else { return true }
+        return widgetClearer()
     }
 
     func ensureLoaded(retry: Bool = false) -> Startup {
@@ -1715,28 +1716,31 @@ actor DataStore {
     struct ResetResult: Sendable, Equatable {
         let storeCleared: Bool
         let genomeDeleted: Bool
-        var succeeded: Bool { storeCleared && genomeDeleted }
+        let widgetCleared: Bool
+        var succeeded: Bool { storeCleared && genomeDeleted && widgetCleared }
     }
 
     /// False if the store could not be replaced (genome files are then left
-    /// alone) or if a genome file survived the reset.
+    /// alone), if the widget snapshot could not be cleared, or if a genome
+    /// file survived the reset.
     func resetAllData() -> Bool {
         resetAllDataDetailed().succeeded
     }
 
-    /// Reports store erasure and genome-file deletion separately so callers
-    /// can still purge derived local state (notifications, UserDefaults) once
-    /// the empty store is committed even if genome deletion fails.
+    /// Reports store erasure, widget cleanup, and genome-file deletion
+    /// separately so callers can still purge derived local state
+    /// (notifications, UserDefaults) once the empty store is committed even
+    /// if a secondary cleanup step fails.
     func resetAllDataDetailed() -> ResetResult {
         _ = load()
         var empty = AppData.empty
         empty.genomeDataRemovedAt = nextGenomeRemovalMarker()
         guard save(empty, replacementBackupReason: "reset") else {
-            return ResetResult(storeCleared: false, genomeDeleted: false)
+            return ResetResult(storeCleared: false, genomeDeleted: false, widgetCleared: false)
         }
-        clearWidgetSnapshot()
+        let widgetCleared = clearWidgetSnapshot()
         let genomeDeleted = deleteGenomeFile()
-        return ResetResult(storeCleared: true, genomeDeleted: genomeDeleted)
+        return ResetResult(storeCleared: true, genomeDeleted: genomeDeleted, widgetCleared: widgetCleared)
     }
 
     /// Explicit recovery only. Do not let an ordinary save, reset, or

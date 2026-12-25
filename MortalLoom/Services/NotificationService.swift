@@ -31,9 +31,12 @@ final class NotificationService {
     /// data-sync, even when nothing goal-related changed).
     private var lastReconciledSet: Set<String> = []
     /// Incremented whenever stagnation alerts are cleared (reset / account
-    /// switch) so any in-flight `reconcileStagnationAlerts` call aborts across
-    /// suspension points instead of re-adding prior-account alerts.
+    /// switch) so any queued or in-flight `reconcileStagnationAlerts` call
+    /// aborts instead of re-adding prior-account alerts.
     private var reconciliationGeneration: UInt64 = 0
+    /// Serializes stagnation reconciliations and clears across `await`
+    /// suspension points so a clear never interleaves with a reconciliation.
+    private var stagnationTask: Task<Void, Never>?
 
     // MARK: Keys
 
@@ -266,49 +269,51 @@ final class NotificationService {
     /// Called after any goal/habit state change that might affect signals.
     /// Idempotent — safe to call repeatedly.
     func reconcileStagnationAlerts(_ signals: [StagnationSignal]) async {
-        let enabled = UserDefaults.standard.bool(forKey: Self.stagnationAlertsEnabledKey)
-        let center = UNUserNotificationCenter.current()
-
-        let activeSignals = signals.filter { $0.goalId != nil }
-        let activeIds = Set(activeSignals.map { Self.identifier(for: $0) })
-
-        // Short-circuit when the caller keeps passing the same signal set
-        // (e.g. Overview.recalculate firing on non-goal data-sync events).
-        // Still honour the enabled toggle — if the user just flipped it,
-        // we want to reconcile even with an unchanged set.
-        if enabled && activeIds == lastReconciledSet { return }
-
         let generation = reconciliationGeneration
-
-        // Pull the current pending set so we know what to prune.
-        let existing = await center.pendingNotificationRequests()
-        guard generation == reconciliationGeneration else { return }
-        let existingStagnationIds = existing
-            .map(\.identifier)
-            .filter { $0.hasPrefix(Self.stagnationPrefix) }
-
-        guard enabled else {
-            center.removePendingNotificationRequests(withIdentifiers: existingStagnationIds)
-            lastReconciledSet = []
-            return
-        }
-
-        // Cancel stagnation notifications whose signals no longer fire.
-        let stale = existingStagnationIds.filter { !activeIds.contains($0) }
-        if !stale.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: stale)
-        }
-
-        // Schedule any new ones that don't already have a pending request.
-        let existingSet = Set(existingStagnationIds)
-        for signal in activeSignals {
+        await enqueueStagnationWork { [self] in
             guard generation == reconciliationGeneration else { return }
-            let id = Self.identifier(for: signal)
-            guard !existingSet.contains(id) else { continue }
-            await scheduleStagnationAlert(signal, id: id, generation: generation)
-        }
-        if generation == reconciliationGeneration {
-            lastReconciledSet = activeIds
+            let enabled = UserDefaults.standard.bool(forKey: Self.stagnationAlertsEnabledKey)
+            let center = UNUserNotificationCenter.current()
+
+            let activeSignals = signals.filter { $0.goalId != nil }
+            let activeIds = Set(activeSignals.map { Self.identifier(for: $0) })
+
+            // Short-circuit when the caller keeps passing the same signal set
+            // (e.g. Overview.recalculate firing on non-goal data-sync events).
+            // Still honour the enabled toggle — if the user just flipped it,
+            // we want to reconcile even with an unchanged set.
+            if enabled && activeIds == lastReconciledSet { return }
+
+            // Pull the current pending set so we know what to prune.
+            let existing = await center.pendingNotificationRequests()
+            guard generation == reconciliationGeneration else { return }
+            let existingStagnationIds = existing
+                .map(\.identifier)
+                .filter { $0.hasPrefix(Self.stagnationPrefix) }
+
+            guard enabled else {
+                center.removePendingNotificationRequests(withIdentifiers: existingStagnationIds)
+                lastReconciledSet = []
+                return
+            }
+
+            // Cancel stagnation notifications whose signals no longer fire.
+            let stale = existingStagnationIds.filter { !activeIds.contains($0) }
+            if !stale.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: stale)
+            }
+
+            // Schedule any new ones that don't already have a pending request.
+            let existingSet = Set(existingStagnationIds)
+            for signal in activeSignals {
+                guard generation == reconciliationGeneration else { return }
+                let id = Self.identifier(for: signal)
+                guard !existingSet.contains(id) else { continue }
+                await scheduleStagnationAlert(signal, id: id, generation: generation)
+            }
+            if generation == reconciliationGeneration {
+                lastReconciledSet = activeIds
+            }
         }
     }
 
@@ -361,15 +366,28 @@ final class NotificationService {
     func clearGoalAndDeliveredNotifications() async {
         reconciliationGeneration &+= 1
         lastReconciledSet = []
-        let center = UNUserNotificationCenter.current()
-        let existing = await center.pendingNotificationRequests()
-        let stagnationIds = existing
-            .map(\.identifier)
-            .filter { $0.hasPrefix(Self.stagnationPrefix) }
-        if !stagnationIds.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: stagnationIds)
+        await enqueueStagnationWork { [self] in
+            lastReconciledSet = []
+            let center = UNUserNotificationCenter.current()
+            let existing = await center.pendingNotificationRequests()
+            let stagnationIds = existing
+                .map(\.identifier)
+                .filter { $0.hasPrefix(Self.stagnationPrefix) }
+            if !stagnationIds.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: stagnationIds)
+            }
+            center.removeAllDeliveredNotifications()
         }
-        center.removeAllDeliveredNotifications()
+    }
+
+    private func enqueueStagnationWork(_ operation: @escaping @MainActor () async -> Void) async {
+        let previous = stagnationTask
+        let task = Task { @MainActor in
+            await previous?.value
+            await operation()
+        }
+        stagnationTask = task
+        await task.value
     }
 
     // MARK: Identifier helpers

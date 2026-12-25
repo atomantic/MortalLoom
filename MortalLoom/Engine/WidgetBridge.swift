@@ -118,14 +118,18 @@ enum WidgetBridge: Sendable {
     /// Removes `widget-snapshot.json` synchronously on the serial I/O queue so
     /// any previously enqueued `update(data:)` finishes first and the file is
     /// guaranteed gone from disk before reset or account-switch cleanup returns.
-    static func clear() {
+    /// Returns false only if both deletion and the empty-snapshot fallback fail.
+    @discardableResult
+    static func clear() -> Bool {
         #if os(iOS)
         ioQueue.sync {
-            guard let url = snapshotURL() else { return }
-            removeSnapshot(at: url) {
+            guard let url = snapshotURL() else { return true }
+            return removeSnapshot(at: url) {
                 WidgetCenter.shared.reloadAllTimelines()
             }
         }
+        #else
+        return true
         #endif
     }
 
@@ -135,14 +139,15 @@ enum WidgetBridge: Sendable {
         reload: @escaping @Sendable () -> Void
     ) {
         ioQueue.async {
-            writeSnapshot(data: data, to: url, reload: reload)
+            _ = writeSnapshot(data: data, to: url, reload: reload)
         }
     }
 
+    @discardableResult
     static func clear(
         at url: URL,
         reload: @escaping @Sendable () -> Void
-    ) {
+    ) -> Bool {
         ioQueue.sync {
             removeSnapshot(at: url, reload: reload)
         }
@@ -157,38 +162,43 @@ enum WidgetBridge: Sendable {
             .appendingPathComponent("widget-snapshot.json")
     }
 
+    @discardableResult
     private static func writeSnapshot(
         data: AppData,
         to url: URL,
         reload: () -> Void
-    ) {
+    ) -> Bool {
         let snapshot = makeSnapshot(data: data)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         guard let encoded = try? encoder.encode(snapshot) else {
             widgetLogger.error("🧩 Failed to encode widget snapshot")
-            return
+            return false
         }
         do {
             let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
             try encoded.write(to: url, options: writeOptions)
             reload()
+            return true
         } catch {
             widgetLogger.error("⚠️ WidgetBridge.update failed to write snapshot: \(error.localizedDescription, privacy: .private)")
+            return false
         }
     }
 
-    private static func removeSnapshot(at url: URL, reload: () -> Void) {
+    private static func removeSnapshot(at url: URL, reload: () -> Void) -> Bool {
         do {
             try FileManager.default.removeItem(at: url)
             reload()
+            return true
         } catch let error as CocoaError where error.code == .fileNoSuchFile {
             // Already absent — still reload timelines.
             reload()
+            return true
         } catch {
             widgetLogger.error("⚠️ WidgetBridge.clear failed to remove snapshot: \(error.localizedDescription, privacy: .private); overwriting with empty snapshot")
             // Fallback so prior goal titles do not remain on disk if unlink fails.
-            writeSnapshot(data: .empty, to: url, reload: reload)
+            return writeSnapshot(data: .empty, to: url, reload: reload)
         }
     }
 }

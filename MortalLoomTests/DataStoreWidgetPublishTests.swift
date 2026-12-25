@@ -64,7 +64,7 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         let store = DataStore(
             fixtureURLs: (local, cloud),
             widgetPublisher: { rec.record($0) },
-            widgetClearer: { rec.recordClear() }
+            widgetClearer: { rec.recordClear(); return true }
         )
         guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery") }
         await store.publishWidgetSnapshot()
@@ -94,7 +94,7 @@ final class DataStoreWidgetPublishTests: XCTestCase {
             fixtureURLs: (local, accountBCloud),
             fixtureCloudStatus: { .notDownloaded },
             widgetPublisher: { rec.record($0) },
-            widgetClearer: { rec.recordClear() }
+            widgetClearer: { rec.recordClear(); return true }
         )
         guard case .needsRecovery = await accountBStore.ensureLoaded() else {
             return XCTFail("Expected recovery on account switch")
@@ -128,7 +128,7 @@ final class DataStoreWidgetPublishTests: XCTestCase {
             fixtureURLs: (local, cloud),
             fixtureCloudStatus: { cloudState.status },
             widgetPublisher: { rec.record($0) },
-            widgetClearer: { rec.recordClear() }
+            widgetClearer: { rec.recordClear(); return true }
         )
 
         guard case .ready(let initial) = await store.ensureLoaded() else {
@@ -159,7 +159,7 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         let store = DataStore(
             fixtureURLs: (local, cloud),
             widgetPublisher: { rec.record($0) },
-            widgetClearer: { rec.recordClear() }
+            widgetClearer: { rec.recordClear(); return true }
         )
         guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected ready") }
         let resetOK = await store.resetAllData()
@@ -195,7 +195,8 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         // synchronously on the serial queue after the queued update, so the
         // file is already removed before clear returns.
         WidgetBridge.enqueueUpdate(data: data, to: url) { counter.append("update2") }
-        WidgetBridge.clear(at: url) { counter.append("clear") }
+        let cleared = WidgetBridge.clear(at: url) { counter.append("clear") }
+        XCTAssertTrue(cleared)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path),
                        "clear enqueued after update must remove snapshot file before returning")
@@ -209,7 +210,7 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         let store = DataStore(
             fixtureURLs: (dir.appendingPathComponent("local.json"), nil),
             widgetPublisher: { rec.record($0) },
-            widgetClearer: { rec.recordClear() }
+            widgetClearer: { rec.recordClear(); return true }
         )
         await store.enableSampleDataMode()
         await store.invalidateICloudCaches()
