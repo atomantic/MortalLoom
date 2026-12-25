@@ -677,16 +677,32 @@ private struct BloodTestFormView: View {
     }
 
     private static func formatInputValue(_ value: Double) -> String {
-        value.isFinite && value.truncatingRemainder(dividingBy: 1) == 0
+        let raw = value.isFinite && value.truncatingRemainder(dividingBy: 1) == 0
             ? String(format: "%.0f", value)
             : String(value)
+        let sep = Locale.current.decimalSeparator ?? "."
+        return sep == "." ? raw : raw.replacingOccurrences(of: ".", with: sep)
+    }
+
+    private static func parseInputValue(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        let sep = Locale.current.decimalSeparator ?? "."
+        let normalized: String
+        if sep != "." && trimmed.contains(sep) {
+            guard !trimmed.contains(".") else { return nil }
+            normalized = trimmed.replacingOccurrences(of: sep, with: ".")
+        } else {
+            normalized = trimmed
+        }
+        guard let val = Double(normalized), val.isFinite else { return nil }
+        return val
     }
 
     private static func isInvalidInput(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return false }
-        guard let val = Double(trimmed), val.isFinite else { return true }
-        return false
+        return parseInputValue(trimmed) == nil
     }
 
     private var invalidMarkerKeys: Set<String> {
@@ -810,8 +826,7 @@ private struct BloodTestFormView: View {
     private var parsedMarkers: [String: Double] {
         var result: [String: Double] = [:]
         for (key, str) in markerValues {
-            let trimmed = str.trimmingCharacters(in: .whitespaces)
-            if !trimmed.isEmpty, let val = Double(trimmed), val.isFinite {
+            if let val = Self.parseInputValue(str) {
                 result[key] = val
             }
         }
