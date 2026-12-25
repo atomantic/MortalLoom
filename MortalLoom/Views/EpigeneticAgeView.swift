@@ -6,6 +6,9 @@ import SwiftUI
 struct EpigeneticAgeView: View {
     @Bindable var vm: GenomeViewModel
     @Binding var showingAddTest: Bool
+    @State private var testPendingDelete: EpigeneticTest?
+    @State private var showDeleteConfirm = false
+    @State private var deleteRefused = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -43,6 +46,25 @@ struct EpigeneticAgeView: View {
         }
         .padding()
         .cardStyle()
+        .saveRefusedNotice(deleteRefused)
+        .alert("Delete Test", isPresented: $showDeleteConfirm, presenting: testPendingDelete) { test in
+            Button("Delete", role: .destructive) { deleteTest(test) }
+            Button("Cancel", role: .cancel) {}
+        } message: { test in
+            Text("Are you sure you want to delete the epigenetic age test from \(DateFormatting.displayDate(test.date))?")
+        }
+    }
+
+    /// Deletes the exact test captured when the user tapped the trash button.
+    private func deleteTest(_ test: EpigeneticTest) {
+        deleteRefused = false
+        Task { @MainActor in
+            if await vm.removeEpigeneticTest(id: test.id) {
+                testPendingDelete = nil
+            } else {
+                deleteRefused = true
+            }
+        }
     }
 
     private var epigeneticEmptyState: some View {
@@ -57,9 +79,20 @@ struct EpigeneticAgeView: View {
     private var latestEpigeneticCard: some View {
         if let latest = vm.sortedEpigeneticTests.first {
             VStack(spacing: 12) {
-                Text("Latest Test — \(DateFormatting.displayDate(latest.date))")
-                    .font(.caption)
-                    .foregroundColor(.textMuted)
+                HStack(spacing: 8) {
+                    Text("Latest Test — \(DateFormatting.displayDate(latest.date))")
+                        .font(.caption)
+                        .foregroundColor(.textMuted)
+                    Button(action: {
+                        testPendingDelete = latest
+                        showDeleteConfirm = true
+                    }) {
+                        Image(systemName: "trash")
+                            .font(.caption)
+                            .foregroundColor(.danger)
+                    }
+                    .accessibilityLabel("Delete epigenetic test from \(DateFormatting.displayDate(latest.date))")
+                }
 
                 HStack(spacing: 24) {
                     ageDisplay(label: "Chronological", age: latest.chronologicalAge)
