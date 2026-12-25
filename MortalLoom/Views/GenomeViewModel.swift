@@ -65,6 +65,7 @@ final class GenomeViewModel {
     private(set) var clinvarProgress: String = ""
     var clinvarError: String?
     var clinvarDeleteFailed = false
+    var hasClinVarFiles = false
     var minimumStars: Int = 4
     var themeDisplayLimits: [ClinVarTheme: Int] = [:]
     var expandedThemes: Set<ClinVarTheme> = []
@@ -623,6 +624,7 @@ final class GenomeViewModel {
 
     func loadClinVarStatus() {
         clinvarStatus = ClinVarService.getStatus()
+        hasClinVarFiles = ClinVarService.hasAnyFiles()
         if clinvarStatus.synced {
             runClinVarScan()
         }
@@ -682,6 +684,7 @@ final class GenomeViewModel {
                 }
                 await MainActor.run {
                     self.clinvarStatus = status
+                    self.hasClinVarFiles = ClinVarService.hasAnyFiles()
                     self.isSyncingClinVar = false
                     self.runClinVarScan()
                 }
@@ -701,8 +704,9 @@ final class GenomeViewModel {
         let removed = ClinVarService.deleteClinVar()
         let actualStatus = ClinVarService.getStatus()
         clinvarStatus = actualStatus
+        hasClinVarFiles = ClinVarService.hasAnyFiles()
         clinvarProgress = ""
-        if removed && !actualStatus.synced {
+        if removed && !actualStatus.synced && !hasClinVarFiles {
             clinvarHits = []
             clinvarError = nil
             clinvarDeleteFailed = false

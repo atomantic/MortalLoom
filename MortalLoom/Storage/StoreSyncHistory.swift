@@ -6,16 +6,38 @@ struct StoreSyncHistory {
     let directory: URL
     let scope: String
 
-    private static let ownerFilename = "LocalCopyOwner"
+    private static let legacyOwnerFilename = "LocalCopyOwner"
+    static let ownerFilename = ".MortalLoomLocalCopyOwner"
 
     private var scopedDirectory: URL { directory.appendingPathComponent(scope, isDirectory: true) }
     private var baseline: URL { scopedDirectory.appendingPathComponent("LastVerifiedCloud.json") }
     private var previous: URL { scopedDirectory.appendingPathComponent("PreviousVerifiedCloud.json") }
     private var pending: URL { scopedDirectory.appendingPathComponent("PendingLocalRevision") }
     private var siblings: URL { scopedDirectory.appendingPathComponent("KnownNumberedCopies") }
-    private var owner: URL { directory.appendingPathComponent(Self.ownerFilename) }
+    private var owner: URL { Self.ownerURL(forHistoryDirectory: directory) }
+
+    /// Stored alongside the local store document (outside the backup-excluded
+    /// `MortalLoomSyncHistory/` directory) so an iOS device restore restores
+    /// both the local data and its iCloud ownership marker together.
+    static func ownerURL(forHistoryDirectory directory: URL) -> URL {
+        directory.deletingLastPathComponent().appendingPathComponent(ownerFilename)
+    }
+
+    static func migrateLegacyOwnerIfNeeded(in directory: URL) throws {
+        let fm = FileManager.default
+        let legacyOwner = directory.appendingPathComponent(legacyOwnerFilename)
+        guard fm.fileExists(atPath: legacyOwner.path) else { return }
+        let destination = ownerURL(forHistoryDirectory: directory)
+        if !fm.fileExists(atPath: destination.path) {
+            let bytes = try Data(contentsOf: legacyOwner)
+            try bytes.write(to: destination, options: [.atomic, .completeFileProtection])
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+        }
+        try fm.removeItemIfPresent(at: legacyOwner)
+    }
 
     func matchesLocalOwner() throws -> Bool {
+        try Self.migrateLegacyOwnerIfNeeded(in: directory)
         do { return try String(contentsOf: owner, encoding: .utf8) == scope }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return true }
     }
@@ -92,51 +114,108 @@ struct StoreSyncHistory {
 
     /// Removes archived historical snapshots and foreign account scopes while
     /// preserving active 3-way iCloud sync state (`LastVerifiedCloud.json`,
-    /// `PendingLocalRevision`, `KnownNumberedCopies`, and `LocalCopyOwner`).
+    /// `PendingLocalRevision`, `KnownNumberedCopies`, and the local owner marker).
+    /// Attempts every independent removal before reporting any failure.
     func purgeArchivedSnapshots() throws {
         let fm = FileManager.default
-        if let items = try fm.contentsOfDirectoryIfPresent(at: scopedDirectory, includingPropertiesForKeys: nil) {
-            for item in items {
-                let name = item.lastPathComponent
-                let isArchived = name == previous.lastPathComponent
-                    || Self.archivedPrefixes.contains { name.hasPrefix($0) }
-                guard isArchived else { continue }
-                try fm.removeItemIfPresent(at: item)
-            }
+        var firstError: Error?
+        do {
+            try Self.migrateLegacyOwnerIfNeeded(in: directory)
+        } catch {
+            firstError = firstError ?? error
         }
-        if let entries = try fm.contentsOfDirectoryIfPresent(
-            at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            for entry in entries where entry.lastPathComponent != scope && entry.lastPathComponent != owner.lastPathComponent {
-                let isDirectory = try entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
-                guard isDirectory else { continue }
-                try fm.removeItemIfPresent(at: entry)
+
+        do {
+            if let items = try fm.contentsOfDirectoryIfPresent(at: scopedDirectory, includingPropertiesForKeys: nil) {
+                for item in items {
+                    let name = item.lastPathComponent
+                    let isArchived = name == previous.lastPathComponent
+                        || Self.archivedPrefixes.contains { name.hasPrefix($0) }
+                    guard isArchived else { continue }
+                    do {
+                        try fm.removeItemIfPresent(at: item)
+                    } catch {
+                        firstError = firstError ?? error
+                    }
+                }
             }
+        } catch {
+            firstError = firstError ?? error
+        }
+
+        do {
+            if let entries = try fm.contentsOfDirectoryIfPresent(
+                at: directory,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                for entry in entries where entry.lastPathComponent != scope && entry.lastPathComponent != Self.legacyOwnerFilename {
+                    do {
+                        let isDirectory = try entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+                        guard isDirectory else { continue }
+                        try fm.removeItemIfPresent(at: entry)
+                    } catch {
+                        firstError = firstError ?? error
+                    }
+                }
+            }
+        } catch {
+            firstError = firstError ?? error
+        }
+
+        if let firstError {
+            throw firstError
         }
     }
 
     /// Removes all sync-history scope directories when no iCloud account is
-    /// currently active, preserving `LocalCopyOwner` if present so a future
-    /// account sign-in still detects ownership of the local store.
+    /// currently active, migrating and preserving the local owner marker so a
+    /// future account sign-in still detects ownership of the local store.
+    /// Attempts every independent removal before reporting any failure.
     static func purgeAllSnapshotsPreservingOwner(in directory: URL) throws {
         let fm = FileManager.default
-        guard let entries = try fm.contentsOfDirectoryIfPresent(
-            at: directory,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        var keptOwner = false
-        for entry in entries {
-            if entry.lastPathComponent == ownerFilename {
-                keptOwner = true
-                continue
-            }
-            try fm.removeItemIfPresent(at: entry)
+        var firstError: Error?
+        var legacyOwnerMigrated = true
+        do {
+            try migrateLegacyOwnerIfNeeded(in: directory)
+        } catch {
+            legacyOwnerMigrated = false
+            firstError = firstError ?? error
         }
-        if !keptOwner {
-            try fm.removeItemIfPresent(at: directory)
+
+        var keptLegacyOwner = false
+        do {
+            if let entries = try fm.contentsOfDirectoryIfPresent(
+                at: directory,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) {
+                for entry in entries {
+                    if !legacyOwnerMigrated && entry.lastPathComponent == legacyOwnerFilename {
+                        keptLegacyOwner = true
+                        continue
+                    }
+                    do {
+                        try fm.removeItemIfPresent(at: entry)
+                    } catch {
+                        firstError = firstError ?? error
+                    }
+                }
+            }
+        } catch {
+            firstError = firstError ?? error
+        }
+
+        if !keptLegacyOwner && firstError == nil {
+            do {
+                try fm.removeItemIfPresent(at: directory)
+            } catch {
+                firstError = firstError ?? error
+            }
+        }
+
+        if let firstError {
+            throw firstError
         }
     }
 
@@ -147,6 +226,7 @@ struct StoreSyncHistory {
     }
 
     private func createDirectory() throws {
+        try Self.migrateLegacyOwnerIfNeeded(in: directory)
         try FileManager.default.createPrivateExcludedDirectory(at: directory)
         try FileManager.default.createPrivateExcludedDirectory(at: scopedDirectory)
     }

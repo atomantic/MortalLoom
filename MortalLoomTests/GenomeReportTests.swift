@@ -146,6 +146,25 @@ final class GenomeReportTests: XCTestCase {
     }
 
     func testResolvedTalkingPointResolvesAliasesAndFormatsMultipleMedications() {
+        let aliasOnlyHit = ClinVarHit(
+            rsid: "rs3918290",
+            genotype: "C/T",
+            entry: ClinVarEntry(
+                gene: "DPYD",
+                severity: "drug_response",
+                conditions: ["5-fluorouracil response"],
+                reviewStars: 3,
+                significance: "",
+                submissions: 1
+            )
+        )
+        let aliasOnlySource = PriorityFindingSource.clinvar(aliasOnlyHit)
+        let aliasOnlyPoints = GenomePriorityEngine.actions(for: aliasOnlySource)
+            .compactMap { $0.resolvedTalkingPoint(for: aliasOnlySource) }
+        XCTAssertTrue(aliasOnlyPoints.contains {
+            $0.contains("in DPYD.") && $0.contains("Before prescribing fluorouracil,")
+        })
+
         let aliasHit = ClinVarHit(
             rsid: "rs3918290",
             genotype: "C/T",
@@ -250,9 +269,17 @@ final class GenomeReportTests: XCTestCase {
     }
 
     func testPrevisitDeduplicatesDrugResponseTalkingPointsCaseInsensitively() throws {
+        let source1 = PriorityFindingSource.clinvar(drugHit(rsid: "rs4244285", gene: "cyp2c19", condition: "clopidogrel response"))
+        let source2 = PriorityFindingSource.clinvar(drugHit(rsid: "rs4986893", gene: "CYP2C19", condition: "Clopidogrel response"))
+
+        let resolved1 = try XCTUnwrap(GenomePriorityEngine.actions(for: source1).compactMap { $0.resolvedTalkingPoint(for: source1) }.first)
+        let resolved2 = try XCTUnwrap(GenomePriorityEngine.actions(for: source2).compactMap { $0.resolvedTalkingPoint(for: source2) }.first)
+        XCTAssertNotEqual(resolved1, resolved2, "Precondition: resolved talking points must differ in case")
+        XCTAssertEqual(resolved1.lowercased(), resolved2.lowercased(), "Precondition: resolved talking points must match case-insensitively")
+
         let finding1 = PriorityFinding(
             id: "rs4244285:clopidogrel response",
-            source: .clinvar(drugHit(rsid: "rs4244285", gene: "CYP2C19", condition: "clopidogrel response")),
+            source: source1,
             score: 0.9,
             topAction: nil,
             actionCount: 0,
@@ -260,7 +287,7 @@ final class GenomeReportTests: XCTestCase {
         )
         let finding2 = PriorityFinding(
             id: "rs4986893:Clopidogrel response",
-            source: .clinvar(drugHit(rsid: "rs4986893", gene: "CYP2C19", condition: "Clopidogrel response")),
+            source: source2,
             score: 0.85,
             topAction: nil,
             actionCount: 0,
@@ -280,7 +307,7 @@ final class GenomeReportTests: XCTestCase {
 
         XCTAssertEqual(points.count, 1)
         let first = try XCTUnwrap(points.first)
-        XCTAssertTrue(first.contains("Before prescribing clopidogrel,"), "Should preserve the first talking point's display text")
+        XCTAssertEqual(first, resolved1, "Should preserve the first talking point's exact display text")
     }
 
     func testPrevisitDrugResponseListsHitAndGenotype() {

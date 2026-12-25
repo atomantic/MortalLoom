@@ -435,6 +435,7 @@ actor DataStore {
         ) else { return }
 
         var usableFolders: [URL] = []
+        var unusableFolders: [URL] = []
         for url in urls {
             guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
                   let contents = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) else {
@@ -444,10 +445,13 @@ actor DataStore {
                 removePrunedItem(url, label: "empty recovery backup")
             } else if contents.contains(where: Self.isRestorableRecoveryBackupFile) {
                 usableFolders.append(url)
+            } else {
+                unusableFolders.append(url)
             }
         }
 
         pruneSortedEntries(usableFolders, keeping: maxBackups, label: "recovery backup")
+        pruneSortedEntries(unusableFolders, keeping: maxBackups, label: "non-restorable recovery backup")
     }
 
     private static func isRestorableRecoveryBackupFile(_ url: URL) -> Bool {
@@ -535,6 +539,9 @@ actor DataStore {
             guard !hardenedSnapshotDirectories.contains(directory),
                   fm.fileExists(atPath: directory.path) else { continue }
             do {
+                if directory == syncHistoryDirectory {
+                    try StoreSyncHistory.migrateLegacyOwnerIfNeeded(in: syncHistoryDirectory)
+                }
                 try fm.hardenPrivateExcludedDirectory(at: directory)
                 hardenedSnapshotDirectories.insert(directory)
             } catch {

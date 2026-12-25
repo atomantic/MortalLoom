@@ -398,9 +398,7 @@ enum ClinVarService {
 
     // MARK: - Delete
 
-    @discardableResult
-    static func deleteClinVar() -> Bool {
-        let fm = FileManager.default
+    private static var managedFileURLs: [URL] {
         let local = DataStore.localDocumentsDirectory
         var urls = [
             local.appendingPathComponent(indexFileName),
@@ -410,8 +408,19 @@ enum ClinVarService {
             urls.append(cloud.appendingPathComponent(indexFileName))
             urls.append(cloud.appendingPathComponent(metaFileName))
         }
+        return urls
+    }
+
+    static func hasAnyFiles() -> Bool {
+        let fm = FileManager.default
+        return managedFileURLs.contains { fm.fileExists(atPath: $0.path) }
+    }
+
+    @discardableResult
+    static func deleteClinVar() -> Bool {
+        let fm = FileManager.default
         var succeeded = true
-        for url in urls {
+        for url in managedFileURLs {
             do {
                 try fm.removeItemIfPresent(at: url)
             } catch {

@@ -38,7 +38,7 @@ struct ClinVarView: View {
                     Spacer()
                 }
 
-                if (vm.clinvarStatus.synced || vm.clinvarDeleteFailed) && !vm.isSyncingClinVar {
+                if (vm.clinvarStatus.synced || vm.clinvarDeleteFailed || vm.hasClinVarFiles) && !vm.isSyncingClinVar {
                     HStack(spacing: 12) {
                         if vm.clinvarStatus.synced {
                             Button(action: { vm.syncClinVar() }) {
@@ -52,13 +52,13 @@ struct ClinVarView: View {
                         }
 
                         Button(role: .destructive, action: { showDeleteConfirmation = true }) {
-                            Label(vm.clinvarDeleteFailed && !vm.clinvarStatus.synced ? "Retry Remove" : "Remove", systemImage: "trash")
+                            Label(!vm.clinvarStatus.synced ? "Retry Remove" : "Remove", systemImage: "trash")
                                 .font(.caption)
                                 .fontWeight(.medium)
                                 .foregroundColor(.danger)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(vm.clinvarDeleteFailed && !vm.clinvarStatus.synced ? "Retry removing ClinVar database" : "Remove ClinVar database")
+                        .accessibilityLabel(!vm.clinvarStatus.synced ? "Retry removing ClinVar database" : "Remove ClinVar database")
 
                         Spacer()
                     }

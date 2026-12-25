@@ -1306,7 +1306,9 @@ final class DataStoreRecoveryTests: XCTestCase {
             ["ConflictingEdit-", "ArchivedCloudConflict-", "ReviewedCloudCopy-",
              "UnpublishedLocalCopy-", "LocalBeforeCloudAcceptance-"].contains { name.hasPrefix($0) }
         })
-        XCTAssertTrue(fm.fileExists(atPath: historyRoot.appendingPathComponent("LocalCopyOwner").path))
+        let ownerMarker = StoreSyncHistory.ownerURL(forHistoryDirectory: historyRoot)
+        XCTAssertTrue(fm.fileExists(atPath: ownerMarker.path))
+        XCTAssertNotEqual(try ownerMarker.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
 
         // Active iCloud sync remains healthy and writable.
         guard case .ready = await store.ensureLoaded() else { return XCTFail("Active sync should remain ready") }
@@ -1334,25 +1336,20 @@ final class DataStoreRecoveryTests: XCTestCase {
 
         let historyRoot = dir.appendingPathComponent("MortalLoomSyncHistory", isDirectory: true)
         let oldScope = historyRoot.appendingPathComponent("old-scope", isDirectory: true)
-        let ownerMarker = historyRoot.appendingPathComponent("LocalCopyOwner")
+        let legacyOwnerMarker = historyRoot.appendingPathComponent("LocalCopyOwner")
+        let migratedOwnerMarker = StoreSyncHistory.ownerURL(forHistoryDirectory: historyRoot)
         try fm.createDirectory(at: oldScope, withIntermediateDirectories: true)
         try bytes.write(to: oldScope.appendingPathComponent("LastVerifiedCloud.json"))
-        try Data("prior-account-scope".utf8).write(to: ownerMarker)
+        try Data("prior-account-scope".utf8).write(to: legacyOwnerMarker)
         _ = await store.backupCurrentFile(reason: "reset")
 
         let purged = await store.purgeLocalBackupsAndRecoveryHistory()
         XCTAssertTrue(purged)
         XCTAssertFalse(fm.fileExists(atPath: dir.appendingPathComponent("backups").path))
-        XCTAssertFalse(fm.fileExists(atPath: oldScope.path))
-        XCTAssertTrue(fm.fileExists(atPath: ownerMarker.path), "LocalCopyOwner must survive signed-out purge")
-        XCTAssertEqual(try String(contentsOf: ownerMarker, encoding: .utf8), "prior-account-scope")
-
-        // When no LocalCopyOwner exists, the empty MortalLoomSyncHistory directory is removed.
-        try fm.removeItem(at: ownerMarker)
-        try fm.createDirectory(at: oldScope, withIntermediateDirectories: true)
-        let purgedWithoutOwner = await store.purgeLocalBackupsAndRecoveryHistory()
-        XCTAssertTrue(purgedWithoutOwner)
         XCTAssertFalse(fm.fileExists(atPath: historyRoot.path))
+        XCTAssertTrue(fm.fileExists(atPath: migratedOwnerMarker.path), "LocalCopyOwner must be migrated and survive signed-out purge")
+        XCTAssertEqual(try String(contentsOf: migratedOwnerMarker, encoding: .utf8), "prior-account-scope")
+        XCTAssertNotEqual(try migratedOwnerMarker.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
     }
 
     func testPreExistingSnapshotDirectoriesAreHardenedOnStoreOpen() async throws {
