@@ -40,6 +40,47 @@ extension FileManager {
         let localDate = modificationDate(at: local) ?? .distantPast
         return cloudDate >= localDate ? cloud : local
     }
+
+    /// Applies owner-only (`0o700`) permissions and excludes an existing
+    /// directory from iOS device backups (iCloud Device Backup / Finder).
+    func hardenPrivateExcludedDirectory(at url: URL) throws {
+        try setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        var mutableURL = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try mutableURL.setResourceValues(values)
+    }
+
+    /// Creates a private directory with owner-only (`0o700`) permissions and
+    /// excludes it from iOS device backups (iCloud Device Backup / Finder).
+    func createPrivateExcludedDirectory(at url: URL) throws {
+        try createDirectory(at: url, withIntermediateDirectories: true,
+                            attributes: [.posixPermissions: 0o700])
+        try hardenPrivateExcludedDirectory(at: url)
+    }
+
+    /// Removes the item at `url` if it exists, ignoring missing-file errors.
+    func removeItemIfPresent(at url: URL) throws {
+        do {
+            try removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return
+        }
+    }
+
+    /// Lists directory contents if the directory exists, returning `nil` only
+    /// for missing-directory errors so permission or I/O failures propagate.
+    func contentsOfDirectoryIfPresent(
+        at url: URL,
+        includingPropertiesForKeys keys: [URLResourceKey]?,
+        options mask: DirectoryEnumerationOptions = []
+    ) throws -> [URL]? {
+        do {
+            return try contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
 }
 
 actor DataStore {
@@ -213,6 +254,7 @@ actor DataStore {
     /// Guards `iCloudWriteUnavailable` so the failure toast fires at most once
     /// per launch instead of on every save while iCloud stays unreachable.
     private var didWarnICloudUnavailable = false
+    private var hardenedSnapshotDirectories: Set<URL> = []
 
     /// Debug-only: switch this store into in-memory mode so writes don't
     /// touch disk or iCloud. Irreversible for the process lifetime.
@@ -285,6 +327,14 @@ actor DataStore {
         return ubiquityContainerURL?.appendingPathComponent("Documents/MortalLoom.json")
     }
 
+    private var syncHistoryDirectory: URL {
+        localURL.deletingLastPathComponent().appendingPathComponent("MortalLoomSyncHistory", isDirectory: true)
+    }
+
+    private var recoveryBackupsDirectory: URL {
+        localURL.deletingLastPathComponent().appendingPathComponent("Recovery Backups", isDirectory: true)
+    }
+
     private func syncHistory() throws -> StoreSyncHistory? {
         let scope: String
         if let fixtureURLs {
@@ -296,7 +346,7 @@ actor DataStore {
             scope = SharedStoreDocument.signature(token)
         }
         return StoreSyncHistory(
-            directory: localURL.deletingLastPathComponent().appendingPathComponent("MortalLoomSyncHistory", isDirectory: true),
+            directory: syncHistoryDirectory,
             scope: scope
         )
     }
@@ -346,7 +396,7 @@ actor DataStore {
         }
 
         do {
-            try fm.createDirectory(at: backupsDirectory, withIntermediateDirectories: true)
+            try fm.createPrivateExcludedDirectory(at: backupsDirectory)
         } catch {
             logger.error("💾 backup dir create failed: \(error.localizedDescription, privacy: .private)")
             return nil
@@ -369,23 +419,118 @@ actor DataStore {
 
     /// Delete oldest backups so at most `maxBackups` remain.
     private func pruneBackups() {
+        pruneDirectory(backupsDirectory, keeping: maxBackups, label: "backup")
+    }
+
+    /// Delete confirmed-empty recovery folders and prune oldest usable recovery
+    /// backup folders so at most `maxBackups` remain.
+    private func pruneRecoveryBackups() {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
-            at: backupsDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
+            at: recoveryBackupsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
             options: [.skipsHiddenFiles]
         ) else { return }
 
+        var usableFolders: [URL] = []
+        for url in urls {
+            guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                  let contents = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) else {
+                continue
+            }
+            if contents.isEmpty {
+                removePrunedItem(url, label: "empty recovery backup")
+            } else {
+                usableFolders.append(url)
+            }
+        }
+
+        pruneSortedEntries(usableFolders, keeping: maxBackups, label: "recovery backup")
+    }
+
+    private func pruneDirectory(_ directory: URL, keeping limit: Int, label: String) {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        pruneSortedEntries(urls, keeping: limit, label: label)
+    }
+
+    private func pruneSortedEntries(_ urls: [URL], keeping limit: Int, label: String) {
         let sorted = urls.sorted { lhs, rhs in
             let ld = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             let rd = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             return ld > rd // newest first
         }
 
-        guard sorted.count > maxBackups else { return }
-        for url in sorted[maxBackups...] {
-            try? fm.removeItem(at: url)
-            logger.info("💾 pruned old backup \(url.lastPathComponent, privacy: .public)")
+        guard sorted.count > limit else { return }
+        for url in sorted[limit...] {
+            removePrunedItem(url, label: label)
+        }
+    }
+
+    private func removePrunedItem(_ url: URL, label: String) {
+        do {
+            try FileManager.default.removeItem(at: url)
+            logger.info("💾 pruned old \(label, privacy: .public) \(url.lastPathComponent, privacy: .public)")
+        } catch {
+            logger.warning("💾 failed to prune old \(label, privacy: .public) \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
+    /// Permanently deletes local automatic backups, recovery backups, and
+    /// archived sync snapshots (plus foreign account sync-history scopes) while
+    /// keeping the active iCloud sync baseline intact. When no iCloud account
+    /// is active, removes all sync-history scopes while preserving
+    /// `LocalCopyOwner` if present (removing `MortalLoomSyncHistory/` entirely
+    /// only when that marker is absent).
+    @discardableResult
+    func purgeLocalBackupsAndRecoveryHistory() -> Bool {
+        guard !sampleDataMode else { return false }
+        let fm = FileManager.default
+        var succeeded = true
+
+        for directory in [backupsDirectory, recoveryBackupsDirectory] {
+            do {
+                try fm.removeItemIfPresent(at: directory)
+            } catch {
+                logger.error("💾 failed to purge \(directory.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .private)")
+                succeeded = false
+            }
+        }
+
+        do {
+            if let history = try syncHistory() {
+                try history.purgeArchivedSnapshots()
+            } else {
+                try StoreSyncHistory.purgeAllSnapshotsPreservingOwner(in: syncHistoryDirectory)
+            }
+        } catch {
+            logger.error("💾 failed to purge sync history snapshots: \(error.localizedDescription, privacy: .private)")
+            succeeded = false
+        }
+
+        return succeeded
+    }
+
+    /// Applies owner-only (`0o700`) permissions and `isExcludedFromBackup = true`
+    /// to any pre-existing local snapshot directories (for installs upgrading
+    /// from versions that created them without those attributes). Tracks
+    /// completion per directory so transient failures retry on a later load.
+    private func hardenExistingSnapshotDirectoriesIfNeeded() {
+        guard !sampleDataMode else { return }
+        let fm = FileManager.default
+        for directory in [backupsDirectory, recoveryBackupsDirectory, syncHistoryDirectory] {
+            guard !hardenedSnapshotDirectories.contains(directory),
+                  fm.fileExists(atPath: directory.path) else { continue }
+            do {
+                try fm.hardenPrivateExcludedDirectory(at: directory)
+                hardenedSnapshotDirectories.insert(directory)
+            } catch {
+                logger.warning("💾 Could not harden \(directory.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .private)")
+            }
         }
     }
 
@@ -512,6 +657,7 @@ actor DataStore {
     // HealthKit-only data is valid JSON and counts as user data; neither fact
     // establishes that iCloud has downloaded the latest version of the file.
     func load() -> AppData {
+        hardenExistingSnapshotDirectoriesIfNeeded()
         if loaded || needsRecovery { return data }
         cloudWait = nil
         let local = readStoreFile(localURL)
@@ -1003,7 +1149,7 @@ actor DataStore {
 
     private func backupCloudBytes(_ bytes: Data, reason: String) -> Bool {
         do {
-            try FileManager.default.createDirectory(at: backupsDirectory, withIntermediateDirectories: true)
+            try FileManager.default.createPrivateExcludedDirectory(at: backupsDirectory)
             let path = backupsDirectory.appendingPathComponent("MortalLoom-\(Self.backupStampFormatter.string(from: Date())).\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))-cloud-\(reason).json")
             try bytes.write(to: path, options: [.completeFileProtection, .withoutOverwriting])
             return true
@@ -1859,8 +2005,7 @@ actor DataStore {
                 }
             }
         }
-        let legacyDir = localURL.deletingLastPathComponent().appendingPathComponent("Recovery Backups", isDirectory: true)
-        let legacyFolders = (try? fm.contentsOfDirectory(at: legacyDir, includingPropertiesForKeys: nil)) ?? []
+        let legacyFolders = (try? fm.contentsOfDirectory(at: recoveryBackupsDirectory, includingPropertiesForKeys: nil)) ?? []
         let numbered = cloudWait == .missingFile && recoveryReason != .accountChanged
             ? iCloudURL.flatMap { try? RenamedCloudDocument.siblings(of: $0) } ?? [] : []
         let copies = numbered + (history?.snapshotURLs() ?? []) + legacyFolders.flatMap {
@@ -1964,14 +2109,12 @@ actor DataStore {
         let cloudURL = iCloudURL
         let fm = FileManager.default
         guard cloudURL != nil || fixtureURLs != nil || fm.ubiquityIdentityToken == nil else { return false }
-        let folder = localURL.deletingLastPathComponent()
-            .appendingPathComponent("Recovery Backups", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = recoveryBackupsDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var restoredBytes = backup
         do {
             if let cloudURL, !ensureICloudReachable(cloudURL) { return false }
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true,
-                                   attributes: [.posixPermissions: 0o700])
+            try fm.createPrivateExcludedDirectory(at: recoveryBackupsDirectory)
+            try fm.createPrivateExcludedDirectory(at: folder)
             try preserveRecoveryCopy(at: localURL, in: folder, as: "Local.json")
             if let cloudURL {
                 let coordinator = NSFileCoordinator()
@@ -2020,14 +2163,29 @@ actor DataStore {
             }
         } catch {
             logger.error("💾 Explicit recovery could not complete: \(error.localizedDescription, privacy: .private)")
+            cleanupFailedRecoveryFolder(folder)
             return false
         }
+        pruneRecoveryBackups()
         needsRecovery = false
         loaded = false
         cloudBaseline = nil
         // Only this exact recovery upload may be read while still in flight.
         lastPublishedCloudBytes = cloudURL == nil ? nil : restoredBytes
         return true
+    }
+
+    private func cleanupFailedRecoveryFolder(_ folder: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: folder.path) else { return }
+        // Only remove the folder when enumeration succeeds and proves it is
+        // empty; an enumeration error must never delete preserved copies.
+        if let contents = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil),
+           contents.isEmpty {
+            try? fm.removeItemIfPresent(at: folder)
+        } else {
+            pruneRecoveryBackups()
+        }
     }
 
     private func preserveRecoveryCopy(at source: URL, in folder: URL, as name: String) throws {
