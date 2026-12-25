@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UniformTypeIdentifiers
+#endif
 
 // MARK: - Semantic Color Aliases (Apple Design Standards)
 //
@@ -487,16 +490,35 @@ extension LinearGradient {
 
 // MARK: - Clipboard
 
-/// Cross-platform clipboard write. Wraps the UIKit/AppKit pasteboard so views
-/// (e.g. the genome "Copy talking point" buttons) don't each repeat the
-/// `#if os` branch.
+/// Cross-platform clipboard write for sensitive text (currently only the genome
+/// "Copy talking point" strings, which contain clinical genetic disclosures).
+///
+/// - iOS: the item is `localOnly` (no Handoff Universal Clipboard broadcast) and
+///   expires after 300 seconds. The UTI is `public.utf8-plain-text`, the same type
+///   `UIPasteboard.string` uses, so ordinary text fields still paste it.
+/// - macOS: the item is `currentHostOnly` (no Universal Clipboard) and tagged with
+///   `org.nspasteboard.TransientType` and `org.nspasteboard.ConcealedType` so
+///   clipboard managers skip archiving it. Plain Cmd+V still works.
 enum Clipboard {
+    static let sensitiveExpiration: TimeInterval = 300
+
     static func copy(_ string: String) {
         #if os(iOS)
-        UIPasteboard.general.string = string
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: string]],
+            options: [
+                .localOnly: true,
+                .expirationDate: Date().addingTimeInterval(sensitiveExpiration)
+            ]
+        )
         #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(string, forType: .string)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
+        pasteboard.setString(string, forType: .string)
+        for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType"] {
+            pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
+        }
         #endif
     }
 }
