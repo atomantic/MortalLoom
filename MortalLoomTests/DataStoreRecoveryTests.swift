@@ -928,6 +928,162 @@ final class DataStoreRecoveryTests: XCTestCase {
         await assertNoGenomeFiles(f)
     }
 
+    func testSyncedDeletionRejectsFutureDatedImportAndLateCloudUpload() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let offline = try Data(contentsOf: f.localGenome)
+        let otherDir = f.dir.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: otherDir, withIntermediateDirectories: false)
+        let other = DataStore(fixtureURLs: (otherDir.appendingPathComponent("local.json"), f.cloud))
+        let result = await other.clearGenomeData()
+        XCTAssertEqual(result, .removed)
+
+        try offline.write(to: f.cloudGenome)
+        for url in [f.localGenome, f.cloudGenome] {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(3600)],
+                                                  ofItemAtPath: url.path)
+        }
+        let changed = await f.store.reloadIfNeeded()
+        XCTAssertTrue(changed)
+        await assertNoGenomeFiles(f)
+        let record = await f.store.getData().genomeScanRecord
+        XCTAssertNil(record)
+    }
+
+    func testReimportSurvivesOldDatesAndFailedStaleCopyDeletion() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let stale = try Data(contentsOf: f.localGenome)
+        let result = await f.store.clearGenomeData()
+        XCTAssertEqual(result, .removed)
+        let marker = await f.store.getData().genomeDataRemovedAt
+        let raw = "# build 37\nrs123\t1\t42\tAA\n"
+        let saved = await f.store.saveGenomeFile(raw, removalMarker: marker)
+        XCTAssertEqual(saved, .saved)
+        for url in [f.localGenome, f.cloudGenome] {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
+                                                  ofItemAtPath: url.path)
+        }
+        let relaunched = DataStore(fixtureURLs: (f.local, f.cloud))
+        let content = await relaunched.loadGenomeFile()
+        XCTAssertEqual(content, raw)
+        for url in [f.localGenome, f.cloudGenome] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        }
+
+        // A failed deletion of a stale, apparently newer copy must not mask
+        // the valid reimport or return stale DNA.
+        try stale.write(to: f.localGenome)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
+                                              ofItemAtPath: f.localGenome.path)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: f.localGenome.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: f.localGenome.path) }
+        let current = await relaunched.loadGenomeFile()
+        XCTAssertEqual(current, raw)
+    }
+
+    func testTaggedCopiesCannotAdvanceTheDeletionClock() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let future = Date().addingTimeInterval(86400)
+        for url in [f.localGenome, f.cloudGenome] {
+            try FileManager.default.setAttributes([.modificationDate: future], ofItemAtPath: url.path)
+        }
+        let cleared = await f.store.clearGenomeData()
+        XCTAssertEqual(cleared, .removed)
+        let marker = await f.store.getData().genomeDataRemovedAt
+        XCTAssertLessThan(try XCTUnwrap(marker), Int(future.timeIntervalSince1970 * 1000))
+        await assertNoGenomeFiles(f)
+    }
+
+    func testLegacyGenomeStillUsesModificationDate() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let result = await f.store.clearGenomeData()
+        XCTAssertEqual(result, .removed)
+        try Data("old".utf8).write(to: f.localGenome)
+        try Data("new".utf8).write(to: f.cloudGenome)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
+                                              ofItemAtPath: f.localGenome.path)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
+                                              ofItemAtPath: f.cloudGenome.path)
+        let content = await f.store.loadGenomeFile()
+        XCTAssertEqual(content, "new")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.localGenome.path))
+    }
+
+    func testRemoveAndResetDeleteNumberedGenomesAndPlaceholdersOnly() async throws {
+        for reset in [false, true] {
+            let f = try await makeGenomeFixture()
+            defer { try? FileManager.default.removeItem(at: f.dir) }
+            let folders = [f.localGenome, f.cloudGenome].map { $0.deletingLastPathComponent() }
+            let conflicts = folders.flatMap { folder in
+                ["genome-raw 2.txt", ".genome-raw 12.txt.icloud"].map { folder.appendingPathComponent($0) }
+            }
+            let unrelated = folders.flatMap { folder in
+                ["genome-raw notes.txt", "genome-raw 2.csv", "other 2.txt"].map { folder.appendingPathComponent($0) }
+            }
+            for url in conflicts { try Data().write(to: url) }
+            for url in unrelated { try Data("fixture".utf8).write(to: url) }
+            for url in [f.localGenome, f.cloudGenome] { try FileManager.default.removeItem(at: url) }
+            let visible = await f.store.hasGenomeFile()
+            XCTAssertTrue(visible)
+            if reset {
+                let success = await f.store.resetAllData()
+                XCTAssertTrue(success)
+            } else {
+                let result = await f.store.clearGenomeData()
+                XCTAssertEqual(result, .removed)
+            }
+            for url in conflicts { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
+            for url in unrelated { XCTAssertEqual(try Data(contentsOf: url), Data("fixture".utf8)) }
+            let remaining = await f.store.hasGenomeFile()
+            XCTAssertFalse(remaining)
+        }
+    }
+
+    func testCloudConflictDeletionStaysVisibleWhileContainerIsUnavailable() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let container = f.cloud.deletingLastPathComponent()
+        let offline = f.dir.appendingPathComponent("offline")
+        let conflict = container.appendingPathComponent("genome-raw 2.txt")
+        try FileManager.default.copyItem(at: f.cloudGenome, to: conflict)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: conflict.path)
+        defer {
+            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: conflict.path)
+            try? FileManager.default.setAttributes([.immutable: false],
+                                                  ofItemAtPath: offline.appendingPathComponent(conflict.lastPathComponent).path)
+        }
+        let result = await f.store.clearGenomeData()
+        XCTAssertEqual(result, .fileRemains)
+        await assertNoGenomeFiles(f)
+        try FileManager.default.moveItem(at: container, to: offline)
+        let retryVisible = await f.store.hasGenomeFile()
+        XCTAssertTrue(retryVisible)
+        try FileManager.default.moveItem(at: offline, to: container)
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: conflict.path)
+        _ = await f.store.reloadIfNeeded()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: conflict.path))
+        let remaining = await f.store.hasGenomeFile()
+        XCTAssertFalse(remaining)
+    }
+
+    func testChangedOwnerBlocksGenomeAccessAfterLoad() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let original = try Data(contentsOf: f.localGenome)
+        let owner = f.local.deletingLastPathComponent().appendingPathComponent(StoreSyncHistory.ownerFilename)
+        try Data("different-account".utf8).write(to: owner)
+        let read = await f.store.loadGenomeFile()
+        let saved = await f.store.saveGenomeFile("new", removalMarker: nil)
+        XCTAssertNil(read)
+        XCTAssertEqual(saved, .failed)
+        for url in [f.localGenome, f.cloudGenome] {
+            XCTAssertEqual(try Data(contentsOf: url), original)
+        }
+    }
+
     func testMergeDropsAScanThatHasNotSeenTheDeletion() throws {
         var scanned = AppData.empty
         scanned.genomeScanRecord = GenomeScanRecord(scannedAt: Date(timeIntervalSince1970: 0),
@@ -1029,14 +1185,19 @@ final class DataStoreRecoveryTests: XCTestCase {
     func testRecoveryBlockedStoreKeepsGenomeFiles() async throws {
         let f = try await makeGenomeFixture()
         defer { try? FileManager.default.removeItem(at: f.dir) }
+        let original = try Data(contentsOf: f.localGenome)
         try malformedGoalFile(existingData()).write(to: f.cloud)
         let blocked = DataStore(fixtureURLs: (f.local, f.cloud))
+        let read = await blocked.loadGenomeFile()
+        let saved = await blocked.saveGenomeFile("new", removalMarker: nil)
+        XCTAssertNil(read)
+        XCTAssertEqual(saved, .failed)
         let cleared = await blocked.clearGenomeData()
         let reset = await blocked.resetAllData()
         XCTAssertEqual(cleared, .refused)
         XCTAssertFalse(reset)
         for url in [f.localGenome, f.cloudGenome] {
-            XCTAssertEqual(try Data(contentsOf: url), Data("raw genome".utf8))
+            XCTAssertEqual(try Data(contentsOf: url), original)
         }
     }
 

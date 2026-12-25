@@ -4,19 +4,23 @@ import Foundation
 /// A numbered sibling is evidence of a possible rename, not permission to
 /// publish its contents. DataStore checks the account and exact revision.
 enum RenamedCloudDocument {
-    static func siblings(of main: URL) throws -> [URL] {
+    static func siblings(of main: URL, includingPlaceholders: Bool = false) throws -> [URL] {
         let stem = main.deletingPathExtension().lastPathComponent + " "
         let directory = main.deletingLastPathComponent()
         let ext = "." + main.pathExtension
         // URL enumeration can rewrite /var to /private/var on macOS. Preserve
         // the main file's parent for exact review and export identity checks.
-        return try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { name in
+        let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        let siblings: [URL] = entries.compactMap { entry in
+            let name = includingPlaceholders && entry.hasPrefix(".") && entry.hasSuffix(".icloud")
+                ? String(entry.dropFirst().dropLast(".icloud".count)) : entry
             guard name.hasPrefix(stem), name.hasSuffix(ext) else { return nil }
             let suffix = name.dropFirst(stem.count).dropLast(ext.count)
             guard suffix.first != "0", suffix.allSatisfy({ $0.isASCII && $0.isNumber }),
                   (Int(suffix) ?? 0) >= 2 else { return nil }
             return directory.appendingPathComponent(name, isDirectory: false)
         }
+        return includingPlaceholders ? Array(Set(siblings)) : siblings
     }
 
     static func isRegularFile(_ url: URL) -> Bool {
