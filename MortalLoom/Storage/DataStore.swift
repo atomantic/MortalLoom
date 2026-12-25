@@ -67,6 +67,20 @@ extension FileManager {
             return
         }
     }
+
+    /// Lists directory contents if the directory exists, returning `nil` only
+    /// for missing-directory errors so permission or I/O failures propagate.
+    func contentsOfDirectoryIfPresent(
+        at url: URL,
+        includingPropertiesForKeys keys: [URLResourceKey]?,
+        options mask: DirectoryEnumerationOptions = []
+    ) throws -> [URL]? {
+        do {
+            return try contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
 }
 
 actor DataStore {
@@ -419,10 +433,11 @@ actor DataStore {
 
         var usableFolders: [URL] = []
         for url in urls {
-            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-            if isDirectory,
-               let contents = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil),
-               contents.isEmpty {
+            guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                  let contents = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) else {
+                continue
+            }
+            if contents.isEmpty {
                 removePrunedItem(url, label: "empty recovery backup")
             } else {
                 usableFolders.append(url)

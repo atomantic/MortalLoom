@@ -95,8 +95,7 @@ struct StoreSyncHistory {
     /// `PendingLocalRevision`, `KnownNumberedCopies`, and `LocalCopyOwner`).
     func purgeArchivedSnapshots() throws {
         let fm = FileManager.default
-        if fm.fileExists(atPath: scopedDirectory.path) {
-            let items = try fm.contentsOfDirectory(at: scopedDirectory, includingPropertiesForKeys: nil)
+        if let items = try fm.contentsOfDirectoryIfPresent(at: scopedDirectory, includingPropertiesForKeys: nil) {
             for item in items {
                 let name = item.lastPathComponent
                 let isArchived = name == previous.lastPathComponent
@@ -105,14 +104,13 @@ struct StoreSyncHistory {
                 try fm.removeItemIfPresent(at: item)
             }
         }
-        if fm.fileExists(atPath: directory.path) {
-            let entries = try fm.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            )
+        if let entries = try fm.contentsOfDirectoryIfPresent(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) {
             for entry in entries where entry.lastPathComponent != scope && entry.lastPathComponent != owner.lastPathComponent {
-                let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                let isDirectory = try entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
                 guard isDirectory else { continue }
                 try fm.removeItemIfPresent(at: entry)
             }
@@ -124,12 +122,11 @@ struct StoreSyncHistory {
     /// account sign-in still detects ownership of the local store.
     static func purgeAllSnapshotsPreservingOwner(in directory: URL) throws {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: directory.path) else { return }
-        let entries = try fm.contentsOfDirectory(
+        guard let entries = try fm.contentsOfDirectoryIfPresent(
             at: directory,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
-        )
+        ) else { return }
         var keptOwner = false
         for entry in entries {
             if entry.lastPathComponent == ownerFilename {
