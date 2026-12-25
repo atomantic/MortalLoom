@@ -149,8 +149,9 @@ enum SharedStoreDocument: Codable, Equatable {
     /// A replacement document (an older export or backup) must not forget a
     /// later genome deletion, or surviving copies would be read again.
     static func keepingGenomeRemoval(_ bytes: Data, at marker: Int?) throws -> Data {
-        guard let marker, var fields = try parse(bytes).fields,
-              fields[genomeRemovalKey]?.number ?? 0 < Decimal(marker) else { return bytes }
+        guard let marker, var fields = try parse(bytes).fields else { return bytes }
+        let incoming = fields[genomeRemovalKey]?.number ?? 0
+        guard incoming < Decimal(marker) || incoming >= Decimal(AppData.genomeRemovalMarkerLimit) else { return bytes }
         fields[genomeRemovalKey] = .number(Decimal(marker))
         fields["genomeScanRecord"] = nil
         return try encoded(Self.object(fields))

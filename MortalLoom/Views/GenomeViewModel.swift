@@ -545,9 +545,13 @@ final class GenomeViewModel {
                 importError = nil
                 importTask = Task {
                     let written = await DataStore.shared.saveGenomeFile(cleaned)
+                    guard written.saved else {
+                        importError = "MortalLoom couldn’t save the genome file. Free up storage and try again."
+                        return
+                    }
                     // A reset since the write has already deleted this import.
-                    guard await DataStore.shared.getData().genomeDataRemovedAt == written else { return }
-                    removalMarker = written
+                    guard await DataStore.shared.getData().genomeDataRemovedAt == written.removalMarker else { return }
+                    removalMarker = written.removalMarker
                     genomeGeneration += 1
                     hasStoredGenomeData = true
                     totalVariantCount = parseResult.variants.count

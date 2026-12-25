@@ -958,6 +958,25 @@ final class DataStoreRecoveryTests: XCTestCase {
         let after = await f.store.getData()
         XCTAssertEqual(after.genomeDataRemovedAt, marker)
         XCTAssertNil(after.genomeScanRecord, "The export's scan came from the deleted file")
+
+        var bogus = try JSONDecoder().decode(AppData.self, from: older)
+        bogus.genomeDataRemovedAt = Int.max
+        let importedBogus = await f.store.importData(from: try JSONEncoder().encode(bogus))
+        XCTAssertTrue(importedBogus)
+        let final = await f.store.getData()
+        XCTAssertEqual(final.genomeDataRemovedAt, marker)
+        XCTAssertNil(final.genomeScanRecord)
+    }
+
+    func testGenomeImportReportsWhenNoCopyWasWritten() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A directory where the file belongs makes the write fail.
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("genome-raw.txt"),
+                                                withIntermediateDirectories: false)
+        let store = DataStore(fixtureURLs: (dir.appendingPathComponent("local.json"), nil))
+        let written = await store.saveGenomeFile("raw genome")
+        XCTAssertFalse(written.saved)
     }
 
     func testRecoveryBlockedStoreKeepsGenomeFiles() async throws {

@@ -1465,10 +1465,11 @@ actor DataStore {
 
     // MARK: - Genome File
 
-    /// Returns `genomeDataRemovedAt` as of this write, for the scan that follows.
+    /// `saved` is false when no copy could be written. `removalMarker` is
+    /// `genomeDataRemovedAt` as of this write, for the scan that follows.
     @discardableResult
-    func saveGenomeFile(_ content: String) -> Int? {
-        if sampleDataMode { sampleGenome = content; return data.genomeDataRemovedAt }
+    func saveGenomeFile(_ content: String) -> (saved: Bool, removalMarker: Int?) {
+        if sampleDataMode { sampleGenome = content; return (true, data.genomeDataRemovedAt) }
         invalidateGenomeRead()
         // A new import must always read as newer than the last deletion, even
         // within the same millisecond or behind another device's clock.
@@ -1478,12 +1479,14 @@ actor DataStore {
         func stamp(_ url: URL) {
             try? FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
         }
-        guard let data = content.data(using: .utf8) else { return removedAt }
+        var saved = false
+        guard let data = content.data(using: .utf8) else { return (saved, removedAt) }
         // Genome data is the most sensitive payload in the app — full data
         // protection while the device is locked.
         do {
             try data.write(to: localGenomeURL, options: [.atomic, .completeFileProtection])
             stamp(localGenomeURL)
+            saved = true
         } catch {
             logger.error("🧬 Failed to write local genome file: \(error.localizedDescription, privacy: .private)")
         }
@@ -1491,12 +1494,13 @@ actor DataStore {
             do {
                 try data.write(to: cloudURL, options: [.atomic, .completeFileProtectionUnlessOpen])
                 stamp(cloudURL)
+                saved = true
             } catch {
                 logger.error("🧬 Failed to write iCloud genome file: \(error.localizedDescription, privacy: .private)")
                 noteICloudUnavailable()
             }
         }
-        return removedAt
+        return (saved, removedAt)
     }
 
     /// iCloud can stall a synchronous read even when it reports the file as
