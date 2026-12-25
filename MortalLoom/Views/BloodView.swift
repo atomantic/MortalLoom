@@ -682,6 +682,19 @@ private struct BloodTestFormView: View {
             : String(value)
     }
 
+    private static func isInvalidInput(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return false }
+        guard let val = Double(trimmed), val.isFinite else { return true }
+        return false
+    }
+
+    private var invalidMarkerKeys: Set<String> {
+        Set(markerValues.compactMap { key, str in
+            Self.isInvalidInput(str) ? key : nil
+        })
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -705,6 +718,13 @@ private struct BloodTestFormView: View {
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
+
+                    if !invalidMarkerKeys.isEmpty {
+                        Text("Fix invalid marker values before saving.")
+                            .font(.caption)
+                            .foregroundColor(.danger)
+                            .padding(.horizontal)
+                    }
                 }
                 .padding(.vertical, 10)
                 .background(Color.bg)
@@ -740,7 +760,7 @@ private struct BloodTestFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveTest() }
-                        .disabled(isSaving || parsedMarkers.isEmpty)
+                        .disabled(isSaving || parsedMarkers.isEmpty || !invalidMarkerKeys.isEmpty)
                 }
             }
             .saveRefusedNotice(saveRefused)
@@ -748,23 +768,33 @@ private struct BloodTestFormView: View {
     }
 
     private func markerRow(ref: BloodMarkerRef) -> some View {
-        HStack(spacing: 8) {
-            Text(ref.label)
-                .font(.subheadline)
-                .foregroundColor(.textPrimary)
-            Spacer(minLength: 8)
-            TextField("—", text: binding(for: ref.key))
-                #if os(iOS)
-                .keyboardType(.decimalPad)
-                #endif
-                .multilineTextAlignment(.trailing)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 80)
-                .accessibilityLabel("Enter \(ref.label) value in \(ref.unit)")
-            Text(ref.unit.isEmpty ? " " : ref.unit)
-                .font(.caption)
-                .foregroundColor(.textMuted)
-                .frame(width: 44, alignment: .leading)
+        let isInvalid = invalidMarkerKeys.contains(ref.key)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text(ref.label)
+                    .font(.subheadline)
+                    .foregroundColor(.textPrimary)
+                Spacer(minLength: 8)
+                TextField("—", text: binding(for: ref.key))
+                    #if os(iOS)
+                    .keyboardType(.decimalPad)
+                    #endif
+                    .multilineTextAlignment(.trailing)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 80)
+                    .accessibilityLabel("Enter \(ref.label) value in \(ref.unit)")
+                Text(ref.unit.isEmpty ? " " : ref.unit)
+                    .font(.caption)
+                    .foregroundColor(.textMuted)
+                    .frame(width: 44, alignment: .leading)
+            }
+            if isInvalid {
+                Text("Enter a valid number")
+                    .font(.caption2)
+                    .foregroundColor(.danger)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 52)
+            }
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 16)
@@ -789,6 +819,7 @@ private struct BloodTestFormView: View {
     }
 
     private func saveTest() {
+        guard invalidMarkerKeys.isEmpty else { return }
         let dateStr = DateFormatting.dateString(testDate)
         let test = BloodTest(
             id: existingTest?.id ?? UUID(),
