@@ -238,6 +238,7 @@ struct SmallWidgetView: View {
                 Text(apexTitle)
                     .font(.system(size: 12, weight: .bold))
                     .lineLimit(2)
+                    .privacySensitive()
 
                 Spacer(minLength: 0)
 
@@ -246,6 +247,7 @@ struct SmallWidgetView: View {
                         .font(.system(size: 32, weight: .heavy, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(alignmentColor(alignment))
+                        .privacySensitive()
                     Text("aligned")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -264,6 +266,7 @@ struct SmallWidgetView: View {
                     Image(systemName: categoryIcon(top.category))
                         .font(.caption)
                         .foregroundStyle(urgencyColor(top))
+                        .privacySensitive()
                     Text("MortalLoom")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -272,11 +275,13 @@ struct SmallWidgetView: View {
                 Text(top.title)
                     .font(.system(size: 14, weight: .bold))
                     .lineLimit(2)
+                    .privacySensitive()
 
                 if let target = top.targetDate {
                     Text(dueDateLabel(target, from: entry.date))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(urgencyColor(top))
+                        .privacySensitive()
                 }
 
                 Spacer(minLength: 0)
@@ -292,20 +297,24 @@ struct SmallWidgetView: View {
                     }
                 }
                 .frame(height: 6)
+                .privacySensitive()
 
                 HStack {
                     Text(String(format: "%.0f%%", top.progressPercent))
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .monospacedDigit()
+                        .privacySensitive()
                     Spacer()
                     if snapshot.overdueCount > 0 {
                         Text("\(snapshot.overdueCount) overdue")
                             .font(.system(size: 9))
                             .foregroundStyle(.red)
+                            .privacySensitive()
                     } else if snapshot.needsCheckInCount > 0 {
                         Text("\(snapshot.needsCheckInCount) need check-in")
                             .font(.system(size: 9))
                             .foregroundStyle(.orange)
+                            .privacySensitive()
                     }
                 }
             }
@@ -359,6 +368,7 @@ struct MediumWidgetView: View {
                         Text(apexTitle)
                             .font(.system(size: 13, weight: .bold))
                             .lineLimit(1)
+                            .privacySensitive()
                     }
                     Spacer()
                     if let alignment = snapshot.alignmentScore {
@@ -367,6 +377,7 @@ struct MediumWidgetView: View {
                                 .font(.system(size: 20, weight: .heavy, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(alignmentColor(alignment))
+                                .privacySensitive()
                             Text("aligned")
                                 .font(.system(size: 8, weight: .semibold))
                                 .foregroundStyle(.secondary)
@@ -386,6 +397,7 @@ struct MediumWidgetView: View {
                         .italic()
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .privacySensitive()
                         .padding(.top, 2)
                 }
             }
@@ -403,6 +415,7 @@ struct MediumWidgetView: View {
                     Text("\(snapshot.activeCount) active")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
+                        .privacySensitive()
                 }
 
                 ForEach(Array(snapshot.goals.prefix(3).enumerated()), id: \.offset) { _, goal in
@@ -417,6 +430,7 @@ struct MediumWidgetView: View {
                         Text("\(snapshot.overdueCount) overdue")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.red)
+                            .privacySensitive()
                     }
                 }
             }
@@ -458,6 +472,7 @@ struct MediumWidgetView: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
+        .privacySensitive()
     }
 }
 
@@ -479,6 +494,7 @@ struct CircularWidgetView: View {
                     }
                     .gaugeStyle(.accessoryCircular)
                     .tint(.red)
+                    .privacySensitive()
                 }
                 .containerBackground(.fill.tertiary, for: .widget)
             } else {
@@ -489,6 +505,7 @@ struct CircularWidgetView: View {
                         .font(.system(size: 14, weight: .bold))
                 }
                 .gaugeStyle(.accessoryCircular)
+                .privacySensitive()
                 .containerBackground(.fill.tertiary, for: .widget)
             }
         } else {
@@ -516,11 +533,13 @@ struct RectangularWidgetView: View {
                 Text(top.title)
                     .font(.system(.body, design: .rounded, weight: .bold))
                     .lineLimit(1)
+                    .privacySensitive()
 
                 if let target = top.targetDate {
                     Text(dueDateLabel(target, from: entry.date))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .privacySensitive()
                 }
             }
             .containerBackground(.fill.tertiary, for: .widget)
@@ -541,10 +560,13 @@ struct InlineWidgetView: View {
         if let snapshot = entry.snapshot {
             if snapshot.overdueCount > 0 {
                 Text("\(snapshot.overdueCount) overdue goal\(snapshot.overdueCount == 1 ? "" : "s")")
+                    .privacySensitive()
             } else if let top = snapshot.goals.first, let target = top.targetDate {
                 Text("\(top.title): \(dueDateLabel(target, from: entry.date))")
+                    .privacySensitive()
             } else {
                 Text("\(snapshot.activeCount) active goals")
+                    .privacySensitive()
             }
         } else {
             Text("MortalLoom")
