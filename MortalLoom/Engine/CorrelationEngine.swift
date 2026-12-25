@@ -45,6 +45,18 @@ struct AlcoholSleepDataPoint: DatedCorrelationPoint {
     let nextNightTotalHours: Double? // total sleep hours the following night
 }
 
+struct AlcoholHRVDataPoint: Sendable {
+    let date: String
+    let hrv: Double?
+    let alcoholGrams: Double
+}
+
+struct AlcoholHRVCorrelation: Sendable {
+    let points: [AlcoholHRVDataPoint]
+    let avgDrinking: Double?
+    let avgSober: Double?
+}
+
 /// Nicotine usage over the last 30 days paired with same-day heart rate, plus a
 /// high-vs-low comparison summarising the heart-rate difference between the
 /// user's nicotine (or higher-usage) days and their clean (or lower-usage) days.
@@ -383,6 +395,29 @@ enum CorrelationEngine {
                 avgCardioRecovery: recoverySum / Double(count)
             )
         }.sorted { $0.date < $1.date }
+    }
+
+    // MARK: - Alcohol → HRV
+
+    /// Pair the last 30 days of alcohol intake with same-day HRV.
+    static func alcoholHRVCorrelation(
+        drinks: [AlcoholDrink],
+        healthMetrics: [HealthMetricEntry],
+        now: Date = Date()
+    ) -> AlcoholHRVCorrelation {
+        let days = (0..<30).reversed().map { DateFormatting.dateString(daysAgo: $0, from: now) }
+        let metricsByDate = Dictionary(healthMetrics.map { ($0.date, $0) }, uniquingKeysWith: { _, latest in latest })
+        let drinksByDate = Dictionary(grouping: drinks.filter { $0.abv > 1 }, by: \.date)
+        let points = days.map { day in
+            let grams = (drinksByDate[day] ?? []).reduce(0.0) { $0 + $1.gramsAlcohol }
+            return AlcoholHRVDataPoint(date: day, hrv: metricsByDate[day]?.hrv, alcoholGrams: grams)
+        }
+
+        return AlcoholHRVCorrelation(
+            points: points,
+            avgDrinking: points.filter { $0.alcoholGrams > 1 }.compactAverage(\.hrv),
+            avgSober: points.filter { $0.alcoholGrams <= 1 }.compactAverage(\.hrv)
+        )
     }
 
     // MARK: - Nicotine → Heart Rate

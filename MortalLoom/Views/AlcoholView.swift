@@ -12,9 +12,6 @@ struct AlcoholView: View {
 
     // Health metrics for correlation charts
     @State private var healthMetrics: [HealthMetricEntry] = []
-    private var metricsByDate: [String: HealthMetricEntry] {
-        Dictionary(healthMetrics.map { ($0.date, $0) }, uniquingKeysWith: { _, latest in latest })
-    }
 
     // Form
     @State private var alcoName = ""
@@ -162,31 +159,16 @@ struct AlcoholView: View {
 
     @ViewBuilder
     private var alcoholHrvCorrelation: some View {
-        let days = last30DayStrings()
-        let drinksByDate = Dictionary(grouping: alcoholDrinks.filter { $0.abv > 1.0 }, by: \.date)
+        let model = CorrelationEngine.alcoholHRVCorrelation(drinks: alcoholDrinks, healthMetrics: healthMetrics)
 
-        // Build correlation data
-        let correlationData: [(date: String, hrv: Double?, alcoholGrams: Double)] = days.map { day in
-            let metric = metricsByDate[day]
-            let grams = (drinksByDate[day] ?? []).reduce(0.0) { $0 + $1.gramsAlcohol }
-            return (day, metric?.hrv, grams)
-        }
-
-        // Calculate summary stats
-        let drinkingDays = correlationData.filter { $0.alcoholGrams > 1 && $0.hrv != nil }
-        let soberDays = correlationData.filter { $0.alcoholGrams <= 1 && $0.hrv != nil }
-        let avgDrinking = drinkingDays.compactAverage(\.hrv) ?? 0
-        let avgSober = soberDays.compactAverage(\.hrv) ?? 0
-        let hasData = !drinkingDays.isEmpty && !soberDays.isEmpty
-
-        if hasData {
+        if let avgDrinking = model.avgDrinking, let avgSober = model.avgSober {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Alcohol + HRV Correlation")
                     .font(.headline)
                     .foregroundColor(.textPrimary)
 
                 Chart {
-                    ForEach(correlationData, id: \.date) { item in
+                    ForEach(model.points, id: \.date) { item in
                         if item.alcoholGrams > 0 {
                             BarMark(
                                 x: .value("Date", item.date),
@@ -248,7 +230,7 @@ struct AlcoholView: View {
                         Text("Difference")
                             .font(.caption2)
                             .foregroundColor(.textMuted)
-                        Text(String(format: "%.1f%%", pctDiff) + (pctDiff > 0 ? " lower" : " higher"))
+                        Text(String(format: "%.1f%%", abs(pctDiff)) + (pctDiff > 0 ? " lower" : " higher"))
                             .font(.subheadline.bold())
                             .foregroundColor(pctDiff > 0 ? .danger : .success)
                     }
