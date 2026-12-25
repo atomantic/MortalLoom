@@ -74,7 +74,17 @@ final class GenomeViewModel {
     /// (see `tryResolvePendingFinding`) — lives here, not in the view, so a
     /// cold-launch `.openGenomeFinding` tap-back can open the right finding
     /// once data lands.
-    var selectedFinding: PriorityFindingSource?
+    var selectedFinding: PriorityFindingSource? {
+        didSet {
+            if selectedFinding != oldValue {
+                selectedFindingGeneration += 1
+                actionError = nil
+            }
+        }
+    }
+    var actionError: String?
+    private(set) var isSavingFindingState = false
+    private var selectedFindingGeneration = 0
     /// Whether the full-screen Genome Visit Mode (`GenomeVisitModeView`) is
     /// presented. Lives here — like `selectedFinding` — so the deep-in-the-tree
     /// "Start Doctor Visit" button (`GenomeScanView`) can raise it and the host
@@ -427,29 +437,73 @@ final class GenomeViewModel {
     }
 
     func snoozeAllActions(for finding: PriorityFindingSource) {
+        guard !isSavingFindingState else { return }
+        isSavingFindingState = true
+        actionError = nil
+        let generation = selectedFindingGeneration
         Task {
-            for action in actionsForFinding(finding) {
-                await DataStore.shared.setGenomeActionStatus(
-                    rsid: finding.findingKey,
-                    actionId: action.id,
-                    status: .snoozed
-                )
+            defer { isSavingFindingState = false }
+            let saved = await DataStore.shared.setGenomeActionStatus(
+                rsid: finding.findingKey,
+                actionId: GenomeActionState.findingSentinelActionId,
+                status: .snoozed
+            )
+            guard saved else {
+                if selectedFindingGeneration == generation {
+                    actionError = "Couldn’t snooze this finding. MortalLoom couldn’t safely save its data. Try again."
+                }
+                return
             }
-            selectedFinding = nil
+            if selectedFindingGeneration == generation {
+                selectedFinding = nil
+            }
             await load()
         }
     }
 
     func dismissAllActions(for finding: PriorityFindingSource) {
+        guard !isSavingFindingState else { return }
+        isSavingFindingState = true
+        actionError = nil
+        let generation = selectedFindingGeneration
         Task {
-            for action in actionsForFinding(finding) {
-                await DataStore.shared.setGenomeActionStatus(
-                    rsid: finding.findingKey,
-                    actionId: action.id,
-                    status: .dismissed
-                )
+            defer { isSavingFindingState = false }
+            let saved = await DataStore.shared.setGenomeActionStatus(
+                rsid: finding.findingKey,
+                actionId: GenomeActionState.findingSentinelActionId,
+                status: .dismissed
+            )
+            guard saved else {
+                if selectedFindingGeneration == generation {
+                    actionError = "Couldn’t dismiss this finding. MortalLoom couldn’t safely save its data. Try again."
+                }
+                return
             }
-            selectedFinding = nil
+            if selectedFindingGeneration == generation {
+                selectedFinding = nil
+            }
+            await load()
+        }
+    }
+
+    func restoreFinding(_ finding: PriorityFindingSource) {
+        guard !isSavingFindingState else { return }
+        isSavingFindingState = true
+        actionError = nil
+        let generation = selectedFindingGeneration
+        let actionIds = actionsForFinding(finding).map(\.id)
+        Task {
+            defer { isSavingFindingState = false }
+            let saved = await DataStore.shared.restoreGenomeFinding(
+                rsid: finding.findingKey,
+                actionIds: actionIds
+            )
+            guard saved else {
+                if selectedFindingGeneration == generation {
+                    actionError = "Couldn’t restore this finding. MortalLoom couldn’t safely save its data. Try again."
+                }
+                return
+            }
             await load()
         }
     }

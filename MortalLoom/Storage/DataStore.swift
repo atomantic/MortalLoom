@@ -1462,6 +1462,42 @@ actor DataStore {
         return save(d)
     }
 
+    /// Restore a snoozed or dismissed genome finding back to active priorities
+    /// in a single save. Removes the finding-level sentinel entry first, then
+    /// resets only legacy per-action states that would still hide the finding
+    /// (unexpired `.snoozed` actions, or `.dismissed` actions when every
+    /// matched action is dismissed).
+    @discardableResult
+    func restoreGenomeFinding(rsid: String, actionIds: [String], now: Date = Date()) -> Bool {
+        var d = load()
+        let sentinelKey = GenomeActionState.sentinelKey(for: rsid)
+        d.genomeActionStates.removeValue(forKey: sentinelKey)
+
+        let today = DateFormatting.dateString(now)
+        let resetAllDismissed = !actionIds.isEmpty && actionIds.allSatisfy { actionId in
+            let key = GenomeActionState.key(rsid: rsid, actionId: actionId)
+            return d.genomeActionStates[key]?.status == .dismissed
+        }
+
+        for actionId in actionIds {
+            let key = GenomeActionState.key(rsid: rsid, actionId: actionId)
+            guard let existing = d.genomeActionStates[key] else { continue }
+            let isUnexpiredSnooze = existing.status == .snoozed
+                && DateFormatting.daysSince(existing.updatedAt, now: now) < GenomePriorityEngine.snoozeDays
+            guard isUnexpiredSnooze || (resetAllDismissed && existing.status == .dismissed) else { continue }
+            d.genomeActionStates[key] = GenomeActionState(
+                key: key,
+                status: .pending,
+                updatedAt: today,
+                note: existing.note,
+                linkedGoalId: existing.linkedGoalId,
+                linkedHabitId: existing.linkedHabitId,
+                linkedVisitNoteId: existing.linkedVisitNoteId
+            )
+        }
+        return save(d)
+    }
+
     /// Add a doctor visit note. When `autoDiscussPending` is true (the default,
     /// used by the detail sheet's quick "add note" form), any pending actions on
     /// the same finding are flipped to `discussed` and stamped with
@@ -1476,7 +1512,8 @@ actor DataStore {
         d.genomeVisitNotes.append(note)
         if autoDiscussPending {
             let prefix = "\(note.findingKey):"
-            for (key, state) in d.genomeActionStates where key.hasPrefix(prefix) && state.status == .pending {
+            let sentinelKey = GenomeActionState.sentinelKey(for: note.findingKey)
+            for (key, state) in d.genomeActionStates where key.hasPrefix(prefix) && key != sentinelKey && state.status == .pending {
                 d.genomeActionStates[key] = GenomeActionState(
                     key: key,
                     status: .discussed,
