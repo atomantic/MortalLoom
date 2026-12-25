@@ -223,14 +223,17 @@ enum SharedStoreDocument: Codable, Equatable {
         indexed(rows, by: path) ?? (isTopLevelHealthMetrics(path) ? foldedHealthMetrics(rows) : nil)
     }
 
+    private static func sameHealthMetrics(_ lhs: Self?, _ rhs: Self?) -> Bool {
+        if lhs == rhs { return true }
+        guard let l = lhs?.rows, let r = rhs?.rows,
+              let li = indexedOrFolded(l, by: ["healthMetrics"]),
+              let ri = indexedOrFolded(r, by: ["healthMetrics"]) else { return false }
+        return li.rows == ri.rows
+    }
+
     private static func overlay(_ raw: Self?, _ before: Self?, _ after: Self?, path: [String] = []) throws -> Self? {
         let isHealthMetrics = isTopLevelHealthMetrics(path)
-        let sameHealthMetricsByDate: Bool = {
-            guard isHealthMetrics, let a = after?.rows, let b = before?.rows,
-                  let ai = indexed(a, by: path), let bi = indexed(b, by: path) else { return false }
-            return ai.rows == bi.rows
-        }()
-        if before == after || sameHealthMetricsByDate {
+        if before == after || (isHealthMetrics && sameHealthMetrics(before, after)) {
             if isHealthMetrics, let rawRows = raw?.rows, indexed(rawRows, by: path) == nil,
                let folded = foldedHealthMetrics(rawRows) {
                 return .array(folded.order.compactMap { folded.rows[$0] })
@@ -316,8 +319,8 @@ enum SharedStoreDocument: Codable, Equatable {
             return .array(merged)
         }
         if isHealthMetrics {
-            if local == base { return remote }
-            if remote == base || local == remote { return local }
+            if sameHealthMetrics(local, base) { return remote }
+            if sameHealthMetrics(remote, base) || sameHealthMetrics(local, remote) { return local }
         }
         throw Conflict()
     }
