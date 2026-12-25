@@ -51,6 +51,7 @@ struct BloodView: View {
     @State private var correlationData: [CorrelationDataPoint] = []
     @State private var trendAlerts: [BloodTrendEngine.MarkerTrend] = []
     @State private var showingAddForm = false
+    @State private var editingTest: BloodTest?
     @State private var pdfExport: PDFExport?
     @State private var isLoading = true
     @State private var containerWidth: CGFloat = Layout.defaultContainerWidth
@@ -138,6 +139,13 @@ struct BloodView: View {
         .sheet(isPresented: $showingAddForm) {
             BloodTestFormView(onSave: { test in
                 let saved = await DataStore.shared.addBloodTest(test)
+                await loadData()
+                return saved
+            })
+        }
+        .sheet(item: $editingTest) { test in
+            BloodTestFormView(existingTest: test, onSave: { updated in
+                let saved = await DataStore.shared.updateBloodTest(updated, replacing: test)
                 await loadData()
                 return saved
             })
@@ -476,12 +484,17 @@ struct BloodView: View {
 
     private var testList: some View {
         ForEach(sortedTests.reversed()) { test in
-            BloodTestCardView(test: test, containerWidth: containerWidth, onDelete: {
-                Task {
-                    await DataStore.shared.removeBloodTest(id: test.id)
-                    await loadData()
+            BloodTestCardView(
+                test: test,
+                containerWidth: containerWidth,
+                onEdit: { editingTest = test },
+                onDelete: {
+                    Task {
+                        await DataStore.shared.removeBloodTest(id: test.id)
+                        await loadData()
+                    }
                 }
-            })
+            )
         }
     }
 
@@ -513,6 +526,7 @@ struct BloodView: View {
 private struct BloodTestCardView: View {
     let test: BloodTest
     let containerWidth: CGFloat
+    let onEdit: () -> Void
     let onDelete: () -> Void
     @State private var showDeleteConfirm = false
 
@@ -532,6 +546,12 @@ private struct BloodTestCardView: View {
                 Text("\(test.markers.count) markers")
                     .font(.caption)
                     .foregroundColor(.textMuted)
+                Button(action: onEdit) {
+                    Image(systemName: "pencil")
+                        .font(.caption)
+                        .foregroundColor(.accentColor)
+                }
+                .accessibilityLabel("Edit blood test from \(DateFormatting.displayDate(test.date))")
                 Button(action: { showDeleteConfirm = true }) {
                     Image(systemName: "trash")
                         .font(.caption)
@@ -630,19 +650,37 @@ private struct BloodTestCardView: View {
     }
 }
 
-// MARK: - Add Blood Test Form
+// MARK: - Blood Test Form
 
 private struct BloodTestFormView: View {
+    let existingTest: BloodTest?
     let onSave: (BloodTest) async -> Bool
     @Environment(\.dismiss) private var dismiss
 
-    @State private var testDate = Date()
-    @State private var markerValues: [String: String] = [:]
+    @State private var testDate: Date
+    @State private var markerValues: [String: String]
     @State private var selectedCategory = 0
     @State private var isSaving = false
     @State private var saveRefused = false
 
     private static let tabLabels = ["Metabolic", "Lipids", "CBC", "Thyroid", "Other"]
+
+    init(existingTest: BloodTest? = nil, onSave: @escaping (BloodTest) async -> Bool) {
+        self.existingTest = existingTest
+        self.onSave = onSave
+
+        let initialDate = existingTest.flatMap { DateFormatting.dateFromString($0.date) } ?? Date()
+        _testDate = State(initialValue: initialDate)
+
+        let initialMarkers = existingTest?.markers.mapValues(Self.formatInputValue) ?? [:]
+        _markerValues = State(initialValue: initialMarkers)
+    }
+
+    private static func formatInputValue(_ value: Double) -> String {
+        value.isFinite && value.truncatingRemainder(dividingBy: 1) == 0
+            ? String(format: "%.0f", value)
+            : String(value)
+    }
 
     var body: some View {
         NavigationStack {
@@ -693,7 +731,7 @@ private struct BloodTestFormView: View {
                 .background(Color.bg)
             }
             .background(Color.bg)
-            .navigationTitle("Add Blood Test")
+            .navigationTitle(existingTest == nil ? "Add Blood Test" : "Edit Blood Test")
             .inlineNavigationTitle()
             .macSheetFrame()
             .toolbar {
@@ -742,7 +780,8 @@ private struct BloodTestFormView: View {
     private var parsedMarkers: [String: Double] {
         var result: [String: Double] = [:]
         for (key, str) in markerValues {
-            if let val = Double(str.trimmingCharacters(in: .whitespaces)), !str.isEmpty {
+            let trimmed = str.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty, let val = Double(trimmed), val.isFinite {
                 result[key] = val
             }
         }
@@ -751,7 +790,11 @@ private struct BloodTestFormView: View {
 
     private func saveTest() {
         let dateStr = DateFormatting.dateString(testDate)
-        let test = BloodTest(date: dateStr, markers: parsedMarkers)
+        let test = BloodTest(
+            id: existingTest?.id ?? UUID(),
+            date: dateStr,
+            markers: parsedMarkers
+        )
         commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(test) }
     }
 }
