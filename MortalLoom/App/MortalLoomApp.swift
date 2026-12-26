@@ -385,14 +385,19 @@ struct ContentView: View {
         // only iOS uses ContentView.selectedPage as the source of truth.
         .onReceive(NotificationCenter.default.publisher(for: .navigateToPage)) { notif in
             if let page = notif.object as? AppPage {
+                NavigationFocus.clearIfSuperseded(navigatingTo: page)
                 selectedPage = page
             }
+        }
+        .onChange(of: selectedPage) { _, newPage in
+            NavigationFocus.clearIfSuperseded(navigatingTo: newPage)
         }
         .onOpenURL { url in
             guard let route = DeepLinkRouter.parse(url) else {
                 appLogger.warning("🔗 unrecognised URL: \(url.absoluteString, privacy: .private)")
                 return
             }
+            NavigationFocus.clearIfSuperseded(navigatingTo: route.targetPage)
             selectedPage = route.targetPage
             route.applySideEffects()
         }
@@ -724,11 +729,16 @@ struct MacContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .navigateToPage)) { notif in
             if let page = notif.object as? AppPage {
+                NavigationFocus.clearIfSuperseded(navigatingTo: page)
                 selectedPage = page
             }
         }
+        .onChange(of: selectedPage) { _, newPage in
+            NavigationFocus.clearIfSuperseded(navigatingTo: newPage)
+        }
         .onOpenURL { url in
             guard let route = DeepLinkRouter.parse(url) else { return }
+            NavigationFocus.clearIfSuperseded(navigatingTo: route.targetPage)
             selectedPage = route.targetPage
             route.applySideEffects()
         }

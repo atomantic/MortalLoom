@@ -152,4 +152,118 @@ extension Notification.Name {
     /// scan data has loaded. Used by the "🧬 Suggested by your DNA" banner
     /// on Habit/Goal edit sheets to tap back to the originating finding.
     static let openGenomeFinding = Notification.Name("openGenomeFinding")
+    /// Posted with a `String` object (canonical `BloodMarkerRef.key`) to switch
+    /// `BloodPage` to `.tests` and focus that marker in `BloodView` /
+    /// `BloodTestFormView`.
+    static let focusBloodMarker = Notification.Name("focusBloodMarker")
+    /// Posted with a `String` object (`LifestyleField.rawValue`) to scroll
+    /// `LifestyleView` to the matching questionnaire row.
+    static let focusLifestyleField = Notification.Name("focusLifestyleField")
+    /// Posted with a `String` object (`HabitTab.rawValue`) to switch
+    /// `HabitsPage` to the requested tab (e.g. `.alcohol` for `.alcoholIntake`).
+    static let focusHabitTab = Notification.Name("focusHabitTab")
+}
+
+// MARK: - NavigationFocus
+
+/// Pending focus targets queued before a destination view mounts (cold
+/// navigation). The sender stores the target before posting `.navigateToPage`
+/// and the focus notification; the destination view consumes it either in
+/// `.onReceive` (warm) or `.task`/`.onAppear` (cold).
+@MainActor
+enum NavigationFocus {
+    enum PendingTarget: Equatable {
+        case bloodMarker(String)
+        case lifestyleField(LifestyleField)
+        case habitTab(HabitTab)
+
+        var targetPage: AppPage {
+            switch self {
+            case .bloodMarker: .blood
+            case .lifestyleField: .lifestyle
+            case .habitTab: .habits
+            }
+        }
+    }
+
+    private(set) static var pendingTarget: PendingTarget?
+
+    static var pendingBloodMarkerKey: String? {
+        if case .bloodMarker(let key) = pendingTarget { return key }
+        return nil
+    }
+
+    static var pendingLifestyleField: LifestyleField? {
+        if case .lifestyleField(let field) = pendingTarget { return field }
+        return nil
+    }
+
+    static var pendingHabitTab: HabitTab? {
+        if case .habitTab(let tab) = pendingTarget { return tab }
+        return nil
+    }
+
+    static func clear() {
+        pendingTarget = nil
+    }
+
+    /// Invalidates any pending focus whose destination page does not match a
+    /// superseding navigation request.
+    static func clearIfSuperseded(navigatingTo page: AppPage?) {
+        if let pendingTarget, pendingTarget.targetPage != page {
+            self.pendingTarget = nil
+        }
+    }
+
+    static func consumeBloodMarkerKey(matching key: String? = nil) -> String? {
+        guard case .bloodMarker(let pending) = pendingTarget else { return nil }
+        if let key, pending != key { return nil }
+        pendingTarget = nil
+        return pending
+    }
+
+    static func consumeLifestyleField(matching field: LifestyleField? = nil) -> LifestyleField? {
+        guard case .lifestyleField(let pending) = pendingTarget else { return nil }
+        if let field, pending != field { return nil }
+        pendingTarget = nil
+        return pending
+    }
+
+    static func consumeHabitTab(matching tab: HabitTab? = nil) -> HabitTab? {
+        guard case .habitTab(let pending) = pendingTarget else { return nil }
+        if let tab, pending != tab { return nil }
+        pendingTarget = nil
+        return pending
+    }
+
+    /// Route a `.bloodMarkerKey` genome action bridge to Blood -> Tests and
+    /// queue/notify the target marker key.
+    static func routeToBloodMarker(
+        _ key: String,
+        userDefaults: UserDefaults = .standard,
+        center: NotificationCenter = .default
+    ) {
+        userDefaults.set(BloodTab.tests.rawValue, forKey: BloodTab.selectedKey)
+        pendingTarget = .bloodMarker(key)
+        center.post(name: .navigateToPage, object: AppPage.blood)
+        center.post(name: .focusBloodMarker, object: key)
+    }
+
+    /// Route a `.lifestyleField` genome action bridge: `.alcoholIntake` routes
+    /// to Habits -> Alcohol tab; all other fields route to Lifestyle and
+    /// queue/notify the field to scroll to.
+    static func routeToLifestyleField(
+        _ field: LifestyleField,
+        center: NotificationCenter = .default
+    ) {
+        if field == .alcoholIntake {
+            pendingTarget = .habitTab(.alcohol)
+            center.post(name: .navigateToPage, object: AppPage.habits)
+            center.post(name: .focusHabitTab, object: HabitTab.alcohol.rawValue)
+        } else {
+            pendingTarget = .lifestyleField(field)
+            center.post(name: .navigateToPage, object: AppPage.lifestyle)
+            center.post(name: .focusLifestyleField, object: field.rawValue)
+        }
+    }
 }

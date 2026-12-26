@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import MortalLoom
 
@@ -495,5 +496,80 @@ final class CorrelationEngineExerciseCardioRecoveryTests: XCTestCase {
         XCTAssertEqual(result.map(\.date), [weekStart(0), weekStart(1), weekStart(2)])
         XCTAssertEqual(result.map(\.weekExerciseMinutes), [30, 90, 60])
         XCTAssertEqual(result.map(\.avgCardioRecovery), [20, 30, 40])
+    }
+}
+
+// MARK: - correlationDifferenceCell Tests
+
+final class CorrelationDifferenceCellTests: XCTestCase {
+
+    func testLowerIsWorse_lowerComparisonIsDanger() {
+        let cell = correlationDifferenceCell(
+            baseline: 50, comparison: 40,
+            lowerWord: "lower", higherWord: "higher", lowerIsWorse: true
+        )
+        XCTAssertEqual(cell?.label, "Difference")
+        XCTAssertEqual(cell?.value, "20.0% lower")
+        XCTAssertEqual(cell?.color, .danger)
+    }
+
+    func testLowerIsWorse_higherComparisonIsSuccess() {
+        let cell = correlationDifferenceCell(
+            label: "HRV Δ", baseline: 50, comparison: 60,
+            lowerWord: "lower", higherWord: "higher", lowerIsWorse: true
+        )
+        XCTAssertEqual(cell?.label, "HRV Δ")
+        XCTAssertEqual(cell?.value, "20.0% higher")
+        XCTAssertEqual(cell?.color, .success)
+    }
+
+    func testHigherIsWorse_higherComparisonIsDanger() {
+        let cell = correlationDifferenceCell(
+            baseline: 10, comparison: 15,
+            lowerWord: "fewer", higherWord: "more", lowerIsWorse: false
+        )
+        XCTAssertEqual(cell?.value, "50.0% more")
+        XCTAssertEqual(cell?.color, .danger)
+    }
+
+    func testHigherIsWorse_lowerComparisonIsSuccess() {
+        let cell = correlationDifferenceCell(
+            baseline: 80, comparison: 72,
+            lowerWord: "lower", higherWord: "higher", lowerIsWorse: false
+        )
+        XCTAssertEqual(cell?.value, "10.0% lower")
+        XCTAssertEqual(cell?.color, .success)
+    }
+
+    func testEqualValues_areNeutralNoDifference() {
+        let lowerWorse = correlationDifferenceCell(
+            baseline: 20, comparison: 20,
+            lowerWord: "less", higherWord: "more", lowerIsWorse: true
+        )
+        XCTAssertEqual(lowerWorse?.value, "No difference")
+        XCTAssertEqual(lowerWorse?.color, .textSecondary)
+
+        let higherWorse = correlationDifferenceCell(
+            baseline: 20, comparison: 20,
+            lowerWord: "fewer", higherWord: "more", lowerIsWorse: false
+        )
+        XCTAssertEqual(higherWorse?.value, "No difference")
+        XCTAssertEqual(higherWorse?.color, .textSecondary)
+    }
+
+    func testTinyNonzeroChange_formatsAsLessThanPointOnePercent() {
+        let cell = correlationDifferenceCell(
+            baseline: 50.49, comparison: 50.51,
+            lowerWord: "lower", higherWord: "higher", lowerIsWorse: true
+        )
+        XCTAssertEqual(cell?.value, "<0.1% higher")
+        XCTAssertEqual(cell?.color, .success)
+    }
+
+    func testMissingOrNonPositiveBaseline_returnsNil() {
+        XCTAssertNil(correlationDifferenceCell(baseline: nil, comparison: 10, lowerWord: "less", higherWord: "more", lowerIsWorse: true))
+        XCTAssertNil(correlationDifferenceCell(baseline: 10, comparison: nil, lowerWord: "less", higherWord: "more", lowerIsWorse: true))
+        XCTAssertNil(correlationDifferenceCell(baseline: 0, comparison: 10, lowerWord: "less", higherWord: "more", lowerIsWorse: true))
+        XCTAssertNil(correlationDifferenceCell(baseline: -5, comparison: 10, lowerWord: "less", higherWord: "more", lowerIsWorse: true))
     }
 }

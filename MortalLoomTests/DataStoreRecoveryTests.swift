@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import MortalLoom
 
@@ -1878,6 +1879,95 @@ final class DataStoreRecoveryTests: XCTestCase {
         let savedMetrics = try XCTUnwrap(savedDoc["healthMetrics"] as? [[String: Any]])
         XCTAssertEqual(savedMetrics.count, 2)
         XCTAssertEqual(savedMetrics.compactMap { $0["portOSNote"] as? String }, ["first", "second"])
+    }
+
+    func testRebasedSaveAdvancesCloudBaselineWhenCloudWriteFails() async throws {
+        let dir = try makeDirectory()
+        let fm = FileManager.default
+        let cloudDir = dir.appendingPathComponent("cloud", isDirectory: true)
+        try fm.createDirectory(at: cloudDir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = cloudDir.appendingPathComponent("cloud.json")
+        let syncHistory = StoreSyncHistory(
+            directory: dir.appendingPathComponent("MortalLoomSyncHistory", isDirectory: true),
+            scope: SharedStoreDocument.signature(Data(cloud.standardizedFileURL.path.utf8))
+        )
+
+        let initial = existingData()
+        let baseBytes = try SharedStoreDocument.encoded(initial)
+        try baseBytes.write(to: cloud)
+
+        let failCloudWrites = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let store = DataStore(
+            fixtureURLs: (local, cloud),
+            writeCloudData: { data, url in
+                if failCloudWrites.withLock({ $0 }) {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            }
+        )
+        guard case .ready = await store.ensureLoaded() else {
+            return XCTFail("Expected initial store to load cleanly")
+        }
+
+        // Another device publishes a newer revision modifying goal[0].title.
+        var remote = initial
+        remote.goals[0].title = "Updated remotely"
+        let remoteBytes = try SharedStoreDocument.encoded(remote)
+        try remoteBytes.write(to: cloud, options: .atomic)
+
+        // Fail cloud writes at the write boundary while keeping coordinated read and local persistence working.
+        failCloudWrites.withLock { $0 = true }
+
+        // A non-conflicting local edit rebases on remoteBytes, persists locally, and fails the cloud write.
+        var localEdit = initial
+        localEdit.profile.countdownMode = .lev
+        let rebasedSaved = await store.save(localEdit)
+        XCTAssertTrue(rebasedSaved)
+        XCTAssertEqual(try Data(contentsOf: cloud), remoteBytes)
+        XCTAssertEqual(syncHistory.lastVerified(), remoteBytes)
+        XCTAssertTrue(syncHistory.isPendingLocal(try Data(contentsOf: local)))
+
+        let afterRebase = await store.getData()
+        XCTAssertEqual(afterRebase.goals.first?.title, "Updated remotely")
+        XCTAssertEqual(afterRebase.profile.countdownMode, .lev)
+
+        // 1. Editing the field modified by remoteBytes must succeed without triggering .divergentEdits.
+        var followUp = afterRebase
+        followUp.goals[0].title = "Edited after rebase"
+        let followUpSaved = await store.save(followUp)
+        XCTAssertTrue(followUpSaved)
+        guard case .ready(let afterFollowUp) = await store.ensureLoaded() else {
+            return XCTFail("Editing a rebased remote field must not trigger recovery")
+        }
+        XCTAssertEqual(afterFollowUp.goals.first?.title, "Edited after rebase")
+
+        // 2. Entering cloudWait (.missingFile) before the upload retries must still allow offline saves.
+        failCloudWrites.withLock { $0 = false }
+        let parkedCloud = dir.appendingPathComponent("parked-cloud.json")
+        try fm.moveItem(at: cloud, to: parkedCloud)
+        _ = await store.reloadIfNeeded()
+        guard case .usingLocal(.missingFile) = await store.ensureLoaded() else {
+            return XCTFail("Expected cloudWait (.missingFile) when cloud file is absent")
+        }
+        let offlineSaved = await store.addGoal(Goal(title: "Offline edit during cloudWait"))
+        XCTAssertTrue(offlineSaved)
+
+        // 3. Once the cloud path is writable again, reloadIfNeeded() reconciles cleanly.
+        try fm.moveItem(at: parkedCloud, to: cloud)
+        let reconciled = await store.reloadIfNeeded()
+        XCTAssertTrue(reconciled)
+        guard case .ready(let finalData) = await store.ensureLoaded() else {
+            return XCTFail("Expected clean reconciliation once cloud is writable again")
+        }
+        XCTAssertEqual(finalData.goals.map(\.title), ["Edited after rebase", "Offline edit during cloudWait"])
+        XCTAssertEqual(finalData.profile.countdownMode, .lev)
+        let published = try Data(contentsOf: cloud)
+        XCTAssertEqual(try Data(contentsOf: local), published)
+        XCTAssertEqual(syncHistory.lastVerified(), published)
+        XCTAssertFalse(syncHistory.isPendingLocal(published))
     }
 
 }

@@ -40,6 +40,9 @@ struct BloodPage: View {
             }
         }
         .background(Color.bg)
+        .onReceive(NotificationCenter.default.publisher(for: .focusBloodMarker)) { _ in
+            selectedTab = .tests
+        }
     }
 }
 
@@ -50,7 +53,14 @@ struct BloodView: View {
     @State private var sortedTests: [BloodTest] = []
     @State private var correlationData: [CorrelationDataPoint] = []
     @State private var trendAlerts: [BloodTrendEngine.MarkerTrend] = []
-    @State private var showingAddForm = false
+    private struct AddBloodTestRequest: Identifiable {
+        let id = UUID()
+        let focusedMarkerKey: String?
+    }
+
+    @State private var addFormRequest: AddBloodTestRequest?
+    @State private var highlightedMarkerKey: String?
+    @State private var queuedMarkerFocusKey: String?
     @State private var editingTest: BloodTest?
     @State private var pdfExport: PDFExport?
     @State private var isLoading = true
@@ -136,25 +146,55 @@ struct BloodView: View {
             .readContainerWidth { containerWidth = $0 }
         }
         .background(Color.bg)
-        .sheet(isPresented: $showingAddForm) {
-            BloodTestFormView(onSave: { test in
+        .sheet(item: $addFormRequest, onDismiss: flushQueuedMarkerFocusIfIdle) { request in
+            BloodTestFormView(focusedMarkerKey: request.focusedMarkerKey, onSave: { test in
                 let saved = await DataStore.shared.addBloodTest(test)
                 await loadData()
                 return saved
             })
         }
-        .sheet(item: $editingTest) { test in
+        .sheet(item: $editingTest, onDismiss: flushQueuedMarkerFocusIfIdle) { test in
             BloodTestFormView(existingTest: test, onSave: { updated in
                 let saved = await DataStore.shared.updateBloodTest(updated, replacing: test)
                 await loadData()
                 return saved
             })
         }
-        .task { await loadData() }
+        .task {
+            if let key = NavigationFocus.consumeBloodMarkerKey() {
+                focusMarker(key)
+            }
+            await loadData()
+        }
+        .onDisappear {
+            queuedMarkerFocusKey = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
             Task { await loadData() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .focusBloodMarker)) { notif in
+            guard let rawKey = notif.object as? String,
+                  let key = NavigationFocus.consumeBloodMarkerKey(matching: rawKey) else { return }
+            focusMarker(key)
+        }
         .pdfExport($pdfExport)
+    }
+
+    private func focusMarker(_ key: String) {
+        guard BloodMarkers.byKey[key] != nil else { return }
+        highlightedMarkerKey = key
+        if editingTest != nil || addFormRequest != nil {
+            queuedMarkerFocusKey = key
+            return
+        }
+        addFormRequest = AddBloodTestRequest(focusedMarkerKey: key)
+    }
+
+    private func flushQueuedMarkerFocusIfIdle() {
+        guard editingTest == nil, addFormRequest == nil,
+              let queued = queuedMarkerFocusKey else { return }
+        queuedMarkerFocusKey = nil
+        addFormRequest = AddBloodTestRequest(focusedMarkerKey: queued)
     }
 
     private var headerSection: some View {
@@ -168,7 +208,7 @@ struct BloodView: View {
             }
             .disabled(isLoading)
             .accessibilityLabel("Export blood panel PDF")
-            Button(action: { showingAddForm = true }) {
+            Button(action: { addFormRequest = AddBloodTestRequest(focusedMarkerKey: nil) }) {
                 Image(systemName: "plus.circle.fill")
                     .font(.title2)
                     .foregroundColor(.accentColor)
@@ -487,6 +527,7 @@ struct BloodView: View {
             BloodTestCardView(
                 test: test,
                 containerWidth: containerWidth,
+                highlightedMarkerKey: highlightedMarkerKey,
                 onEdit: { editingTest = test },
                 onDelete: {
                     Task {
@@ -526,6 +567,7 @@ struct BloodView: View {
 private struct BloodTestCardView: View {
     let test: BloodTest
     let containerWidth: CGFloat
+    let highlightedMarkerKey: String?
     let onEdit: () -> Void
     let onDelete: () -> Void
     @State private var showDeleteConfirm = false
@@ -615,6 +657,7 @@ private struct BloodTestCardView: View {
         case .unknown: .textMuted
         }
 
+        let isHighlighted = highlightedMarkerKey == ref.key
         return HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(ref.label)
                 .font(.caption)
@@ -639,7 +682,11 @@ private struct BloodTestCardView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity)
-        .background(Color.bgInput.opacity(0.5))
+        .background(isHighlighted ? Color.accentColor.opacity(0.18) : Color.bgInput.opacity(0.5))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(isHighlighted ? Color.accentColor : Color.clear, lineWidth: 1.5)
+        )
         .cornerRadius(6)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(ref.label): \(formatMarkerValue(value)) \(ref.unit), \(status == .normal ? "normal" : status == .low ? "low" : status == .high ? "high" : "unknown")")
@@ -654,6 +701,7 @@ private struct BloodTestCardView: View {
 
 private struct BloodTestFormView: View {
     let existingTest: BloodTest?
+    let focusedMarkerKey: String?
     let onSave: (BloodTest) async -> Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -661,14 +709,20 @@ private struct BloodTestFormView: View {
     @State private var hasUnparsedOriginalDate: Bool
     @State private var showReplacementDatePicker = false
     @State private var markerValues: [String: String]
-    @State private var selectedCategory = 0
+    @State private var selectedCategory: Int
     @State private var isSaving = false
     @State private var saveRefused = false
+    @FocusState private var focusedField: String?
 
     private static let tabLabels = ["Metabolic", "Lipids", "CBC", "Thyroid", "Other"]
 
-    init(existingTest: BloodTest? = nil, onSave: @escaping (BloodTest) async -> Bool) {
+    init(
+        existingTest: BloodTest? = nil,
+        focusedMarkerKey: String? = nil,
+        onSave: @escaping (BloodTest) async -> Bool
+    ) {
         self.existingTest = existingTest
+        self.focusedMarkerKey = focusedMarkerKey
         self.onSave = onSave
 
         let parsedDate = existingTest.flatMap { DateFormatting.dateFromString($0.date) }
@@ -677,6 +731,9 @@ private struct BloodTestFormView: View {
 
         let initialMarkers = existingTest?.markers.mapValues(Self.formatInputValue) ?? [:]
         _markerValues = State(initialValue: initialMarkers)
+
+        let initialCategory = focusedMarkerKey.flatMap { BloodMarkers.categoryIndex(forKey: $0) } ?? 0
+        _selectedCategory = State(initialValue: initialCategory)
     }
 
     private static func formatInputValue(_ value: Double) -> String {
@@ -787,23 +844,36 @@ private struct BloodTestFormView: View {
                 Divider()
 
                 // Marker list for selected category
-                ScrollView {
-                    if selectedCategory < BloodMarkers.categories.count {
-                        let category = BloodMarkers.categories[selectedCategory]
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(category.keys.enumerated()), id: \.offset) { idx, key in
-                                if let ref = BloodMarkers.byKey[key] {
-                                    if idx > 0 { Divider().padding(.leading, 16) }
-                                    markerRow(ref: ref)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        if selectedCategory < BloodMarkers.categories.count {
+                            let category = BloodMarkers.categories[selectedCategory]
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(category.keys.enumerated()), id: \.offset) { idx, key in
+                                    if let ref = BloodMarkers.byKey[key] {
+                                        if idx > 0 { Divider().padding(.leading, 16) }
+                                        markerRow(ref: ref)
+                                            .id(ref.key)
+                                    }
                                 }
                             }
+                            .padding(.vertical, 4)
+                            .cardStyle()
+                            .padding()
                         }
-                        .padding(.vertical, 4)
-                        .cardStyle()
-                        .padding()
+                    }
+                    .background(Color.bg)
+                    .onAppear {
+                        guard let key = focusedMarkerKey,
+                              BloodMarkers.byKey[key] != nil else { return }
+                        DispatchQueue.main.async {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(key, anchor: .center)
+                            }
+                            focusedField = key
+                        }
                     }
                 }
-                .background(Color.bg)
             }
             .background(Color.bg)
             .navigationTitle(existingTest == nil ? "Add Blood Test" : "Edit Blood Test")
@@ -824,10 +894,12 @@ private struct BloodTestFormView: View {
 
     private func markerRow(ref: BloodMarkerRef) -> some View {
         let isInvalid = invalidMarkerKeys.contains(ref.key)
+        let isFocusedMarker = focusedMarkerKey == ref.key
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Text(ref.label)
                     .font(.subheadline)
+                    .fontWeight(isFocusedMarker ? .semibold : .regular)
                     .foregroundColor(.textPrimary)
                 Spacer(minLength: 8)
                 TextField("—", text: binding(for: ref.key))
@@ -837,6 +909,7 @@ private struct BloodTestFormView: View {
                     .multilineTextAlignment(.trailing)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 80)
+                    .focused($focusedField, equals: ref.key)
                     .accessibilityLabel("Enter \(ref.label) value in \(ref.unit)")
                 Text(ref.unit.isEmpty ? " " : ref.unit)
                     .font(.caption)
@@ -853,6 +926,7 @@ private struct BloodTestFormView: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 16)
+        .background(isFocusedMarker ? Color.accentColor.opacity(0.12) : Color.clear)
     }
 
     private func binding(for key: String) -> Binding<String> {
