@@ -63,8 +63,13 @@ struct HabitsPage: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusHabitTab)) { notif in
             guard let raw = notif.object as? String,
-                  let tab = HabitTab(rawValue: raw),
-                  visibleTabs.contains(tab) else { return }
+                  let tab = HabitTab(rawValue: raw) else { return }
+            switch tab {
+            case .alcohol: showAlcohol = true
+            case .nicotine: showNicotine = true
+            case .sauna: showSauna = true
+            case .myHabits: break
+            }
             selectedTab = tab
         }
     }

@@ -211,6 +211,7 @@ enum NavigationFocus {
         center: NotificationCenter = .default
     ) {
         if field == .alcoholIntake {
+            userDefaults.set(true, forKey: HabitTab.showAlcoholKey)
             userDefaults.set(HabitTab.alcohol.rawValue, forKey: HabitTab.selectedKey)
             center.post(name: .navigateToPage, object: AppPage.habits)
             center.post(name: .focusHabitTab, object: HabitTab.alcohol.rawValue)

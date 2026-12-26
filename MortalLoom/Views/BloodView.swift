@@ -53,8 +53,12 @@ struct BloodView: View {
     @State private var sortedTests: [BloodTest] = []
     @State private var correlationData: [CorrelationDataPoint] = []
     @State private var trendAlerts: [BloodTrendEngine.MarkerTrend] = []
-    @State private var showingAddForm = false
-    @State private var addFormFocusMarkerKey: String?
+    private struct AddBloodTestRequest: Identifiable {
+        let id = UUID()
+        let focusedMarkerKey: String?
+    }
+
+    @State private var addFormRequest: AddBloodTestRequest?
     @State private var highlightedMarkerKey: String?
     @State private var editingTest: BloodTest?
     @State private var pdfExport: PDFExport?
@@ -141,8 +145,8 @@ struct BloodView: View {
             .readContainerWidth { containerWidth = $0 }
         }
         .background(Color.bg)
-        .sheet(isPresented: $showingAddForm, onDismiss: { addFormFocusMarkerKey = nil }) {
-            BloodTestFormView(focusedMarkerKey: addFormFocusMarkerKey, onSave: { test in
+        .sheet(item: $addFormRequest) { request in
+            BloodTestFormView(focusedMarkerKey: request.focusedMarkerKey, onSave: { test in
                 let saved = await DataStore.shared.addBloodTest(test)
                 await loadData()
                 return saved
@@ -176,8 +180,7 @@ struct BloodView: View {
         guard BloodMarkers.byKey[key] != nil else { return }
         highlightedMarkerKey = key
         editingTest = nil
-        addFormFocusMarkerKey = key
-        showingAddForm = true
+        addFormRequest = AddBloodTestRequest(focusedMarkerKey: key)
     }
 
     private var headerSection: some View {
@@ -191,7 +194,7 @@ struct BloodView: View {
             }
             .disabled(isLoading)
             .accessibilityLabel("Export blood panel PDF")
-            Button(action: { showingAddForm = true }) {
+            Button(action: { addFormRequest = AddBloodTestRequest(focusedMarkerKey: nil) }) {
                 Image(systemName: "plus.circle.fill")
                     .font(.title2)
                     .foregroundColor(.accentColor)

@@ -397,6 +397,7 @@ final class GenomeActionLibraryTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(HabitTab.myHabits.rawValue, forKey: HabitTab.selectedKey)
+        defaults.set(false, forKey: HabitTab.showAlcoholKey)
 
         let center = NotificationCenter()
         let navigatedPage = OSAllocatedUnfairLock<AppPage?>(initialState: nil)
@@ -424,6 +425,7 @@ final class GenomeActionLibraryTests: XCTestCase {
         NavigationFocus.pendingLifestyleField = nil
         NavigationFocus.routeToLifestyleField(.alcoholIntake, userDefaults: defaults, center: center)
 
+        XCTAssertTrue(defaults.bool(forKey: HabitTab.showAlcoholKey))
         XCTAssertEqual(defaults.string(forKey: HabitTab.selectedKey), HabitTab.alcohol.rawValue)
         XCTAssertEqual(navigatedPage.withLock { $0 }, .habits)
         XCTAssertEqual(focusedHabitTabRaw.withLock { $0 }, HabitTab.alcohol.rawValue)
