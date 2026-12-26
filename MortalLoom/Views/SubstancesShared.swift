@@ -385,7 +385,7 @@ struct CorrelationChartCard: View {
                     .foregroundStyle(by: .value("Series", line.label))
                     .lineStyle(StrokeStyle(lineWidth: 2))
 
-                    if line.showPoints {
+                    if line.showPoints || line.points.count == 1 {
                         PointMark(
                             x: .value("Date", point.date, unit: .day),
                             y: .value(line.label, point.value)
