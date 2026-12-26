@@ -557,6 +557,15 @@ final class CorrelationDifferenceCellTests: XCTestCase {
         XCTAssertEqual(higherWorse?.color, .textSecondary)
     }
 
+    func testTinyNonzeroChange_formatsAsLessThanPointOnePercent() {
+        let cell = correlationDifferenceCell(
+            baseline: 50.49, comparison: 50.51,
+            lowerWord: "lower", higherWord: "higher", lowerIsWorse: true
+        )
+        XCTAssertEqual(cell?.value, "<0.1% higher")
+        XCTAssertEqual(cell?.color, .success)
+    }
+
     func testMissingOrNonPositiveBaseline_returnsNil() {
         XCTAssertNil(correlationDifferenceCell(baseline: nil, comparison: 10, lowerWord: "less", higherWord: "more", lowerIsWorse: true))
         XCTAssertNil(correlationDifferenceCell(baseline: 10, comparison: nil, lowerWord: "less", higherWord: "more", lowerIsWorse: true))
