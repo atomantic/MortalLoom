@@ -174,6 +174,7 @@ extension Notification.Name {
 enum NavigationFocus {
     static var pendingBloodMarkerKey: String?
     static var pendingLifestyleField: LifestyleField?
+    static var pendingHabitTab: HabitTab?
 
     static func consumeBloodMarkerKey(matching key: String? = nil) -> String? {
         guard let pending = pendingBloodMarkerKey else { return nil }
@@ -186,6 +187,13 @@ enum NavigationFocus {
         guard let pending = pendingLifestyleField else { return nil }
         if let field, pending != field { return nil }
         pendingLifestyleField = nil
+        return pending
+    }
+
+    static func consumeHabitTab(matching tab: HabitTab? = nil) -> HabitTab? {
+        guard let pending = pendingHabitTab else { return nil }
+        if let tab, pending != tab { return nil }
+        pendingHabitTab = nil
         return pending
     }
 
@@ -211,8 +219,8 @@ enum NavigationFocus {
         center: NotificationCenter = .default
     ) {
         if field == .alcoholIntake {
-            userDefaults.set(true, forKey: HabitTab.showAlcoholKey)
             userDefaults.set(HabitTab.alcohol.rawValue, forKey: HabitTab.selectedKey)
+            pendingHabitTab = .alcohol
             center.post(name: .navigateToPage, object: AppPage.habits)
             center.post(name: .focusHabitTab, object: HabitTab.alcohol.rawValue)
         } else {

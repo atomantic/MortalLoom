@@ -61,6 +61,7 @@ struct LifestyleView: View {
             }
             .task {
                 await loadData()
+                guard !Task.isCancelled else { return }
                 if let field = NavigationFocus.consumeLifestyleField() {
                     focusField(field, proxy: proxy)
                 }

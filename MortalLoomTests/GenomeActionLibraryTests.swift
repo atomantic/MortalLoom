@@ -420,16 +420,22 @@ final class GenomeActionLibraryTests: XCTestCase {
             center.removeObserver(habitToken)
             center.removeObserver(lifestyleToken)
             NavigationFocus.pendingLifestyleField = nil
+            NavigationFocus.pendingHabitTab = nil
         }
 
         NavigationFocus.pendingLifestyleField = nil
+        NavigationFocus.pendingHabitTab = nil
         NavigationFocus.routeToLifestyleField(.alcoholIntake, userDefaults: defaults, center: center)
 
-        XCTAssertTrue(defaults.bool(forKey: HabitTab.showAlcoholKey))
+        // Saved preference must not be permanently mutated; transient pendingHabitTab handles visibility.
+        XCTAssertFalse(defaults.bool(forKey: HabitTab.showAlcoholKey))
         XCTAssertEqual(defaults.string(forKey: HabitTab.selectedKey), HabitTab.alcohol.rawValue)
         XCTAssertEqual(navigatedPage.withLock { $0 }, .habits)
         XCTAssertEqual(focusedHabitTabRaw.withLock { $0 }, HabitTab.alcohol.rawValue)
         XCTAssertNil(focusedLifestyleRaw.withLock { $0 })
         XCTAssertNil(NavigationFocus.pendingLifestyleField)
+        XCTAssertNil(NavigationFocus.consumeHabitTab(matching: .sauna))
+        XCTAssertEqual(NavigationFocus.consumeHabitTab(matching: .alcohol), .alcohol)
+        XCTAssertNil(NavigationFocus.consumeHabitTab())
     }
 }

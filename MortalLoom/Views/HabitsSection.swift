@@ -24,12 +24,13 @@ struct HabitsPage: View {
     @AppStorage(HabitTab.showAlcoholKey) private var showAlcohol: Bool = true
     @AppStorage(HabitTab.showNicotineKey) private var showNicotine: Bool = true
     @AppStorage(HabitTab.showSaunaKey) private var showSauna: Bool = true
+    @State private var transientTab: HabitTab?
 
     private var visibleTabs: [HabitTab] {
         var tabs: [HabitTab] = [.myHabits]
-        if showAlcohol { tabs.append(.alcohol) }
-        if showNicotine { tabs.append(.nicotine) }
-        if showSauna { tabs.append(.sauna) }
+        if showAlcohol || transientTab == .alcohol { tabs.append(.alcohol) }
+        if showNicotine || transientTab == .nicotine { tabs.append(.nicotine) }
+        if showSauna || transientTab == .sauna { tabs.append(.sauna) }
         return tabs
     }
 
@@ -56,7 +57,14 @@ struct HabitsPage: View {
         .background(Color.bg)
         .task {
             applyLaunchArg()
+            if let tab = NavigationFocus.consumeHabitTab() {
+                transientTab = tab
+                selectedTab = tab
+            }
             clampToVisibleTab()
+        }
+        .onDisappear {
+            transientTab = nil
         }
         .onChange(of: visibleTabs) { _, _ in
             clampToVisibleTab()
@@ -64,12 +72,8 @@ struct HabitsPage: View {
         .onReceive(NotificationCenter.default.publisher(for: .focusHabitTab)) { notif in
             guard let raw = notif.object as? String,
                   let tab = HabitTab(rawValue: raw) else { return }
-            switch tab {
-            case .alcohol: showAlcohol = true
-            case .nicotine: showNicotine = true
-            case .sauna: showSauna = true
-            case .myHabits: break
-            }
+            _ = NavigationFocus.consumeHabitTab(matching: tab)
+            transientTab = tab
             selectedTab = tab
         }
     }
