@@ -541,20 +541,20 @@ final class CorrelationDifferenceCellTests: XCTestCase {
         XCTAssertEqual(cell?.color, .success)
     }
 
-    func testEqualValues_areSuccessWithBetterWord() {
+    func testEqualValues_areNeutralNoDifference() {
         let lowerWorse = correlationDifferenceCell(
             baseline: 20, comparison: 20,
             lowerWord: "less", higherWord: "more", lowerIsWorse: true
         )
-        XCTAssertEqual(lowerWorse?.value, "0.0% more")
-        XCTAssertEqual(lowerWorse?.color, .success)
+        XCTAssertEqual(lowerWorse?.value, "No difference")
+        XCTAssertEqual(lowerWorse?.color, .textSecondary)
 
         let higherWorse = correlationDifferenceCell(
             baseline: 20, comparison: 20,
             lowerWord: "fewer", higherWord: "more", lowerIsWorse: false
         )
-        XCTAssertEqual(higherWorse?.value, "0.0% fewer")
-        XCTAssertEqual(higherWorse?.color, .success)
+        XCTAssertEqual(higherWorse?.value, "No difference")
+        XCTAssertEqual(higherWorse?.color, .textSecondary)
     }
 
     func testMissingOrNonPositiveBaseline_returnsNil() {

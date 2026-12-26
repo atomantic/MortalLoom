@@ -80,6 +80,9 @@ func correlationDifferenceCell(
     lowerIsWorse: Bool
 ) -> CorrelationStatCell? {
     guard let diff = substancePctDifference(baseline, comparison) else { return nil }
+    if abs(diff) < 0.05 {
+        return CorrelationStatCell(label, "No difference", .textSecondary)
+    }
     // diff = (baseline - comparison) / baseline * 100
     // diff > 0 means comparison is lower than baseline; diff < 0 means higher.
     let isWorse = lowerIsWorse ? (diff > 0) : (diff < 0)
