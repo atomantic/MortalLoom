@@ -22,14 +22,21 @@ struct GenomeDetailSheet: View {
     let onRestore: () -> Void
     let actionError: String?
     let isSavingFindingState: Bool
-    /// The detail sheet hosts its own VisitNote form to avoid SwiftUI's
-    /// "only one .sheet per view" constraint when chained off the detail
-    /// sheet itself. Parent just receives the saved note.
     let onSaveVisitNote: (VisitNote) async -> Bool
+    let onUpdateVisitNote: (VisitNote, VisitNote) async -> Bool
+    let onRemoveVisitNote: (UUID) async -> Bool
     let onCloseSheet: (() -> Void)?
 
     @State private var showCopyToast = false
-    @State private var showAddVisitNote = false
+    @State private var visitNoteEditor: VisitNoteEditor?
+    @State private var notePendingDelete: VisitNote?
+    @State private var showDeleteConfirm = false
+    @State private var deleteRefused = false
+
+    private struct VisitNoteEditor: Identifiable {
+        let id = UUID()
+        var existingNote: VisitNote? = nil
+    }
 
     var body: some View {
         ScrollView {
@@ -71,10 +78,25 @@ struct GenomeDetailSheet: View {
                 }
             }
         }
-        .sheet(isPresented: $showAddVisitNote) {
-            VisitNoteSheet(finding: finding) { note in
-                await onSaveVisitNote(note)
+        .sheet(item: $visitNoteEditor) { editor in
+            VisitNoteSheet(finding: finding, existingNote: editor.existingNote) { note in
+                if let original = editor.existingNote {
+                    return await onUpdateVisitNote(note, original)
+                }
+                return await onSaveVisitNote(note)
             }
+        }
+        .saveRefusedNotice(deleteRefused)
+        .alert("Delete Visit Note", isPresented: $showDeleteConfirm, presenting: notePendingDelete) { note in
+            Button("Delete", role: .destructive) {
+                deleteRefused = false
+                Task { @MainActor in
+                    deleteRefused = !(await onRemoveVisitNote(note.id))
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { note in
+            Text("Delete the visit note from \(DateFormatting.displayDate(note.date))?")
         }
     }
 
@@ -258,7 +280,7 @@ struct GenomeDetailSheet: View {
                     Label("Copy", systemImage: "doc.on.doc")
                         .font(.caption)
                 }
-                Button(action: { showAddVisitNote = true }) {
+                Button(action: { visitNoteEditor = VisitNoteEditor() }) {
                     Label("Add to visit notes", systemImage: "square.and.pencil")
                         .font(.caption)
                 }
@@ -305,6 +327,16 @@ struct GenomeDetailSheet: View {
                         .foregroundColor(.accentColor)
                 }
             }
+            HStack {
+                Button("Edit") { visitNoteEditor = VisitNoteEditor(existingNote: note) }
+                    .accessibilityLabel("Edit visit note")
+                Button("Delete", role: .destructive) {
+                    notePendingDelete = note
+                    showDeleteConfirm = true
+                }
+                .accessibilityLabel("Delete visit note")
+            }
+            .font(.caption)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)

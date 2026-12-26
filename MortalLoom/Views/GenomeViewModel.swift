@@ -544,9 +544,17 @@ final class GenomeViewModel {
         return saved
     }
 
-    func updateVisitNote(_ note: VisitNote, replacing original: VisitNote) async {
-        await DataStore.shared.updateVisitNote(note, replacing: original)
+    @discardableResult
+    func updateVisitNote(_ note: VisitNote, replacing original: VisitNote) async -> Bool {
+        let saved = await DataStore.shared.updateVisitNote(note, replacing: original)
         await load()
+        return saved
+    }
+
+    func removeVisitNote(id: UUID) async -> Bool {
+        let removed = await DataStore.shared.removeVisitNote(id: id)
+        await load()
+        return removed
     }
 
     // MARK: - Visit report export

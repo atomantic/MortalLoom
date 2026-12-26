@@ -1770,6 +1770,9 @@ actor DataStore {
     func removeVisitNote(id: UUID) -> Bool {
         var d = load()
         d.genomeVisitNotes.removeAll { $0.id == id }
+        for (key, state) in d.genomeActionStates where state.linkedVisitNoteId == id {
+            d.genomeActionStates[key]?.linkedVisitNoteId = nil
+        }
         return save(d)
     }
 

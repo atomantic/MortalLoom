@@ -91,6 +91,8 @@ func genomeDetailSheet(
         onSaveVisitNote: { note in
             await vm.addVisitNote(note, actionIds: vm.actionsForFinding(finding).map(\.id))
         },
+        onUpdateVisitNote: { note, original in await vm.updateVisitNote(note, replacing: original) },
+        onRemoveVisitNote: { id in await vm.removeVisitNote(id: id) },
         onCloseSheet: { vm.selectedFinding = nil }
     )
 }

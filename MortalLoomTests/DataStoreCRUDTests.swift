@@ -726,11 +726,37 @@ final class DataStoreCRUDTests: XCTestCase {
         edited.body = "edited"
         await DataStore.shared.updateVisitNote(edited, replacing: note)
         var data = await DataStore.shared.getData()
-        XCTAssertEqual(data.genomeVisitNotes.first?.body, "edited")
+        XCTAssertEqual(data.genomeVisitNotes, [edited])
 
         await DataStore.shared.removeVisitNote(id: note.id)
         data = await DataStore.shared.getData()
         XCTAssertTrue(data.genomeVisitNotes.isEmpty)
+    }
+
+    func testRemoveVisitNoteClearsOnlyLinksToDeletedNote() async {
+        let note = VisitNote(findingKey: "rs123", body: "Remove")
+        let otherNote = VisitNote(findingKey: "rs123", body: "Keep")
+        let discussed = GenomeActionState(key: "rs123:discussed", status: .discussed,
+                                          updatedAt: "2026-01-01", linkedVisitNoteId: note.id)
+        let done = GenomeActionState(key: "rs123:done", status: .done,
+                                     updatedAt: "2026-01-01", linkedVisitNoteId: note.id)
+        let unrelated = GenomeActionState(key: "rs123:other", status: .discussed,
+                                          updatedAt: "2026-01-02", linkedVisitNoteId: otherNote.id)
+        var initial = AppData.empty
+        initial.genomeVisitNotes = [note, otherNote]
+        initial.genomeActionStates = Dictionary(uniqueKeysWithValues:
+            [discussed, done, unrelated].map { ($0.key, $0) }
+        )
+        await DataStore.shared.setInMemory(initial)
+
+        let removed = await DataStore.shared.removeVisitNote(id: note.id)
+        XCTAssertTrue(removed)
+        let stored = await DataStore.shared.getData()
+        XCTAssertEqual(stored.genomeVisitNotes, [otherNote])
+        var expected = initial.genomeActionStates
+        expected[discussed.key]?.linkedVisitNoteId = nil
+        expected[done.key]?.linkedVisitNoteId = nil
+        XCTAssertEqual(stored.genomeActionStates, expected)
     }
 
     // MARK: - Export / import serialization boundary
