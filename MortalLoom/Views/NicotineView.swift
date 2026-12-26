@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 
 // MARK: - NicotineView
 
@@ -137,87 +136,39 @@ struct NicotineView: View {
     @ViewBuilder
     private var nicotineHeartRateCorrelation: some View {
         if let model = heartRateModel, model.hasData {
-            let correlationData = model.correlationData
-            let highLabel = model.highLabel
-            let lowLabel = model.lowLabel
-            let avgHigh = model.avgHigh
-            let avgLow = model.avgLow
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Nicotine + Heart Rate Correlation")
-                    .font(.headline)
-                    .foregroundColor(.textPrimary)
-
-                Chart {
-                    ForEach(correlationData, id: \.date) { item in
-                        if let date = DateFormatting.dateFromString(item.date) {
-                            if let hr = item.hr {
-                                LineMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("bpm", hr),
-                                    series: .value("Metric", "Heart Rate")
-                                )
-                                .foregroundStyle(by: .value("Metric", "Heart Rate"))
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                            }
-                            if let rhr = item.rhr {
-                                LineMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("bpm", rhr),
-                                    series: .value("Metric", "Resting HR")
-                                )
-                                .foregroundStyle(by: .value("Metric", "Resting HR"))
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                            }
-                        }
-                    }
-                }
-                .dayStrideXAxis(every: 7)
-                .chartYAxisLabel("bpm")
-                .chartForegroundStyleScale([
-                    "Heart Rate": Color.red,
-                    "Resting HR": Color.blue,
-                ])
-                .frame(height: Layout.chartFrameHeight)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Nicotine and heart rate correlation chart. Average heart rate on \(highLabel.lowercased()): \(String(format: "%.0f", avgHigh)) bpm. \(lowLabel): \(String(format: "%.0f", avgLow)) bpm")
-
-                let pctDiff = avgLow > 0 ? ((avgHigh - avgLow) / avgLow * 100) : 0
-                let direction = pctDiff > 0 ? "higher" : "lower"
-                HStack(spacing: 16) {
-                    VStack(spacing: 2) {
-                        Text(highLabel)
-                            .font(.caption2)
-                            .foregroundColor(.textMuted)
-                        Text(String(format: "%.0f bpm", avgHigh))
-                            .font(.subheadline.bold())
-                            .foregroundColor(.warning)
-                    }
-                    VStack(spacing: 2) {
-                        Text(lowLabel)
-                            .font(.caption2)
-                            .foregroundColor(.textMuted)
-                        Text(String(format: "%.0f bpm", avgLow))
-                            .font(.subheadline.bold())
-                            .foregroundColor(.success)
-                    }
-                    VStack(spacing: 2) {
-                        Text("Difference")
-                            .font(.caption2)
-                            .foregroundColor(.textMuted)
-                        Text(String(format: "%.1f%% %@", abs(pctDiff), direction))
-                            .font(.subheadline.bold())
-                            .foregroundColor(pctDiff > 0 ? .danger : .success)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-
-                Text(model.explanation)
-                    .font(.caption2)
-                    .foregroundColor(.textMuted)
+            let dated = model.correlationData.compactMap { item -> (Date, NicotineHRDataPoint)? in
+                DateFormatting.dateFromString(item.date).map { ($0, item) }
             }
-            .padding()
-            .cardStyle()
+            CorrelationChartCard(
+                title: "Nicotine + Heart Rate Correlation",
+                axisStrideDays: 7,
+                yAxisLabel: "bpm",
+                lines: [
+                    CorrelationLineSeries(
+                        label: "Heart Rate",
+                        color: .red,
+                        points: dated.compactMap { date, item in
+                            item.hr.map { CorrelationPoint(date: date, value: $0) }
+                        }
+                    ),
+                    CorrelationLineSeries(
+                        label: "Resting HR",
+                        color: .blue,
+                        points: dated.compactMap { date, item in
+                            item.rhr.map { CorrelationPoint(date: date, value: $0) }
+                        }
+                    ),
+                ],
+                rows: [
+                    CorrelationStatRow(
+                        CorrelationStatCell(model.highLabel, String(format: "%.0f bpm", model.avgHigh), .warning),
+                        CorrelationStatCell(model.lowLabel, String(format: "%.0f bpm", model.avgLow), .success),
+                        correlationDifferenceCell(baseline: model.avgLow, comparison: model.avgHigh, lowerWord: "lower", higherWord: "higher", lowerIsWorse: false)
+                    ),
+                ],
+                footnote: model.explanation,
+                accessibilityLabel: "Nicotine and heart rate correlation chart. Average heart rate on \(model.highLabel.lowercased()): \(String(format: "%.0f", model.avgHigh)) bpm. \(model.lowLabel): \(String(format: "%.0f", model.avgLow)) bpm"
+            )
         }
     }
 
@@ -239,74 +190,39 @@ struct NicotineView: View {
             && avgRecoveryNicotine != nil && avgRecoveryClean != nil
 
         if hasData {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Nicotine + Cardio Recovery")
-                    .font(.headline)
-                    .foregroundColor(.textPrimary)
-
-                // Last 60 data points max for readability
-                let chartData = cardioRecoveryPoints.suffix(60)
-
-                Chart {
-                    ForEach(Array(chartData), id: \.date) { item in
-                        if let date = DateFormatting.dateFromString(item.date) {
-                            if item.nicotineMg > 0 {
-                                BarMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("mg", item.nicotineMg)
-                                )
-                                .foregroundStyle(Color.warning.opacity(0.3))
-                            }
-                            if let recovery = item.nextDayCardioRecovery {
-                                LineMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("Recovery", recovery),
-                                    series: .value("Metric", "Cardio Recovery")
-                                )
-                                .foregroundStyle(Color.success)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                            }
-                        }
-                    }
-                }
-                .dayStrideXAxis(every: 14)
-                .chartForegroundStyleScale([
-                    "Cardio Recovery": Color.success,
-                    "Nicotine": Color.warning.opacity(0.3),
-                ])
-                .frame(height: Layout.chartFrameHeight)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Nicotine and cardio recovery correlation. Average next-day recovery after nicotine days: \(String(format: "%.0f", avgRecoveryNicotine ?? 0)) bpm. After clean days: \(String(format: "%.0f", avgRecoveryClean ?? 0)) bpm")
-
-                // Higher recovery is better, so baseline = clean: a positive Δ
-                // means nicotine days recover *less*.
-                let recoveryDiff = substancePctDifference(avgRecoveryClean, avgRecoveryNicotine)
-
-                HStack(spacing: 12) {
-                    sleepStatColumn(
-                        label: "Recovery (Nicotine)",
-                        value: String(format: "%.0f bpm", avgRecoveryNicotine ?? 0),
-                        color: .warning
-                    )
-                    sleepStatColumn(
-                        label: "Recovery (Clean)",
-                        value: String(format: "%.0f bpm", avgRecoveryClean ?? 0),
-                        color: .success
-                    )
-                    sleepStatColumn(
-                        label: "Recovery Δ",
-                        value: String(format: "%.1f%%", abs(recoveryDiff ?? 0)) + (recoveryDiff.map { $0 > 0 ? " less" : " more" } ?? ""),
-                        color: (recoveryDiff ?? 0) > 0 ? .danger : .success
-                    )
-                }
-                .frame(maxWidth: .infinity)
-
-                Text("A faster 1-minute heart-rate drop after exercise signals better cardiovascular fitness. Nicotine constricts blood vessels and elevates heart rate, which can blunt recovery.")
-                    .font(.caption2)
-                    .foregroundColor(.textMuted)
+            // Last 60 data points max for readability
+            let dated = cardioRecoveryPoints.suffix(60).compactMap { item -> (Date, CorrelationEngine.NicotineCardioRecoveryDataPoint)? in
+                DateFormatting.dateFromString(item.date).map { ($0, item) }
             }
-            .padding()
-            .cardStyle()
+            CorrelationChartCard(
+                title: "Nicotine + Cardio Recovery",
+                axisStrideDays: 14,
+                bars: CorrelationBarSeries(
+                    label: "Nicotine",
+                    color: .warning.opacity(0.3),
+                    points: dated.compactMap { date, item in
+                        item.nicotineMg > 0 ? CorrelationPoint(date: date, value: item.nicotineMg) : nil
+                    }
+                ),
+                lines: [
+                    CorrelationLineSeries(
+                        label: "Cardio Recovery",
+                        color: .success,
+                        points: dated.compactMap { date, item in
+                            item.nextDayCardioRecovery.map { CorrelationPoint(date: date, value: $0) }
+                        }
+                    ),
+                ],
+                rows: [
+                    CorrelationStatRow(
+                        CorrelationStatCell("Recovery (Nicotine)", String(format: "%.0f bpm", avgRecoveryNicotine ?? 0), .warning),
+                        CorrelationStatCell("Recovery (Clean)", String(format: "%.0f bpm", avgRecoveryClean ?? 0), .success),
+                        correlationDifferenceCell(label: "Recovery Δ", baseline: avgRecoveryClean, comparison: avgRecoveryNicotine, lowerWord: "less", higherWord: "more", lowerIsWorse: true)
+                    ),
+                ],
+                footnote: "A faster 1-minute heart-rate drop after exercise signals better cardiovascular fitness. Nicotine constricts blood vessels and elevates heart rate, which can blunt recovery.",
+                accessibilityLabel: "Nicotine and cardio recovery correlation. Average next-day recovery after nicotine days: \(String(format: "%.0f", avgRecoveryNicotine ?? 0)) bpm. After clean days: \(String(format: "%.0f", avgRecoveryClean ?? 0)) bpm"
+            )
         }
     }
 

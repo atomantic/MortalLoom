@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 
 // MARK: - AlcoholView
 
@@ -183,84 +182,39 @@ struct AlcoholView: View {
         if let hrvCorrelation,
            let avgDrinking = hrvCorrelation.avgDrinking,
            let avgSober = hrvCorrelation.avgSober {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Alcohol + HRV Correlation")
-                    .font(.headline)
-                    .foregroundColor(.textPrimary)
-
-                Chart {
-                    ForEach(hrvCorrelation.points, id: \.date) { item in
-                        if let date = DateFormatting.dateFromString(item.date) {
-                            if item.alcoholGrams > 0 {
-                                BarMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("Alcohol", item.alcoholGrams)
-                                )
-                                .foregroundStyle(Color.accentColor.opacity(0.4))
-                            }
-                            if let hrv = item.hrv {
-                                LineMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("HRV", hrv),
-                                    series: .value("Metric", "HRV")
-                                )
-                                .foregroundStyle(Color.cyan)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-
-                                PointMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("HRV", hrv)
-                                )
-                                .foregroundStyle(item.alcoholGrams > 1 ? Color.accentColor : Color.cyan)
-                                .symbolSize(item.alcoholGrams > 1 ? 30 : 15)
-                            }
-                        }
-                    }
-                }
-                .dayStrideXAxis(every: 7)
-                .chartForegroundStyleScale([
-                    "HRV (ms)": Color.cyan,
-                    "Alcohol (g)": Color.accentColor.opacity(0.4),
-                ])
-                .frame(height: Layout.chartFrameHeight)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Alcohol and HRV correlation chart over 30 days. Average HRV on drinking days: \(String(format: "%.0f", avgDrinking)) milliseconds. Sober days: \(String(format: "%.0f", avgSober)) milliseconds")
-
-                let pctDiff = avgSober > 0 ? ((avgSober - avgDrinking) / avgSober * 100) : 0
-                HStack(spacing: 16) {
-                    VStack(spacing: 2) {
-                        Text("Drinking Days")
-                            .font(.caption2)
-                            .foregroundColor(.textMuted)
-                        Text(String(format: "%.0fms", avgDrinking))
-                            .font(.subheadline.bold())
-                            .foregroundColor(.accentColor)
-                    }
-                    VStack(spacing: 2) {
-                        Text("Sober Days")
-                            .font(.caption2)
-                            .foregroundColor(.textMuted)
-                        Text(String(format: "%.0fms", avgSober))
-                            .font(.subheadline.bold())
-                            .foregroundColor(.cyan)
-                    }
-                    VStack(spacing: 2) {
-                        Text("Difference")
-                            .font(.caption2)
-                            .foregroundColor(.textMuted)
-                        Text(String(format: "%.1f%%", abs(pctDiff)) + (pctDiff > 0 ? " lower" : " higher"))
-                            .font(.subheadline.bold())
-                            .foregroundColor(pctDiff > 0 ? .danger : .success)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-
-                Text("HRV measures autonomic nervous system recovery. Higher is better.")
-                    .font(.caption2)
-                    .foregroundColor(.textMuted)
+            let dated = hrvCorrelation.points.compactMap { item -> (Date, AlcoholHRVDataPoint)? in
+                DateFormatting.dateFromString(item.date).map { ($0, item) }
             }
-            .padding()
-            .cardStyle()
+            CorrelationChartCard(
+                title: "Alcohol + HRV Correlation",
+                axisStrideDays: 7,
+                bars: CorrelationBarSeries(
+                    label: "Alcohol (g)",
+                    color: .accentColor.opacity(0.4),
+                    points: dated.compactMap { date, item in
+                        item.alcoholGrams > 0 ? CorrelationPoint(date: date, value: item.alcoholGrams) : nil
+                    }
+                ),
+                lines: [
+                    CorrelationLineSeries(
+                        label: "HRV (ms)",
+                        color: .cyan,
+                        points: dated.compactMap { date, item in
+                            item.hrv.map { CorrelationPoint(date: date, value: $0, highlighted: item.alcoholGrams > 1) }
+                        },
+                        showPoints: true
+                    ),
+                ],
+                rows: [
+                    CorrelationStatRow(
+                        CorrelationStatCell("Drinking Days", String(format: "%.0fms", avgDrinking), .accentColor),
+                        CorrelationStatCell("Sober Days", String(format: "%.0fms", avgSober), .cyan),
+                        correlationDifferenceCell(baseline: avgSober, comparison: avgDrinking, lowerWord: "lower", higherWord: "higher", lowerIsWorse: true)
+                    ),
+                ],
+                footnote: "HRV measures autonomic nervous system recovery. Higher is better.",
+                accessibilityLabel: "Alcohol and HRV correlation chart over 30 days. Average HRV on drinking days: \(String(format: "%.0f", avgDrinking)) milliseconds. Sober days: \(String(format: "%.0f", avgSober)) milliseconds"
+            )
         }
     }
 
@@ -283,123 +237,63 @@ struct AlcoholView: View {
             && avgDeepDrinking != nil && avgDeepSober != nil
 
         if hasData {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Alcohol + Sleep Quality")
-                    .font(.headline)
-                    .foregroundColor(.textPrimary)
-
-                // Last 60 data points max for readability
-                let chartData = sleepPoints.suffix(60)
-
-                Chart {
-                    ForEach(Array(chartData), id: \.date) { item in
-                        if let date = DateFormatting.dateFromString(item.date) {
-                            if item.standardDrinks > 0 {
-                                BarMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("Drinks", item.standardDrinks)
-                                )
-                                .foregroundStyle(Color.accentColor.opacity(0.3))
-                            }
-                            if let deep = item.nextNightDeepPct {
-                                LineMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("Deep %", deep),
-                                    series: .value("Stage", "Deep Sleep %")
-                                )
-                                .foregroundStyle(Color.indigo)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                            }
-                            if let rem = item.nextNightRemPct {
-                                LineMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("REM %", rem),
-                                    series: .value("Stage", "REM Sleep %")
-                                )
-                                .foregroundStyle(Color.purple)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                            }
-                        }
-                    }
-                }
-                .dayStrideXAxis(every: 14)
-                .chartForegroundStyleScale([
-                    "Deep Sleep %": Color.indigo,
-                    "REM Sleep %": Color.purple,
-                    "Drinks": Color.accentColor.opacity(0.3),
-                ])
-                .frame(height: Layout.chartFrameHeight)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Alcohol and sleep quality correlation. Deep sleep on drinking nights: \(String(format: "%.1f", avgDeepDrinking ?? 0))%. Sober nights: \(String(format: "%.1f", avgDeepSober ?? 0))%. REM on drinking nights: \(String(format: "%.1f", avgRemDrinking ?? 0))%. Sober nights: \(String(format: "%.1f", avgRemSober ?? 0))%")
-
-                // Summary stats
-                let deepDiff = substancePctDifference(avgDeepSober, avgDeepDrinking)
-                let remDiff = substancePctDifference(avgRemSober, avgRemDrinking)
-                let hoursDiff = substancePctDifference(avgHoursSober, avgHoursDrinking)
-
-                VStack(spacing: 8) {
-                    HStack(spacing: 12) {
-                        sleepStatColumn(
-                            label: "Deep (Drinking)",
-                            value: String(format: "%.1f%%", avgDeepDrinking ?? 0),
-                            color: .accentColor
-                        )
-                        sleepStatColumn(
-                            label: "Deep (Sober)",
-                            value: String(format: "%.1f%%", avgDeepSober ?? 0),
-                            color: .indigo
-                        )
-                        sleepStatColumn(
-                            label: "Deep Δ",
-                            value: String(format: "%.1f%%", abs(deepDiff ?? 0)) + (deepDiff.map { $0 > 0 ? " less" : " more" } ?? ""),
-                            color: (deepDiff ?? 0) > 0 ? .danger : .success
-                        )
-                    }
-                    HStack(spacing: 12) {
-                        sleepStatColumn(
-                            label: "REM (Drinking)",
-                            value: String(format: "%.1f%%", avgRemDrinking ?? 0),
-                            color: .accentColor
-                        )
-                        sleepStatColumn(
-                            label: "REM (Sober)",
-                            value: String(format: "%.1f%%", avgRemSober ?? 0),
-                            color: .purple
-                        )
-                        sleepStatColumn(
-                            label: "REM Δ",
-                            value: String(format: "%.1f%%", abs(remDiff ?? 0)) + (remDiff.map { $0 > 0 ? " less" : " more" } ?? ""),
-                            color: (remDiff ?? 0) > 0 ? .danger : .success
-                        )
-                    }
-                    if let hDrk = avgHoursDrinking, let hSob = avgHoursSober {
-                        HStack(spacing: 12) {
-                            sleepStatColumn(
-                                label: "Hours (Drinking)",
-                                value: String(format: "%.1fh", hDrk),
-                                color: .accentColor
-                            )
-                            sleepStatColumn(
-                                label: "Hours (Sober)",
-                                value: String(format: "%.1fh", hSob),
-                                color: .cyan
-                            )
-                            sleepStatColumn(
-                                label: "Hours Δ",
-                                value: String(format: "%.1f%%", abs(hoursDiff ?? 0)) + (hoursDiff.map { $0 > 0 ? " less" : " more" } ?? ""),
-                                color: (hoursDiff ?? 0) > 0 ? .danger : .success
-                            )
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-
-                Text("Deep & REM sleep are critical for recovery. Alcohol suppresses both stages.")
-                    .font(.caption2)
-                    .foregroundColor(.textMuted)
+            // Last 60 data points max for readability
+            let dated = sleepPoints.suffix(60).compactMap { item -> (Date, AlcoholSleepDataPoint)? in
+                DateFormatting.dateFromString(item.date).map { ($0, item) }
             }
-            .padding()
-            .cardStyle()
+            let statRows: [CorrelationStatRow] = {
+                var rows = [
+                    CorrelationStatRow(
+                        CorrelationStatCell("Deep (Drinking)", String(format: "%.1f%%", avgDeepDrinking ?? 0), .accentColor),
+                        CorrelationStatCell("Deep (Sober)", String(format: "%.1f%%", avgDeepSober ?? 0), .indigo),
+                        correlationDifferenceCell(label: "Deep Δ", baseline: avgDeepSober, comparison: avgDeepDrinking, lowerWord: "less", higherWord: "more", lowerIsWorse: true)
+                    ),
+                    CorrelationStatRow(
+                        CorrelationStatCell("REM (Drinking)", String(format: "%.1f%%", avgRemDrinking ?? 0), .accentColor),
+                        CorrelationStatCell("REM (Sober)", String(format: "%.1f%%", avgRemSober ?? 0), .purple),
+                        correlationDifferenceCell(label: "REM Δ", baseline: avgRemSober, comparison: avgRemDrinking, lowerWord: "less", higherWord: "more", lowerIsWorse: true)
+                    ),
+                ]
+                if let hDrk = avgHoursDrinking, let hSob = avgHoursSober {
+                    rows.append(CorrelationStatRow(
+                        CorrelationStatCell("Hours (Drinking)", String(format: "%.1fh", hDrk), .accentColor),
+                        CorrelationStatCell("Hours (Sober)", String(format: "%.1fh", hSob), .cyan),
+                        correlationDifferenceCell(label: "Hours Δ", baseline: hSob, comparison: hDrk, lowerWord: "less", higherWord: "more", lowerIsWorse: true)
+                    ))
+                }
+                return rows
+            }()
+
+            CorrelationChartCard(
+                title: "Alcohol + Sleep Quality",
+                axisStrideDays: 14,
+                bars: CorrelationBarSeries(
+                    label: "Drinks",
+                    color: .accentColor.opacity(0.3),
+                    points: dated.compactMap { date, item in
+                        item.standardDrinks > 0 ? CorrelationPoint(date: date, value: item.standardDrinks) : nil
+                    }
+                ),
+                lines: [
+                    CorrelationLineSeries(
+                        label: "Deep Sleep %",
+                        color: .indigo,
+                        points: dated.compactMap { date, item in
+                            item.nextNightDeepPct.map { CorrelationPoint(date: date, value: $0) }
+                        }
+                    ),
+                    CorrelationLineSeries(
+                        label: "REM Sleep %",
+                        color: .purple,
+                        points: dated.compactMap { date, item in
+                            item.nextNightRemPct.map { CorrelationPoint(date: date, value: $0) }
+                        }
+                    ),
+                ],
+                rows: statRows,
+                footnote: "Deep & REM sleep are critical for recovery. Alcohol suppresses both stages.",
+                accessibilityLabel: "Alcohol and sleep quality correlation. Deep sleep on drinking nights: \(String(format: "%.1f", avgDeepDrinking ?? 0))%. Sober nights: \(String(format: "%.1f", avgDeepSober ?? 0))%. REM on drinking nights: \(String(format: "%.1f", avgRemDrinking ?? 0))%. Sober nights: \(String(format: "%.1f", avgRemSober ?? 0))%"
+            )
         }
     }
 
@@ -417,89 +311,39 @@ struct AlcoholView: View {
             && avgDistDrinking != nil && avgDistSober != nil
 
         if hasData {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Alcohol + Breathing Disturbances")
-                    .font(.headline)
-                    .foregroundColor(.textPrimary)
-
-                let chartData = breathingPoints.suffix(60)
-
-                Chart {
-                    ForEach(Array(chartData), id: \.date) { item in
-                        if let date = DateFormatting.dateFromString(item.date) {
-                            if item.standardDrinks > 0 {
-                                BarMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("Drinks", item.standardDrinks)
-                                )
-                                .foregroundStyle(Color.accentColor.opacity(0.3))
-                            }
-                            if let dist = item.nextNightDisturbances {
-                                LineMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("Events/hr", dist),
-                                    series: .value("Metric", "Disturbances")
-                                )
-                                .foregroundStyle(Color.orange)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-
-                                PointMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("Events/hr", dist)
-                                )
-                                .foregroundStyle(item.standardDrinks > 0.5 ? Color.accentColor : Color.orange)
-                                .symbolSize(item.standardDrinks > 0.5 ? 30 : 15)
-                            }
-                        }
-                    }
-                }
-                .dayStrideXAxis(every: 14)
-                .chartForegroundStyleScale([
-                    "Disturbances (events/hr)": Color.orange,
-                    "Drinks": Color.accentColor.opacity(0.3),
-                ])
-                .frame(height: Layout.chartFrameHeight)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Alcohol and breathing disturbances correlation. Average on drinking nights: \(String(format: "%.1f", avgDistDrinking ?? 0)) events per hour. Sober nights: \(String(format: "%.1f", avgDistSober ?? 0)) events per hour")
-
-                let distDiff = substancePctDifference(avgDistSober, avgDistDrinking)
-
-                HStack(spacing: 16) {
-                    VStack(spacing: 2) {
-                        Text("Drinking Nights")
-                            .font(.caption2)
-                            .foregroundColor(.textMuted)
-                        Text(String(format: "%.1f/hr", avgDistDrinking ?? 0))
-                            .font(.subheadline.bold())
-                            .foregroundColor(.accentColor)
-                    }
-                    VStack(spacing: 2) {
-                        Text("Sober Nights")
-                            .font(.caption2)
-                            .foregroundColor(.textMuted)
-                        Text(String(format: "%.1f/hr", avgDistSober ?? 0))
-                            .font(.subheadline.bold())
-                            .foregroundColor(.orange)
-                    }
-                    if let diff = distDiff {
-                        VStack(spacing: 2) {
-                            Text("Difference")
-                                .font(.caption2)
-                                .foregroundColor(.textMuted)
-                            Text(String(format: "%.1f%%", abs(diff)) + (diff < 0 ? " more" : " fewer"))
-                                .font(.subheadline.bold())
-                                .foregroundColor(diff < 0 ? .danger : .success)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-
-                Text("Breathing disturbances (events/hr) measured by Apple Watch during sleep. Alcohol relaxes airway muscles and increases obstruction risk.")
-                    .font(.caption2)
-                    .foregroundColor(.textMuted)
+            let dated = breathingPoints.suffix(60).compactMap { item -> (Date, CorrelationEngine.AlcoholBreathingDataPoint)? in
+                DateFormatting.dateFromString(item.date).map { ($0, item) }
             }
-            .padding()
-            .cardStyle()
+            CorrelationChartCard(
+                title: "Alcohol + Breathing Disturbances",
+                axisStrideDays: 14,
+                bars: CorrelationBarSeries(
+                    label: "Drinks",
+                    color: .accentColor.opacity(0.3),
+                    points: dated.compactMap { date, item in
+                        item.standardDrinks > 0 ? CorrelationPoint(date: date, value: item.standardDrinks) : nil
+                    }
+                ),
+                lines: [
+                    CorrelationLineSeries(
+                        label: "Disturbances (events/hr)",
+                        color: .orange,
+                        points: dated.compactMap { date, item in
+                            item.nextNightDisturbances.map { CorrelationPoint(date: date, value: $0, highlighted: item.standardDrinks > 0.5) }
+                        },
+                        showPoints: true
+                    ),
+                ],
+                rows: [
+                    CorrelationStatRow(
+                        CorrelationStatCell("Drinking Nights", String(format: "%.1f/hr", avgDistDrinking ?? 0), .accentColor),
+                        CorrelationStatCell("Sober Nights", String(format: "%.1f/hr", avgDistSober ?? 0), .orange),
+                        correlationDifferenceCell(baseline: avgDistSober, comparison: avgDistDrinking, lowerWord: "fewer", higherWord: "more", lowerIsWorse: false)
+                    ),
+                ],
+                footnote: "Breathing disturbances (events/hr) measured by Apple Watch during sleep. Alcohol relaxes airway muscles and increases obstruction risk.",
+                accessibilityLabel: "Alcohol and breathing disturbances correlation. Average on drinking nights: \(String(format: "%.1f", avgDistDrinking ?? 0)) events per hour. Sober nights: \(String(format: "%.1f", avgDistSober ?? 0)) events per hour"
+            )
         }
     }
 
