@@ -324,15 +324,14 @@ struct CorrelationChartCard: View {
     let footnote: String
     let accessibilityLabel: String
 
-    private var legendDomain: [String] {
-        lines.map(\.label) + (bars.map { [$0.label] } ?? [])
-    }
-
-    private var legendRange: [Color] {
-        lines.map(\.color) + (bars.map { [$0.color] } ?? [])
+    private var legendEntries: [(String, Color)] {
+        let lineEntries = lines.filter { !$0.points.isEmpty }.map { ($0.label, $0.color) }
+        let barEntry = bars.flatMap { $0.points.isEmpty ? nil : ($0.label, $0.color) }
+        return lineEntries + (barEntry.map { [$0] } ?? [])
     }
 
     var body: some View {
+        let entries = legendEntries
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.headline)
@@ -340,7 +339,7 @@ struct CorrelationChartCard: View {
 
             chartView
                 .dayStrideXAxis(every: axisStrideDays)
-                .chartForegroundStyleScale(domain: legendDomain, range: legendRange)
+                .chartForegroundStyleScale(domain: entries.map(\.0), range: entries.map(\.1))
                 .frame(height: Layout.chartFrameHeight)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(accessibilityLabel)
