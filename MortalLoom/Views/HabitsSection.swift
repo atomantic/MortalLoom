@@ -15,6 +15,49 @@ enum HabitTab: String, CaseIterable, Hashable {
     static let showSaunaKey = "habits.showSauna"
 }
 
+/// Pure tab-selection + transient-visibility state for `HabitsPage`.
+/// Keeps deep-link focus on a hidden tab temporary without mutating the user's
+/// saved tab selection or Settings visibility preferences.
+struct HabitTabFocusState: Equatable, Sendable {
+    var selectedTab: HabitTab
+    var transientTab: HabitTab?
+    let showAlcohol: Bool
+    let showNicotine: Bool
+    let showSauna: Bool
+
+    var effectiveTab: HabitTab { transientTab ?? selectedTab }
+
+    var visibleTabs: [HabitTab] {
+        var tabs: [HabitTab] = [.myHabits]
+        if showAlcohol || transientTab == .alcohol { tabs.append(.alcohol) }
+        if showNicotine || transientTab == .nicotine { tabs.append(.nicotine) }
+        if showSauna || transientTab == .sauna { tabs.append(.sauna) }
+        return tabs
+    }
+
+    func isTabEnabled(_ tab: HabitTab) -> Bool {
+        switch tab {
+        case .myHabits: true
+        case .alcohol: showAlcohol
+        case .nicotine: showNicotine
+        case .sauna: showSauna
+        }
+    }
+
+    mutating func focus(_ tab: HabitTab) {
+        if isTabEnabled(tab) {
+            transientTab = nil
+            selectedTab = tab
+        } else {
+            transientTab = tab
+        }
+    }
+
+    mutating func clearTransient() {
+        transientTab = nil
+    }
+}
+
 // MARK: - HabitsPage
 
 /// Top-level Habits page. Tabbed so the user lands back on whichever tracker
@@ -26,34 +69,25 @@ struct HabitsPage: View {
     @AppStorage(HabitTab.showSaunaKey) private var showSauna: Bool = true
     @State private var transientTab: HabitTab?
 
-    private var visibleTabs: [HabitTab] {
-        var tabs: [HabitTab] = [.myHabits]
-        if showAlcohol || transientTab == .alcohol { tabs.append(.alcohol) }
-        if showNicotine || transientTab == .nicotine { tabs.append(.nicotine) }
-        if showSauna || transientTab == .sauna { tabs.append(.sauna) }
-        return tabs
+    private var focusState: HabitTabFocusState {
+        HabitTabFocusState(
+            selectedTab: selectedTab,
+            transientTab: transientTab,
+            showAlcohol: showAlcohol,
+            showNicotine: showNicotine,
+            showSauna: showSauna
+        )
     }
 
-    private var effectiveTab: HabitTab {
-        transientTab ?? selectedTab
-    }
+    private var visibleTabs: [HabitTab] { focusState.visibleTabs }
 
-    private func isTabEnabled(_ tab: HabitTab) -> Bool {
-        switch tab {
-        case .myHabits: true
-        case .alcohol: showAlcohol
-        case .nicotine: showNicotine
-        case .sauna: showSauna
-        }
-    }
+    private var effectiveTab: HabitTab { focusState.effectiveTab }
 
     private func focusHabitTab(_ tab: HabitTab) {
-        if isTabEnabled(tab) {
-            transientTab = nil
-            selectedTab = tab
-        } else {
-            transientTab = tab
-        }
+        var state = focusState
+        state.focus(tab)
+        transientTab = state.transientTab
+        selectedTab = state.selectedTab
     }
 
     var body: some View {

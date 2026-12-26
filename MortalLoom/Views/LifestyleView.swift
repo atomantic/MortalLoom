@@ -38,6 +38,7 @@ struct LifestyleView: View {
     @State private var toastMessage: String?
     @State private var highlightedField: LifestyleField?
     @State private var highlightClearTask: Task<Void, Never>?
+    @State private var focusGeneration = 0
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -60,9 +61,10 @@ struct LifestyleView: View {
                 Text("The same field changed in your saved profile. Reload to discard your edits and see the latest profile.")
             }
             .task {
+                let startGeneration = focusGeneration
                 let pendingField = NavigationFocus.consumeLifestyleField()
                 await loadData()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, focusGeneration == startGeneration else { return }
                 if let pendingField {
                     focusField(pendingField, proxy: proxy)
                 }
@@ -86,6 +88,7 @@ struct LifestyleView: View {
 
     private func focusField(_ field: LifestyleField, proxy: ScrollViewProxy) {
         guard field != .alcoholIntake else { return }
+        focusGeneration += 1
         highlightClearTask?.cancel()
         withAnimation(.easeInOut(duration: 0.3)) {
             highlightedField = field

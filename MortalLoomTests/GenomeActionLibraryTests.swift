@@ -389,12 +389,6 @@ final class GenomeActionLibraryTests: XCTestCase {
 
     @MainActor
     func testRouteToAlcoholIntakeRoutesToHabitsAlcoholTab() {
-        let suiteName = "NavigationFocusTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(HabitTab.myHabits.rawValue, forKey: HabitTab.selectedKey)
-        defaults.set(false, forKey: HabitTab.showAlcoholKey)
-
         let center = NotificationCenter()
         let navigatedPage = OSAllocatedUnfairLock<AppPage?>(initialState: nil)
         let focusedHabitTabRaw = OSAllocatedUnfairLock<String?>(initialState: nil)
@@ -423,15 +417,46 @@ final class GenomeActionLibraryTests: XCTestCase {
         NavigationFocus.pendingHabitTab = nil
         NavigationFocus.routeToLifestyleField(.alcoholIntake, center: center)
 
-        // Saved preferences must not be permanently mutated; HabitsPage applies transient focus.
-        XCTAssertFalse(defaults.bool(forKey: HabitTab.showAlcoholKey))
-        XCTAssertEqual(defaults.string(forKey: HabitTab.selectedKey), HabitTab.myHabits.rawValue)
         XCTAssertEqual(navigatedPage.withLock { $0 }, .habits)
         XCTAssertEqual(focusedHabitTabRaw.withLock { $0 }, HabitTab.alcohol.rawValue)
         XCTAssertNil(focusedLifestyleRaw.withLock { $0 })
         XCTAssertNil(NavigationFocus.pendingLifestyleField)
         XCTAssertNil(NavigationFocus.consumeHabitTab(matching: .sauna))
-        XCTAssertEqual(NavigationFocus.consumeHabitTab(matching: .alcohol), .alcohol)
+        let consumed = NavigationFocus.consumeHabitTab(matching: .alcohol)
+        XCTAssertEqual(consumed, .alcohol)
         XCTAssertNil(NavigationFocus.consumeHabitTab())
+
+        // Exercise HabitsPage's focus state when Alcohol is hidden in Settings:
+        // Alcohol becomes temporarily visible without altering saved tab or visibility,
+        // and leaving the page restores the saved tab and hides Alcohol again.
+        var hiddenState = HabitTabFocusState(
+            selectedTab: .sauna,
+            transientTab: nil,
+            showAlcohol: false,
+            showNicotine: false,
+            showSauna: true
+        )
+        hiddenState.focus(.alcohol)
+        XCTAssertEqual(hiddenState.effectiveTab, .alcohol)
+        XCTAssertTrue(hiddenState.visibleTabs.contains(.alcohol))
+        XCTAssertEqual(hiddenState.selectedTab, .sauna)
+        XCTAssertFalse(hiddenState.showAlcohol)
+
+        hiddenState.clearTransient()
+        XCTAssertEqual(hiddenState.effectiveTab, .sauna)
+        XCTAssertFalse(hiddenState.visibleTabs.contains(.alcohol))
+
+        // When Alcohol is already enabled in Settings, focusing updates selectedTab directly.
+        var visibleState = HabitTabFocusState(
+            selectedTab: .myHabits,
+            transientTab: nil,
+            showAlcohol: true,
+            showNicotine: true,
+            showSauna: true
+        )
+        visibleState.focus(.alcohol)
+        XCTAssertEqual(visibleState.effectiveTab, .alcohol)
+        XCTAssertEqual(visibleState.selectedTab, .alcohol)
+        XCTAssertNil(visibleState.transientTab)
     }
 }
