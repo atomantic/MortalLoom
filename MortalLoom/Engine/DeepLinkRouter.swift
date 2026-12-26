@@ -172,28 +172,67 @@ extension Notification.Name {
 /// `.onReceive` (warm) or `.task`/`.onAppear` (cold).
 @MainActor
 enum NavigationFocus {
-    static var pendingBloodMarkerKey: String?
-    static var pendingLifestyleField: LifestyleField?
-    static var pendingHabitTab: HabitTab?
+    enum PendingTarget: Equatable {
+        case bloodMarker(String)
+        case lifestyleField(LifestyleField)
+        case habitTab(HabitTab)
+
+        var targetPage: AppPage {
+            switch self {
+            case .bloodMarker: .blood
+            case .lifestyleField: .lifestyle
+            case .habitTab: .habits
+            }
+        }
+    }
+
+    private(set) static var pendingTarget: PendingTarget?
+
+    static var pendingBloodMarkerKey: String? {
+        if case .bloodMarker(let key) = pendingTarget { return key }
+        return nil
+    }
+
+    static var pendingLifestyleField: LifestyleField? {
+        if case .lifestyleField(let field) = pendingTarget { return field }
+        return nil
+    }
+
+    static var pendingHabitTab: HabitTab? {
+        if case .habitTab(let tab) = pendingTarget { return tab }
+        return nil
+    }
+
+    static func clear() {
+        pendingTarget = nil
+    }
+
+    /// Invalidates any pending focus whose destination page does not match a
+    /// superseding navigation request.
+    static func clearIfSuperseded(navigatingTo page: AppPage?) {
+        if let pendingTarget, pendingTarget.targetPage != page {
+            self.pendingTarget = nil
+        }
+    }
 
     static func consumeBloodMarkerKey(matching key: String? = nil) -> String? {
-        guard let pending = pendingBloodMarkerKey else { return nil }
+        guard case .bloodMarker(let pending) = pendingTarget else { return nil }
         if let key, pending != key { return nil }
-        pendingBloodMarkerKey = nil
+        pendingTarget = nil
         return pending
     }
 
     static func consumeLifestyleField(matching field: LifestyleField? = nil) -> LifestyleField? {
-        guard let pending = pendingLifestyleField else { return nil }
+        guard case .lifestyleField(let pending) = pendingTarget else { return nil }
         if let field, pending != field { return nil }
-        pendingLifestyleField = nil
+        pendingTarget = nil
         return pending
     }
 
     static func consumeHabitTab(matching tab: HabitTab? = nil) -> HabitTab? {
-        guard let pending = pendingHabitTab else { return nil }
+        guard case .habitTab(let pending) = pendingTarget else { return nil }
         if let tab, pending != tab { return nil }
-        pendingHabitTab = nil
+        pendingTarget = nil
         return pending
     }
 
@@ -205,7 +244,7 @@ enum NavigationFocus {
         center: NotificationCenter = .default
     ) {
         userDefaults.set(BloodTab.tests.rawValue, forKey: BloodTab.selectedKey)
-        pendingBloodMarkerKey = key
+        pendingTarget = .bloodMarker(key)
         center.post(name: .navigateToPage, object: AppPage.blood)
         center.post(name: .focusBloodMarker, object: key)
     }
@@ -218,11 +257,11 @@ enum NavigationFocus {
         center: NotificationCenter = .default
     ) {
         if field == .alcoholIntake {
-            pendingHabitTab = .alcohol
+            pendingTarget = .habitTab(.alcohol)
             center.post(name: .navigateToPage, object: AppPage.habits)
             center.post(name: .focusHabitTab, object: HabitTab.alcohol.rawValue)
         } else {
-            pendingLifestyleField = field
+            pendingTarget = .lifestyleField(field)
             center.post(name: .navigateToPage, object: AppPage.lifestyle)
             center.post(name: .focusLifestyleField, object: field.rawValue)
         }

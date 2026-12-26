@@ -346,7 +346,7 @@ final class GenomeActionLibraryTests: XCTestCase {
         defer {
             center.removeObserver(navToken)
             center.removeObserver(focusToken)
-            NavigationFocus.pendingBloodMarkerKey = nil
+            NavigationFocus.clear()
         }
 
         NavigationFocus.routeToBloodMarker("ferritin", userDefaults: defaults, center: center)
@@ -375,7 +375,7 @@ final class GenomeActionLibraryTests: XCTestCase {
         defer {
             center.removeObserver(navToken)
             center.removeObserver(focusToken)
-            NavigationFocus.pendingLifestyleField = nil
+            NavigationFocus.clear()
         }
 
         NavigationFocus.routeToLifestyleField(.sleepHoursPerNight, center: center)
@@ -409,12 +409,10 @@ final class GenomeActionLibraryTests: XCTestCase {
             center.removeObserver(navToken)
             center.removeObserver(habitToken)
             center.removeObserver(lifestyleToken)
-            NavigationFocus.pendingLifestyleField = nil
-            NavigationFocus.pendingHabitTab = nil
+            NavigationFocus.clear()
         }
 
-        NavigationFocus.pendingLifestyleField = nil
-        NavigationFocus.pendingHabitTab = nil
+        NavigationFocus.clear()
         NavigationFocus.routeToLifestyleField(.alcoholIntake, center: center)
 
         XCTAssertEqual(navigatedPage.withLock { $0 }, .habits)
@@ -458,5 +456,33 @@ final class GenomeActionLibraryTests: XCTestCase {
         XCTAssertEqual(visibleState.effectiveTab, .alcohol)
         XCTAssertEqual(visibleState.selectedTab, .alcohol)
         XCTAssertNil(visibleState.transientTab)
+    }
+
+    @MainActor
+    func testPendingFocusIsClearedWhenNavigationSupersedesIt() {
+        let suiteName = "NavigationFocusSupersedeTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let center = NotificationCenter()
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            NavigationFocus.clear()
+        }
+
+        // A Habits navigation immediately supersedes an unconsumed Blood focus.
+        NavigationFocus.routeToBloodMarker("ferritin", userDefaults: defaults, center: center)
+        XCTAssertEqual(NavigationFocus.pendingBloodMarkerKey, "ferritin")
+
+        NavigationFocus.routeToLifestyleField(.alcoholIntake, center: center)
+        XCTAssertNil(NavigationFocus.pendingBloodMarkerKey)
+        XCTAssertNil(NavigationFocus.consumeBloodMarkerKey())
+        XCTAssertEqual(NavigationFocus.pendingHabitTab, .alcohol)
+
+        // Navigating to a matching page preserves the pending focus; a different page clears it.
+        NavigationFocus.clearIfSuperseded(navigatingTo: .habits)
+        XCTAssertEqual(NavigationFocus.pendingHabitTab, .alcohol)
+
+        NavigationFocus.clearIfSuperseded(navigatingTo: .overview)
+        XCTAssertNil(NavigationFocus.pendingHabitTab)
+        XCTAssertNil(NavigationFocus.consumeHabitTab())
     }
 }

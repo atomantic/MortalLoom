@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import MortalLoom
 
@@ -1885,10 +1886,7 @@ final class DataStoreRecoveryTests: XCTestCase {
         let fm = FileManager.default
         let cloudDir = dir.appendingPathComponent("cloud", isDirectory: true)
         try fm.createDirectory(at: cloudDir, withIntermediateDirectories: false)
-        defer {
-            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cloudDir.path)
-            try? fm.removeItem(at: dir)
-        }
+        defer { try? fm.removeItem(at: dir) }
         let local = dir.appendingPathComponent("local.json")
         let cloud = cloudDir.appendingPathComponent("cloud.json")
         let syncHistory = StoreSyncHistory(
@@ -1900,7 +1898,16 @@ final class DataStoreRecoveryTests: XCTestCase {
         let baseBytes = try SharedStoreDocument.encoded(initial)
         try baseBytes.write(to: cloud)
 
-        let store = DataStore(fixtureURLs: (local, cloud))
+        let failCloudWrites = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let store = DataStore(
+            fixtureURLs: (local, cloud),
+            writeCloudData: { data, url in
+                if failCloudWrites.withLock({ $0 }) {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            }
+        )
         guard case .ready = await store.ensureLoaded() else {
             return XCTFail("Expected initial store to load cleanly")
         }
@@ -1911,9 +1918,8 @@ final class DataStoreRecoveryTests: XCTestCase {
         let remoteBytes = try SharedStoreDocument.encoded(remote)
         try remoteBytes.write(to: cloud, options: .atomic)
 
-        // Keep cloudDir readable/listable (so reachability + coordinated read succeed)
-        // while making atomic writes into cloudDir fail.
-        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: cloudDir.path)
+        // Fail cloud writes at the write boundary while keeping coordinated read and local persistence working.
+        failCloudWrites.withLock { $0 = true }
 
         // A non-conflicting local edit rebases on remoteBytes, persists locally, and fails the cloud write.
         var localEdit = initial
@@ -1939,7 +1945,7 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(afterFollowUp.goals.first?.title, "Edited after rebase")
 
         // 2. Entering cloudWait (.missingFile) before the upload retries must still allow offline saves.
-        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cloudDir.path)
+        failCloudWrites.withLock { $0 = false }
         let parkedCloud = dir.appendingPathComponent("parked-cloud.json")
         try fm.moveItem(at: cloud, to: parkedCloud)
         _ = await store.reloadIfNeeded()

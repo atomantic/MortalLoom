@@ -91,6 +91,7 @@ actor DataStore {
     private let fixtureURLs: (local: URL, cloud: URL?)?
     private let fixtureCloudStatus: (@Sendable () -> CloudStatus)?
     private let readGenomeData: @Sendable (URL) -> Data?
+    private let writeCloudData: @Sendable (Data, URL) throws -> Void
     private let renameGracePeriod: Duration
     private var missingSince: ContinuousClock.Instant?
     // Writes or clears the widget snapshot. Nil for fixture-backed stores
@@ -106,11 +107,15 @@ actor DataStore {
          fixtureCloudStatus: (@Sendable () -> CloudStatus)? = nil,
          renameGracePeriod: Duration = .seconds(5),
          readGenomeData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) },
+         writeCloudData: @escaping @Sendable (Data, URL) throws -> Void = {
+             try $0.write(to: $1, options: [.atomic, .completeFileProtectionUnlessOpen])
+         },
          widgetPublisher: (@Sendable (AppData) -> Void)? = nil,
          widgetClearer: (@Sendable () -> Bool)? = nil) {
         self.fixtureURLs = fixtureURLs
         self.renameGracePeriod = renameGracePeriod
         self.readGenomeData = readGenomeData
+        self.writeCloudData = writeCloudData
         if let widgetPublisher {
             self.widgetPublisher = widgetPublisher
         } else if fixtureURLs == nil {
@@ -1176,7 +1181,7 @@ actor DataStore {
                         savedLocally = true
                     }
                     do {
-                        try encoded.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+                        try writeCloudData(encoded, url)
                         guard try Data(contentsOf: url) == encoded else { throw CocoaError(.fileWriteUnknown) }
                         cloudBaseline = .present(encoded)
                         lastPublishedCloudBytes = encoded
