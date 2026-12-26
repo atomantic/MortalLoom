@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 
 // MARK: - SaunaView
 
@@ -142,126 +141,65 @@ struct SaunaView: View {
                 || avgDeepSauna != nil && avgDeepRest != nil)
 
         if hasData {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Sauna + Recovery (HRV & Sleep)")
-                    .font(.headline)
-                    .foregroundColor(.textPrimary)
-
-                let chartData = recoveryPoints.suffix(60)
-
-                Chart {
-                    ForEach(Array(chartData), id: \.date) { item in
-                        if let date = DateFormatting.dateFromString(item.date) {
-                            if item.saunaMinutes > 0 {
-                                BarMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("Minutes", item.saunaMinutes)
-                                )
-                                .foregroundStyle(Color.orange.opacity(0.3))
-                            }
-                            if let hrv = item.nextDayHRV {
-                                LineMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("HRV", hrv),
-                                    series: .value("Metric", "HRV (ms)")
-                                )
-                                .foregroundStyle(Color.green)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                            }
-                            if let deep = item.nextNightDeepPct {
-                                LineMark(
-                                    x: .value("Date", date, unit: .day),
-                                    y: .value("Deep %", deep),
-                                    series: .value("Metric", "Deep Sleep %")
-                                )
-                                .foregroundStyle(Color.indigo)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                            }
-                        }
-                    }
-                }
-                .dayStrideXAxis(every: 14)
-                .chartForegroundStyleScale([
-                    "HRV (ms)": Color.green,
-                    "Deep Sleep %": Color.indigo,
-                    "Sauna": Color.orange.opacity(0.3),
-                ])
-                .frame(height: Layout.chartFrameHeight)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Sauna and recovery correlation. HRV after sauna: \(String(format: "%.0f", avgHRVSauna ?? 0)) ms. Rest days: \(String(format: "%.0f", avgHRVRest ?? 0)) ms. Deep sleep after sauna: \(String(format: "%.1f", avgDeepSauna ?? 0))%. Rest days: \(String(format: "%.1f", avgDeepRest ?? 0))%")
-
-                // Summary stats
-                let hrvDiff = substancePctDifference(avgHRVRest, avgHRVSauna)
-                let deepDiff = substancePctDifference(avgDeepRest, avgDeepSauna)
-                let remDiff = substancePctDifference(avgRemRest, avgRemSauna)
-
-                VStack(spacing: 8) {
-                    if let hSauna = avgHRVSauna, let hRest = avgHRVRest {
-                        HStack(spacing: 12) {
-                            sleepStatColumn(
-                                label: "HRV (Sauna)",
-                                value: String(format: "%.0f ms", hSauna),
-                                color: .orange
-                            )
-                            sleepStatColumn(
-                                label: "HRV (Rest)",
-                                value: String(format: "%.0f ms", hRest),
-                                color: .green
-                            )
-                            sleepStatColumn(
-                                label: "HRV Δ",
-                                value: String(format: "%.1f%%", abs(hrvDiff ?? 0)) + (hrvDiff.map { $0 < 0 ? " higher" : " lower" } ?? ""),
-                                color: (hrvDiff ?? 0) < 0 ? .success : .danger
-                            )
-                        }
-                    }
-                    if avgDeepSauna != nil && avgDeepRest != nil {
-                        HStack(spacing: 12) {
-                            sleepStatColumn(
-                                label: "Deep (Sauna)",
-                                value: String(format: "%.1f%%", avgDeepSauna ?? 0),
-                                color: .orange
-                            )
-                            sleepStatColumn(
-                                label: "Deep (Rest)",
-                                value: String(format: "%.1f%%", avgDeepRest ?? 0),
-                                color: .indigo
-                            )
-                            sleepStatColumn(
-                                label: "Deep Δ",
-                                value: String(format: "%.1f%%", abs(deepDiff ?? 0)) + (deepDiff.map { $0 < 0 ? " more" : " less" } ?? ""),
-                                color: (deepDiff ?? 0) < 0 ? .success : .danger
-                            )
-                        }
-                    }
-                    if avgRemSauna != nil && avgRemRest != nil {
-                        HStack(spacing: 12) {
-                            sleepStatColumn(
-                                label: "REM (Sauna)",
-                                value: String(format: "%.1f%%", avgRemSauna ?? 0),
-                                color: .orange
-                            )
-                            sleepStatColumn(
-                                label: "REM (Rest)",
-                                value: String(format: "%.1f%%", avgRemRest ?? 0),
-                                color: .purple
-                            )
-                            sleepStatColumn(
-                                label: "REM Δ",
-                                value: String(format: "%.1f%%", abs(remDiff ?? 0)) + (remDiff.map { $0 < 0 ? " more" : " less" } ?? ""),
-                                color: (remDiff ?? 0) < 0 ? .success : .danger
-                            )
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-
-                Text("Sauna use may improve HRV and deep sleep via heat stress adaptation and parasympathetic activation.")
-                    .font(.caption2)
-                    .foregroundColor(.textMuted)
+            let dated = recoveryPoints.suffix(60).compactMap { item -> (Date, SaunaRecoveryDataPoint)? in
+                DateFormatting.dateFromString(item.date).map { ($0, item) }
             }
-            .padding()
-            .cardStyle()
+            let statRows: [CorrelationStatRow] = {
+                var rows: [CorrelationStatRow] = []
+                if let hSauna = avgHRVSauna, let hRest = avgHRVRest {
+                    rows.append(CorrelationStatRow(
+                        CorrelationStatCell("HRV (Sauna)", String(format: "%.0f ms", hSauna), .orange),
+                        CorrelationStatCell("HRV (Rest)", String(format: "%.0f ms", hRest), .green),
+                        correlationDifferenceCell(label: "HRV Δ", baseline: hRest, comparison: hSauna, lowerWord: "lower", higherWord: "higher", lowerIsWorse: true)
+                    ))
+                }
+                if let dSauna = avgDeepSauna, let dRest = avgDeepRest {
+                    rows.append(CorrelationStatRow(
+                        CorrelationStatCell("Deep (Sauna)", String(format: "%.1f%%", dSauna), .orange),
+                        CorrelationStatCell("Deep (Rest)", String(format: "%.1f%%", dRest), .indigo),
+                        correlationDifferenceCell(label: "Deep Δ", baseline: dRest, comparison: dSauna, lowerWord: "less", higherWord: "more", lowerIsWorse: true)
+                    ))
+                }
+                if let rSauna = avgRemSauna, let rRest = avgRemRest {
+                    rows.append(CorrelationStatRow(
+                        CorrelationStatCell("REM (Sauna)", String(format: "%.1f%%", rSauna), .orange),
+                        CorrelationStatCell("REM (Rest)", String(format: "%.1f%%", rRest), .purple),
+                        correlationDifferenceCell(label: "REM Δ", baseline: rRest, comparison: rSauna, lowerWord: "less", higherWord: "more", lowerIsWorse: true)
+                    ))
+                }
+                return rows
+            }()
+
+            CorrelationChartCard(
+                title: "Sauna + Recovery (HRV & Sleep)",
+                axisStrideDays: 14,
+                bars: CorrelationBarSeries(
+                    label: "Sauna",
+                    color: .orange.opacity(0.3),
+                    points: dated.compactMap { date, item in
+                        item.saunaMinutes > 0 ? CorrelationPoint(date: date, value: Double(item.saunaMinutes)) : nil
+                    }
+                ),
+                lines: [
+                    CorrelationLineSeries(
+                        label: "HRV (ms)",
+                        color: .green,
+                        points: dated.compactMap { date, item in
+                            item.nextDayHRV.map { CorrelationPoint(date: date, value: $0) }
+                        }
+                    ),
+                    CorrelationLineSeries(
+                        label: "Deep Sleep %",
+                        color: .indigo,
+                        points: dated.compactMap { date, item in
+                            item.nextNightDeepPct.map { CorrelationPoint(date: date, value: $0) }
+                        }
+                    ),
+                ],
+                rows: statRows,
+                footnote: "Sauna use may improve HRV and deep sleep via heat stress adaptation and parasympathetic activation.",
+                accessibilityLabel: "Sauna and recovery correlation. HRV after sauna: \(String(format: "%.0f", avgHRVSauna ?? 0)) ms. Rest days: \(String(format: "%.0f", avgHRVRest ?? 0)) ms. Deep sleep after sauna: \(String(format: "%.1f", avgDeepSauna ?? 0))%. Rest days: \(String(format: "%.1f", avgDeepRest ?? 0))%"
+            )
         }
     }
 

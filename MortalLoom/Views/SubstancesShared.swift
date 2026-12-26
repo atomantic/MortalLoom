@@ -68,6 +68,33 @@ func substancePctDifference(_ baseline: Double?, _ comparison: Double?) -> Doubl
     return (b - c) / b * 100
 }
 
+/// Builds a correlation "difference" stat cell comparing `comparison` against
+/// `baseline`. Returns `nil` when `substancePctDifference` cannot be computed
+/// (missing values or non-positive baseline).
+func correlationDifferenceCell(
+    label: String = "Difference",
+    baseline: Double?,
+    comparison: Double?,
+    lowerWord: String,
+    higherWord: String,
+    lowerIsWorse: Bool
+) -> CorrelationStatCell? {
+    guard let diff = substancePctDifference(baseline, comparison) else { return nil }
+    if diff == 0 {
+        return CorrelationStatCell(label, "No difference", .textSecondary)
+    }
+    // diff = (baseline - comparison) / baseline * 100
+    // diff > 0 means comparison is lower than baseline; diff < 0 means higher.
+    let isWorse = lowerIsWorse ? (diff > 0) : (diff < 0)
+    let word = (isWorse == lowerIsWorse) ? lowerWord : higherWord
+    let magnitude = abs(diff) < 0.05 ? "<0.1%" : String(format: "%.1f%%", abs(diff))
+    return CorrelationStatCell(
+        label,
+        "\(magnitude) \(word)",
+        isWorse ? .danger : .success
+    )
+}
+
 // MARK: - Shared Substance UI Components
 
 /// "Manage Presets" link shared by the alcohol / nicotine / sauna quick-add cards.
@@ -235,6 +262,145 @@ struct DailyBarChartCard: View {
         }
         .padding()
         .cardStyle()
+    }
+}
+
+// MARK: - Correlation Chart Card
+
+struct CorrelationPoint: Identifiable {
+    let date: Date
+    let value: Double
+    var highlighted: Bool = false
+    var id: Date { date }
+}
+
+struct CorrelationBarSeries {
+    let label: String
+    let color: Color
+    let points: [CorrelationPoint]
+}
+
+struct CorrelationLineSeries: Identifiable {
+    let label: String
+    let color: Color
+    let points: [CorrelationPoint]
+    var showPoints: Bool = false
+    var highlightColor: Color = .accentColor
+    var id: String { label }
+}
+
+struct CorrelationStatCell {
+    let label: String
+    let value: String
+    let color: Color
+
+    init(_ label: String, _ value: String, _ color: Color) {
+        self.label = label
+        self.value = value
+        self.color = color
+    }
+}
+
+struct CorrelationStatRow: Identifiable {
+    let id: String
+    let cells: [CorrelationStatCell]
+
+    init(_ first: CorrelationStatCell, _ second: CorrelationStatCell, _ third: CorrelationStatCell? = nil) {
+        self.id = first.label
+        self.cells = third.map { [first, second, $0] } ?? [first, second]
+    }
+}
+
+/// Shared correlation card for the alcohol, nicotine, and sauna trackers.
+/// Renders a title, optional bar series, one or two line series (with optional
+/// point marks), date-strided X axis, legend, comparison stat rows, and footnote.
+struct CorrelationChartCard: View {
+    let title: String
+    let axisStrideDays: Int
+    var yAxisLabel: String? = nil
+    var bars: CorrelationBarSeries? = nil
+    let lines: [CorrelationLineSeries]
+    let rows: [CorrelationStatRow]
+    let footnote: String
+    let accessibilityLabel: String
+
+    private var legendEntries: [(String, Color)] {
+        let lineEntries = lines.filter { !$0.points.isEmpty }.map { ($0.label, $0.color) }
+        let barEntry = bars.flatMap { $0.points.isEmpty ? nil : ($0.label, $0.color) }
+        return lineEntries + (barEntry.map { [$0] } ?? [])
+    }
+
+    var body: some View {
+        let entries = legendEntries
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .foregroundColor(.textPrimary)
+
+            chartView
+                .dayStrideXAxis(every: axisStrideDays)
+                .chartForegroundStyleScale(domain: entries.map(\.0), range: entries.map(\.1))
+                .frame(height: Layout.chartFrameHeight)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabel)
+
+            VStack(spacing: 8) {
+                ForEach(rows) { row in
+                    HStack(spacing: 12) {
+                        ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
+                            sleepStatColumn(label: cell.label, value: cell.value, color: cell.color)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            Text(footnote)
+                .font(.caption2)
+                .foregroundColor(.textMuted)
+        }
+        .padding()
+        .cardStyle()
+    }
+
+    @ViewBuilder
+    private var chartView: some View {
+        let chart = Chart {
+            if let bars {
+                ForEach(bars.points) { point in
+                    BarMark(
+                        x: .value("Date", point.date, unit: .day),
+                        y: .value(bars.label, point.value)
+                    )
+                    .foregroundStyle(by: .value("Series", bars.label))
+                }
+            }
+            ForEach(lines) { line in
+                ForEach(line.points) { point in
+                    LineMark(
+                        x: .value("Date", point.date, unit: .day),
+                        y: .value(line.label, point.value),
+                        series: .value("Series", line.label)
+                    )
+                    .foregroundStyle(by: .value("Series", line.label))
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+
+                    if line.showPoints || line.points.count == 1 {
+                        PointMark(
+                            x: .value("Date", point.date, unit: .day),
+                            y: .value(line.label, point.value)
+                        )
+                        .foregroundStyle(point.highlighted ? line.highlightColor : line.color)
+                        .symbolSize(point.highlighted ? 30 : 15)
+                    }
+                }
+            }
+        }
+        if let yAxisLabel {
+            chart.chartYAxisLabel(yAxisLabel)
+        } else {
+            chart
+        }
     }
 }
 
