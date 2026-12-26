@@ -60,6 +60,7 @@ struct BloodView: View {
 
     @State private var addFormRequest: AddBloodTestRequest?
     @State private var highlightedMarkerKey: String?
+    @State private var queuedMarkerFocusKey: String?
     @State private var editingTest: BloodTest?
     @State private var pdfExport: PDFExport?
     @State private var isLoading = true
@@ -145,14 +146,14 @@ struct BloodView: View {
             .readContainerWidth { containerWidth = $0 }
         }
         .background(Color.bg)
-        .sheet(item: $addFormRequest) { request in
+        .sheet(item: $addFormRequest, onDismiss: flushQueuedMarkerFocusIfIdle) { request in
             BloodTestFormView(focusedMarkerKey: request.focusedMarkerKey, onSave: { test in
                 let saved = await DataStore.shared.addBloodTest(test)
                 await loadData()
                 return saved
             })
         }
-        .sheet(item: $editingTest) { test in
+        .sheet(item: $editingTest, onDismiss: flushQueuedMarkerFocusIfIdle) { test in
             BloodTestFormView(existingTest: test, onSave: { updated in
                 let saved = await DataStore.shared.updateBloodTest(updated, replacing: test)
                 await loadData()
@@ -165,12 +166,15 @@ struct BloodView: View {
             }
             await loadData()
         }
+        .onDisappear {
+            queuedMarkerFocusKey = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
             Task { await loadData() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusBloodMarker)) { notif in
-            guard let key = notif.object as? String else { return }
-            _ = NavigationFocus.consumeBloodMarkerKey(matching: key)
+            guard let rawKey = notif.object as? String,
+                  let key = NavigationFocus.consumeBloodMarkerKey(matching: rawKey) else { return }
             focusMarker(key)
         }
         .pdfExport($pdfExport)
@@ -179,8 +183,18 @@ struct BloodView: View {
     private func focusMarker(_ key: String) {
         guard BloodMarkers.byKey[key] != nil else { return }
         highlightedMarkerKey = key
-        editingTest = nil
+        if editingTest != nil || addFormRequest != nil {
+            queuedMarkerFocusKey = key
+            return
+        }
         addFormRequest = AddBloodTestRequest(focusedMarkerKey: key)
+    }
+
+    private func flushQueuedMarkerFocusIfIdle() {
+        guard editingTest == nil, addFormRequest == nil,
+              let queued = queuedMarkerFocusKey else { return }
+        queuedMarkerFocusKey = nil
+        addFormRequest = AddBloodTestRequest(focusedMarkerKey: queued)
     }
 
     private var headerSection: some View {

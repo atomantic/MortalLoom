@@ -79,8 +79,8 @@ struct LifestyleView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .focusLifestyleField)) { notif in
                 guard let raw = notif.object as? String,
-                      let field = LifestyleField(rawValue: raw) else { return }
-                _ = NavigationFocus.consumeLifestyleField(matching: field)
+                      let rawField = LifestyleField(rawValue: raw),
+                      let field = NavigationFocus.consumeLifestyleField(matching: rawField) else { return }
                 focusField(field, proxy: proxy)
             }
         }

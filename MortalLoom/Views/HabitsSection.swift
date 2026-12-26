@@ -126,8 +126,8 @@ struct HabitsPage: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusHabitTab)) { notif in
             guard let raw = notif.object as? String,
-                  let tab = HabitTab(rawValue: raw) else { return }
-            _ = NavigationFocus.consumeHabitTab(matching: tab)
+                  let rawTab = HabitTab(rawValue: raw),
+                  let tab = NavigationFocus.consumeHabitTab(matching: rawTab) else { return }
             focusHabitTab(tab)
         }
     }
