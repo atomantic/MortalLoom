@@ -65,7 +65,11 @@ struct LifestyleView: View {
                     focusField(field, proxy: proxy)
                 }
             }
-            .onDisappear { highlightClearTask?.cancel() }
+            .onDisappear {
+                highlightClearTask?.cancel()
+                highlightClearTask = nil
+                highlightedField = nil
+            }
             .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
                 Task { await loadData() }
             }
