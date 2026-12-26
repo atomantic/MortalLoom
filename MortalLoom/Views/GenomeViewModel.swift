@@ -339,14 +339,14 @@ final class GenomeViewModel {
         case .goalTemplate(let template):
             pendingGoalEvidence = evidence
             pendingGoalTemplate = template
-        case .bloodMarkerKey:
+        case .bloodMarkerKey(let key):
             markActionStatus(finding: finding, action: action, status: .inProgress)
             selectedFinding = nil
-            NotificationCenter.default.post(name: .navigateToPage, object: AppPage.blood)
-        case .lifestyleField:
+            NavigationFocus.routeToBloodMarker(key)
+        case .lifestyleField(let field):
             markActionStatus(finding: finding, action: action, status: .inProgress)
             selectedFinding = nil
-            NotificationCenter.default.post(name: .navigateToPage, object: AppPage.lifestyle)
+            NavigationFocus.routeToLifestyleField(field)
         case .external(let url):
             #if os(iOS)
             UIApplication.shared.open(url)

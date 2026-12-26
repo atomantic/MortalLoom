@@ -585,6 +585,7 @@ struct GenomeDetailSheet: View {
         case .habitTemplate: "Add as habit"
         case .goalTemplate: "Set as goal"
         case .bloodMarkerKey: "Open in Blood"
+        case .lifestyleField(.alcoholIntake): "Open in Habits"
         case .lifestyleField: "Open in Lifestyle"
         case .external: "Open source"
         }

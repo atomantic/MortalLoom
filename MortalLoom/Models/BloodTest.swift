@@ -80,6 +80,8 @@ enum BloodMarkers {
         BloodMarkerRef(key: "mpv", label: "MPV", unit: "fL", min: 7.5, max: 12.5),
         // Other
         BloodMarkerRef(key: "homocysteine", label: "Homocysteine", unit: "umol/L", min: 5, max: 15),
+        BloodMarkerRef(key: "ferritin", label: "Ferritin", unit: "ng/mL", min: 20, max: 300),
+        BloodMarkerRef(key: "crp", label: "hs-CRP", unit: "mg/L", min: 0.0, max: 3.0),
     ]
 
     static let byKey: [String: BloodMarkerRef] = {
@@ -92,6 +94,10 @@ enum BloodMarkers {
         ("Lipids", ["cholesterol", "hdl", "ldl", "triglycerides", "apoB", "chol_hdl_ratio", "non_hdl_col"]),
         ("CBC", ["wbc", "rbc", "hemoglobin", "hematocrit", "platelets", "mcv", "mch", "mchc", "rdw", "mpv"]),
         ("Thyroid", ["tsh"]),
-        ("Other", ["homocysteine"]),
+        ("Other", ["homocysteine", "ferritin", "crp"]),
     ]
+
+    static func categoryIndex(forKey key: String) -> Int? {
+        categories.firstIndex { $0.keys.contains(key) }
+    }
 }

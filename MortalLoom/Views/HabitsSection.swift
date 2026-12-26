@@ -61,6 +61,12 @@ struct HabitsPage: View {
         .onChange(of: visibleTabs) { _, _ in
             clampToVisibleTab()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .focusHabitTab)) { notif in
+            guard let raw = notif.object as? String,
+                  let tab = HabitTab(rawValue: raw),
+                  visibleTabs.contains(tab) else { return }
+            selectedTab = tab
+        }
     }
 
     private var tabPicker: some View {
