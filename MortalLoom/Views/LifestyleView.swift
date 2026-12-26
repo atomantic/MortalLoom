@@ -36,29 +36,72 @@ struct LifestyleView: View {
     @State private var containerWidth: CGFloat = Layout.defaultContainerWidth
     private var isWide: Bool { containerWidth >= Layout.wideThreshold }
     @State private var toastMessage: String?
+    @State private var highlightedField: LifestyleField?
+    @State private var highlightClearTask: Task<Void, Never>?
+    @State private var focusGeneration = 0
 
     var body: some View {
-        ScrollView {
-            Group {
-                if isWide { wideLayout } else { narrowLayout }
+        ScrollViewReader { proxy in
+            ScrollView {
+                Group {
+                    if isWide { wideLayout } else { narrowLayout }
+                }
+                .padding()
+                .readContainerWidth { containerWidth = $0 }
             }
-            .padding()
-            .readContainerWidth { containerWidth = $0 }
-        }
-        .background(Color.bg)
-        .disabled(originalProfile == nil || isSaving)
-        .toast($toastMessage)
-        .alert("Profile changed while you were editing", isPresented: $showProfileConflict) {
-            Button("Keep Editing", role: .cancel) {}
-            Button("Reload Profile", role: .destructive) {
-                Task { await loadData(discardDraft: true) }
+            .background(Color.bg)
+            .disabled(originalProfile == nil || isSaving)
+            .toast($toastMessage)
+            .alert("Profile changed while you were editing", isPresented: $showProfileConflict) {
+                Button("Keep Editing", role: .cancel) {}
+                Button("Reload Profile", role: .destructive) {
+                    Task { await loadData(discardDraft: true) }
+                }
+            } message: {
+                Text("The same field changed in your saved profile. Reload to discard your edits and see the latest profile.")
             }
-        } message: {
-            Text("The same field changed in your saved profile. Reload to discard your edits and see the latest profile.")
+            .task {
+                let startGeneration = focusGeneration
+                let pendingField = NavigationFocus.consumeLifestyleField()
+                await loadData()
+                guard !Task.isCancelled, focusGeneration == startGeneration else { return }
+                if let pendingField {
+                    focusField(pendingField, proxy: proxy)
+                }
+            }
+            .onDisappear {
+                highlightClearTask?.cancel()
+                highlightClearTask = nil
+                highlightedField = nil
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
+                Task { await loadData() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .focusLifestyleField)) { notif in
+                guard let raw = notif.object as? String,
+                      let field = LifestyleField(rawValue: raw) else { return }
+                _ = NavigationFocus.consumeLifestyleField(matching: field)
+                focusField(field, proxy: proxy)
+            }
         }
-        .task { await loadData() }
-        .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
-            Task { await loadData() }
+    }
+
+    private func focusField(_ field: LifestyleField, proxy: ScrollViewProxy) {
+        guard field != .alcoholIntake else { return }
+        focusGeneration += 1
+        highlightClearTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.3)) {
+            highlightedField = field
+            proxy.scrollTo(field.rawValue, anchor: .center)
+        }
+        highlightClearTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.4)) {
+                if highlightedField == field {
+                    highlightedField = nil
+                }
+            }
         }
     }
 
@@ -384,6 +427,7 @@ struct LifestyleView: View {
                 }
                 .pickerStyle(.segmented)
             }
+            .modifier(LifestyleFieldHighlight(field: .smokingStatus, highlightedField: highlightedField))
 
             // Exercise
             VStack(alignment: .leading, spacing: 8) {
@@ -426,6 +470,7 @@ struct LifestyleView: View {
                     )
                 }
             }
+            .modifier(LifestyleFieldHighlight(field: .exerciseMinutesPerWeek, highlightedField: highlightedField))
 
             // Sleep
             VStack(alignment: .leading, spacing: 8) {
@@ -472,6 +517,7 @@ struct LifestyleView: View {
                     }
                 }
             }
+            .modifier(LifestyleFieldHighlight(field: .sleepHoursPerNight, highlightedField: highlightedField))
 
             // Diet Quality
             VStack(alignment: .leading, spacing: 8) {
@@ -486,6 +532,7 @@ struct LifestyleView: View {
                 }
                 .pickerStyle(.segmented)
             }
+            .modifier(LifestyleFieldHighlight(field: .dietQuality, highlightedField: highlightedField))
 
             // Stress Level
             VStack(alignment: .leading, spacing: 8) {
@@ -500,6 +547,7 @@ struct LifestyleView: View {
                 }
                 .pickerStyle(.segmented)
             }
+            .modifier(LifestyleFieldHighlight(field: .stressLevel, highlightedField: highlightedField))
 
             // BMI
             VStack(alignment: .leading, spacing: 8) {
@@ -527,6 +575,7 @@ struct LifestyleView: View {
                     .accessibilityLabel("Body mass index")
                     .accessibilityHint("Enter your BMI as a decimal number")
             }
+            .modifier(LifestyleFieldHighlight(field: .bmi, highlightedField: highlightedField))
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -906,5 +955,27 @@ struct LifestyleView: View {
             NotificationCenter.default.post(name: .profileDidChange, object: nil)
             showToast($toastMessage, message: "Lifestyle profile saved")
         }
+    }
+}
+
+private struct LifestyleFieldHighlight: ViewModifier {
+    let field: LifestyleField
+    let highlightedField: LifestyleField?
+
+    private var isHighlighted: Bool { highlightedField == field }
+
+    func body(content: Content) -> some View {
+        content
+            .id(field.rawValue)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(isHighlighted ? Color.accentColor.opacity(0.12) : Color.clear)
+                    .padding(-6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isHighlighted ? Color.accentColor.opacity(0.6) : Color.clear, lineWidth: 1.5)
+                    .padding(-6)
+            )
     }
 }

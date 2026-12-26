@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import MortalLoom
 
 // MARK: - GenomeActionLibrary Tests
@@ -124,16 +125,47 @@ final class GenomeActionLibraryTests: XCTestCase {
         }
     }
 
-    func testBloodMarkerBridgesHaveNonEmptyKey() {
-        // Some actions use aspirational keys (e.g. "ferritin", "crp") that
-        // aren't in the canonical BloodMarkers.all set yet — they show up as
-        // "Add this marker" hints in the UI. We only assert the key is a
-        // non-empty string here.
+    func testBloodMarkerBridgesResolveInBloodMarkers() {
         for action in GenomeActionLibrary.all {
             if case .bloodMarkerKey(let key) = action.bridge {
                 XCTAssertFalse(key.isEmpty, "Action \(action.id) blood marker bridge has empty key")
+                XCTAssertNotNil(
+                    BloodMarkers.byKey[key],
+                    "Action \(action.id) blood marker bridge '\(key)' does not resolve in BloodMarkers.byKey"
+                )
+                XCTAssertNotNil(
+                    BloodMarkers.categoryIndex(forKey: key),
+                    "Action \(action.id) blood marker bridge '\(key)' does not belong to any BloodMarkers.categories entry"
+                )
             }
         }
+    }
+
+    func testFerritinAndCrpMarkersExistInOtherCategory() {
+        let ferritin = BloodMarkers.byKey["ferritin"]
+        XCTAssertNotNil(ferritin)
+        XCTAssertEqual(ferritin?.label, "Ferritin")
+        XCTAssertEqual(ferritin?.unit, "ng/mL")
+        XCTAssertEqual(ferritin?.min, 20)
+        XCTAssertEqual(ferritin?.max, 300)
+        XCTAssertEqual(ferritin?.status(for: 100), .normal)
+        XCTAssertEqual(ferritin?.status(for: 10), .low)
+        XCTAssertEqual(ferritin?.status(for: 450), .high)
+
+        let crp = BloodMarkers.byKey["crp"]
+        XCTAssertNotNil(crp)
+        XCTAssertEqual(crp?.label, "hs-CRP")
+        XCTAssertEqual(crp?.unit, "mg/L")
+        XCTAssertEqual(crp?.min, 0.0)
+        XCTAssertEqual(crp?.max, 3.0)
+        XCTAssertEqual(crp?.status(for: 1.0), .normal)
+        XCTAssertEqual(crp?.status(for: 5.5), .high)
+
+        let otherIndex = BloodMarkers.categories.firstIndex { $0.name == "Other" }
+        XCTAssertNotNil(otherIndex)
+        XCTAssertEqual(BloodMarkers.categoryIndex(forKey: "ferritin"), otherIndex)
+        XCTAssertEqual(BloodMarkers.categoryIndex(forKey: "crp"), otherIndex)
+        XCTAssertNil(BloodMarkers.categoryIndex(forKey: "nonexistent_marker"))
     }
 
     func testDoctorConsultActionsTendToHaveTalkingPoints() {
@@ -289,5 +321,142 @@ final class GenomeActionLibraryTests: XCTestCase {
         let data = try JSONEncoder().encode(evidence)
         let decoded = try JSONDecoder().decode(GeneticEvidence.self, from: data)
         XCTAssertEqual(evidence, decoded)
+    }
+
+    // MARK: - NavigationFocus Bridge Routing
+
+    @MainActor
+    func testRouteToBloodMarkerSetsTestsTabAndPostsFocusNotification() {
+        let suiteName = "NavigationFocusTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(BloodTab.donations.rawValue, forKey: BloodTab.selectedKey)
+
+        let center = NotificationCenter()
+        let navigatedPage = OSAllocatedUnfairLock<AppPage?>(initialState: nil)
+        let focusedMarker = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let navToken = center.addObserver(forName: .navigateToPage, object: nil, queue: nil) { notif in
+            let page = notif.object as? AppPage
+            navigatedPage.withLock { $0 = page }
+        }
+        let focusToken = center.addObserver(forName: .focusBloodMarker, object: nil, queue: nil) { notif in
+            let key = notif.object as? String
+            focusedMarker.withLock { $0 = key }
+        }
+        defer {
+            center.removeObserver(navToken)
+            center.removeObserver(focusToken)
+            NavigationFocus.pendingBloodMarkerKey = nil
+        }
+
+        NavigationFocus.routeToBloodMarker("ferritin", userDefaults: defaults, center: center)
+
+        XCTAssertEqual(defaults.string(forKey: BloodTab.selectedKey), BloodTab.tests.rawValue)
+        XCTAssertEqual(navigatedPage.withLock { $0 }, .blood)
+        XCTAssertEqual(focusedMarker.withLock { $0 }, "ferritin")
+        XCTAssertNil(NavigationFocus.consumeBloodMarkerKey(matching: "crp"))
+        XCTAssertEqual(NavigationFocus.consumeBloodMarkerKey(matching: "ferritin"), "ferritin")
+        XCTAssertNil(NavigationFocus.consumeBloodMarkerKey())
+    }
+
+    @MainActor
+    func testRouteToLifestyleFieldNavigatesAndQueuesField() {
+        let center = NotificationCenter()
+        let navigatedPage = OSAllocatedUnfairLock<AppPage?>(initialState: nil)
+        let focusedFieldRaw = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let navToken = center.addObserver(forName: .navigateToPage, object: nil, queue: nil) { notif in
+            let page = notif.object as? AppPage
+            navigatedPage.withLock { $0 = page }
+        }
+        let focusToken = center.addObserver(forName: .focusLifestyleField, object: nil, queue: nil) { notif in
+            let raw = notif.object as? String
+            focusedFieldRaw.withLock { $0 = raw }
+        }
+        defer {
+            center.removeObserver(navToken)
+            center.removeObserver(focusToken)
+            NavigationFocus.pendingLifestyleField = nil
+        }
+
+        NavigationFocus.routeToLifestyleField(.sleepHoursPerNight, center: center)
+
+        XCTAssertEqual(navigatedPage.withLock { $0 }, .lifestyle)
+        XCTAssertEqual(focusedFieldRaw.withLock { $0 }, LifestyleField.sleepHoursPerNight.rawValue)
+        XCTAssertNil(NavigationFocus.consumeLifestyleField(matching: .dietQuality))
+        XCTAssertEqual(NavigationFocus.consumeLifestyleField(matching: .sleepHoursPerNight), .sleepHoursPerNight)
+        XCTAssertNil(NavigationFocus.consumeLifestyleField())
+    }
+
+    @MainActor
+    func testRouteToAlcoholIntakeRoutesToHabitsAlcoholTab() {
+        let center = NotificationCenter()
+        let navigatedPage = OSAllocatedUnfairLock<AppPage?>(initialState: nil)
+        let focusedHabitTabRaw = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let focusedLifestyleRaw = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let navToken = center.addObserver(forName: .navigateToPage, object: nil, queue: nil) { notif in
+            let page = notif.object as? AppPage
+            navigatedPage.withLock { $0 = page }
+        }
+        let habitToken = center.addObserver(forName: .focusHabitTab, object: nil, queue: nil) { notif in
+            let raw = notif.object as? String
+            focusedHabitTabRaw.withLock { $0 = raw }
+        }
+        let lifestyleToken = center.addObserver(forName: .focusLifestyleField, object: nil, queue: nil) { notif in
+            let raw = notif.object as? String
+            focusedLifestyleRaw.withLock { $0 = raw }
+        }
+        defer {
+            center.removeObserver(navToken)
+            center.removeObserver(habitToken)
+            center.removeObserver(lifestyleToken)
+            NavigationFocus.pendingLifestyleField = nil
+            NavigationFocus.pendingHabitTab = nil
+        }
+
+        NavigationFocus.pendingLifestyleField = nil
+        NavigationFocus.pendingHabitTab = nil
+        NavigationFocus.routeToLifestyleField(.alcoholIntake, center: center)
+
+        XCTAssertEqual(navigatedPage.withLock { $0 }, .habits)
+        XCTAssertEqual(focusedHabitTabRaw.withLock { $0 }, HabitTab.alcohol.rawValue)
+        XCTAssertNil(focusedLifestyleRaw.withLock { $0 })
+        XCTAssertNil(NavigationFocus.pendingLifestyleField)
+        XCTAssertNil(NavigationFocus.consumeHabitTab(matching: .sauna))
+        let consumed = NavigationFocus.consumeHabitTab(matching: .alcohol)
+        XCTAssertEqual(consumed, .alcohol)
+        XCTAssertNil(NavigationFocus.consumeHabitTab())
+
+        // Exercise HabitsPage's focus state when Alcohol is hidden in Settings:
+        // Alcohol becomes temporarily visible without altering saved tab or visibility,
+        // and leaving the page restores the saved tab and hides Alcohol again.
+        var hiddenState = HabitTabFocusState(
+            selectedTab: .sauna,
+            transientTab: nil,
+            showAlcohol: false,
+            showNicotine: false,
+            showSauna: true
+        )
+        hiddenState.focus(.alcohol)
+        XCTAssertEqual(hiddenState.effectiveTab, .alcohol)
+        XCTAssertTrue(hiddenState.visibleTabs.contains(.alcohol))
+        XCTAssertEqual(hiddenState.selectedTab, .sauna)
+        XCTAssertFalse(hiddenState.showAlcohol)
+
+        hiddenState.clearTransient()
+        XCTAssertEqual(hiddenState.effectiveTab, .sauna)
+        XCTAssertFalse(hiddenState.visibleTabs.contains(.alcohol))
+
+        // When Alcohol is already enabled in Settings, focusing updates selectedTab directly.
+        var visibleState = HabitTabFocusState(
+            selectedTab: .myHabits,
+            transientTab: nil,
+            showAlcohol: true,
+            showNicotine: true,
+            showSauna: true
+        )
+        visibleState.focus(.alcohol)
+        XCTAssertEqual(visibleState.effectiveTab, .alcohol)
+        XCTAssertEqual(visibleState.selectedTab, .alcohol)
+        XCTAssertNil(visibleState.transientTab)
     }
 }
