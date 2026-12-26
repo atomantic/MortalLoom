@@ -1095,6 +1095,7 @@ actor DataStore {
                 var error: NSError?
                 coordinator.coordinate(writingItemAt: cloudURL, options: [], error: &error) { url in
                     var needsRebase = false
+                    var rebasedCloudBytes: Data?
                     switch readStoreFile(url, cloud: true) {
                     case .readable(let remote, let bytes):
                         needsRebase = cloudBaseline != .present(bytes)
@@ -1121,6 +1122,7 @@ actor DataStore {
                                     return
                                 }
                                 encoded = try SharedStoreDocument.withoutReplacementMarker(rebased)
+                                rebasedCloudBytes = bytes
                             } catch {
                                 do { try history?.preserveCandidate(encoded, as: "ConflictingEdit") }
                                 catch { blockWritesForRecovery(.historyUnavailable); return }
@@ -1169,6 +1171,7 @@ actor DataStore {
                     }
                     if replacementBackupReason == nil {
                         guard writePendingLocal(encoded, history: history) else { return }
+                        if let rebasedCloudBytes { cloudBaseline = .present(rebasedCloudBytes) }
                         installedRemote = needsRebase
                         savedLocally = true
                     }
