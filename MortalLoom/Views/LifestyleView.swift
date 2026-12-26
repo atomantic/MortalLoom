@@ -60,10 +60,11 @@ struct LifestyleView: View {
                 Text("The same field changed in your saved profile. Reload to discard your edits and see the latest profile.")
             }
             .task {
+                let pendingField = NavigationFocus.consumeLifestyleField()
                 await loadData()
                 guard !Task.isCancelled else { return }
-                if let field = NavigationFocus.consumeLifestyleField() {
-                    focusField(field, proxy: proxy)
+                if let pendingField {
+                    focusField(pendingField, proxy: proxy)
                 }
             }
             .onDisappear {

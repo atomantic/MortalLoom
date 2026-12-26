@@ -215,11 +215,9 @@ enum NavigationFocus {
     /// queue/notify the field to scroll to.
     static func routeToLifestyleField(
         _ field: LifestyleField,
-        userDefaults: UserDefaults = .standard,
         center: NotificationCenter = .default
     ) {
         if field == .alcoholIntake {
-            userDefaults.set(HabitTab.alcohol.rawValue, forKey: HabitTab.selectedKey)
             pendingHabitTab = .alcohol
             center.post(name: .navigateToPage, object: AppPage.habits)
             center.post(name: .focusHabitTab, object: HabitTab.alcohol.rawValue)

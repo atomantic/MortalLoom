@@ -34,6 +34,28 @@ struct HabitsPage: View {
         return tabs
     }
 
+    private var effectiveTab: HabitTab {
+        transientTab ?? selectedTab
+    }
+
+    private func isTabEnabled(_ tab: HabitTab) -> Bool {
+        switch tab {
+        case .myHabits: true
+        case .alcohol: showAlcohol
+        case .nicotine: showNicotine
+        case .sauna: showSauna
+        }
+    }
+
+    private func focusHabitTab(_ tab: HabitTab) {
+        if isTabEnabled(tab) {
+            transientTab = nil
+            selectedTab = tab
+        } else {
+            transientTab = tab
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
@@ -41,7 +63,7 @@ struct HabitsPage: View {
                     tabPicker
                 }
 
-                switch selectedTab {
+                switch effectiveTab {
                 case .myHabits:
                     HabitsSection()
                 case .alcohol:
@@ -58,8 +80,7 @@ struct HabitsPage: View {
         .task {
             applyLaunchArg()
             if let tab = NavigationFocus.consumeHabitTab() {
-                transientTab = tab
-                selectedTab = tab
+                focusHabitTab(tab)
             }
             clampToVisibleTab()
         }
@@ -73,13 +94,18 @@ struct HabitsPage: View {
             guard let raw = notif.object as? String,
                   let tab = HabitTab(rawValue: raw) else { return }
             _ = NavigationFocus.consumeHabitTab(matching: tab)
-            transientTab = tab
-            selectedTab = tab
+            focusHabitTab(tab)
         }
     }
 
     private var tabPicker: some View {
-        Picker("Habit Tab", selection: $selectedTab) {
+        Picker("Habit Tab", selection: Binding(
+            get: { effectiveTab },
+            set: { newTab in
+                transientTab = nil
+                selectedTab = newTab
+            }
+        )) {
             ForEach(visibleTabs, id: \.self) { tab in
                 Text(tab.rawValue).tag(tab)
             }

@@ -361,10 +361,6 @@ final class GenomeActionLibraryTests: XCTestCase {
 
     @MainActor
     func testRouteToLifestyleFieldNavigatesAndQueuesField() {
-        let suiteName = "NavigationFocusTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let center = NotificationCenter()
         let navigatedPage = OSAllocatedUnfairLock<AppPage?>(initialState: nil)
         let focusedFieldRaw = OSAllocatedUnfairLock<String?>(initialState: nil)
@@ -382,7 +378,7 @@ final class GenomeActionLibraryTests: XCTestCase {
             NavigationFocus.pendingLifestyleField = nil
         }
 
-        NavigationFocus.routeToLifestyleField(.sleepHoursPerNight, userDefaults: defaults, center: center)
+        NavigationFocus.routeToLifestyleField(.sleepHoursPerNight, center: center)
 
         XCTAssertEqual(navigatedPage.withLock { $0 }, .lifestyle)
         XCTAssertEqual(focusedFieldRaw.withLock { $0 }, LifestyleField.sleepHoursPerNight.rawValue)
@@ -425,11 +421,11 @@ final class GenomeActionLibraryTests: XCTestCase {
 
         NavigationFocus.pendingLifestyleField = nil
         NavigationFocus.pendingHabitTab = nil
-        NavigationFocus.routeToLifestyleField(.alcoholIntake, userDefaults: defaults, center: center)
+        NavigationFocus.routeToLifestyleField(.alcoholIntake, center: center)
 
-        // Saved preference must not be permanently mutated; transient pendingHabitTab handles visibility.
+        // Saved preferences must not be permanently mutated; HabitsPage applies transient focus.
         XCTAssertFalse(defaults.bool(forKey: HabitTab.showAlcoholKey))
-        XCTAssertEqual(defaults.string(forKey: HabitTab.selectedKey), HabitTab.alcohol.rawValue)
+        XCTAssertEqual(defaults.string(forKey: HabitTab.selectedKey), HabitTab.myHabits.rawValue)
         XCTAssertEqual(navigatedPage.withLock { $0 }, .habits)
         XCTAssertEqual(focusedHabitTabRaw.withLock { $0 }, HabitTab.alcohol.rawValue)
         XCTAssertNil(focusedLifestyleRaw.withLock { $0 })
