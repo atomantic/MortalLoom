@@ -473,9 +473,10 @@ struct OverviewView: View {
     // MARK: - Data Loading
 
     /// Opens the sheet for a queued review deep link, consuming it so it opens
-    /// only once.
+    /// only once. A reload can outlive this view, so a departed one leaves the
+    /// link queued.
     private func presentPendingReview() {
-        guard hasLoaded else { return }
+        guard hasLoaded, isVisible else { return }
         if NavigationFocus.consumeWeeklyReview() {
             showWeeklyReview = true
         } else if NavigationFocus.consumeMonthlyRethink() {

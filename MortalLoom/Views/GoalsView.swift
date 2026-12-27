@@ -24,6 +24,8 @@ struct GoalsView: View {
 
     @State private var hierarchyItems: [GoalEngine.HierarchyItem] = []
     @State private var collapsedIds: Set<UUID> = []
+    /// A reload can outlive this view; a departed one must not consume a link.
+    @State private var isVisible = false
 
     private static let treeLineColor = Color.textMuted.opacity(0.4)
     private static let treeLineWidth: CGFloat = 1.5
@@ -185,6 +187,8 @@ struct GoalsView: View {
             )
         }
         .task { await loadData() }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
             Task { await loadData() }
         }
@@ -202,6 +206,7 @@ struct GoalsView: View {
     /// Opens the sheet for a queued goal deep link. The target stays queued
     /// until its goal has loaded, and is consumed so it opens only once.
     private func presentPendingGoalLink() {
+        guard isVisible else { return }
         switch NavigationFocus.pendingTarget {
         case .goalEdit(let id):
             guard let goal = vm.goals.first(where: { $0.id == id }),
