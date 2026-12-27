@@ -37,26 +37,22 @@ if [ ! -f ~/.private_keys/"$KEY_FILENAME" ]; then
     echo "🔑 Symlinked API key to ~/.private_keys/"
 fi
 
-# Strip alpha from app icons (App Store rejects icons with alpha/transparency).
-# MortalLoom's design pipeline occasionally produces RGBA PNGs; this is a
-# safety net, not a substitute for correct asset export.
-python3 -c "
-from PIL import Image
-from pathlib import Path
-fixed = False
-for p in Path('MortalLoom/App/Assets.xcassets/AppIcon.appiconset').glob('AppIcon-*.png'):
-    img = Image.open(p)
-    if img.mode == 'RGBA':
-        bg = Image.new('RGB', img.size, (0, 0, 0))
-        bg.paste(img, mask=img.split()[3])
-        bg.save(p)
-        fixed = True
-    elif img.mode != 'RGB':
-        img.convert('RGB').save(p)
-        fixed = True
-if fixed:
-    print('🎨 Stripped alpha from app icons')
-"
+# App Store Connect rejects app icons with transparency. Check only: fixing the
+# source images is left to whoever exports them. sips ships with macOS.
+ICON_DIR="MortalLoom/App/Assets.xcassets/AppIcon.appiconset"
+BAD_ICONS=false
+for icon in "$ICON_DIR"/AppIcon-*.png; do
+    ICON_ALPHA=$(sips -g hasAlpha "$icon" 2>&1 || true)
+    case "$ICON_ALPHA" in
+        *"hasAlpha: no"*)  ;;
+        *"hasAlpha: yes"*) echo "❌ App icon has transparency: $icon"; BAD_ICONS=true ;;
+        *)                 echo "❌ Could not read app icon: $icon"; BAD_ICONS=true ;;
+    esac
+done
+if $BAD_ICONS; then
+    echo "❌ App Store Connect rejects icons with transparency. Re-export the icons above as opaque PNGs."
+    exit 1
+fi
 
 PROJECT="MortalLoom.xcodeproj"
 BUILD_DIR="$SCRIPT_DIR/build"
