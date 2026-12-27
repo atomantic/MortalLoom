@@ -1171,6 +1171,41 @@ final class GoalEngineTests: XCTestCase {
         XCTAssertEqual(projection.urgencyLevel, .onTrack)
     }
 
+    private func projectCheckIns(_ checkIns: [(daysAgo: Int, pct: Double)]) -> GoalEngine.GoalProjection {
+        func day(_ ago: Int) -> String {
+            DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -ago, to: now)!)
+        }
+        var goal = Goal(title: "Flat", createdDate: day(30))
+        goal.checkIns = checkIns.map { GoalCheckIn(date: day($0.daysAgo), progressPct: $0.pct) }
+        return GoalEngine.project(
+            goal: goal, deathDate: deathDate, healthyCognitiveDate: cognitiveDate,
+            now: now, daysSinceLastCheckInOverride: 0
+        )
+    }
+
+    func testProjectionRepeatCheckInAtSameProgressUsesCreatedDatePace() {
+        let projection = projectCheckIns([(7, 50), (0, 50)])
+        // 50% over the 30 days since creation => 30 days left.
+        XCTAssertEqual(projection.daysToCompletion, 30)
+        XCTAssertFalse(projection.exceedsLifespan)
+        XCTAssertFalse(projection.exceedsCognitiveYears)
+        XCTAssertEqual(projection.urgencyLevel, .onTrack)
+    }
+
+    func testProjectionLongFlatPeriodSlowsProjectedDate() {
+        let earlier = projectCheckIns([(20, 50), (15, 50)])
+        let later = projectCheckIns([(20, 50), (0, 50)])
+        XCTAssertEqual(earlier.daysToCompletion, 15)
+        XCTAssertEqual(later.daysToCompletion, 30)
+    }
+
+    func testProjectionLowerLatestValueUsesCreatedDatePace() {
+        let projection = projectCheckIns([(7, 60), (0, 50)])
+        XCTAssertEqual(projection.daysToCompletion, 30)
+        XCTAssertFalse(projection.exceedsLifespan)
+        XCTAssertFalse(projection.exceedsCognitiveYears)
+    }
+
     func testProjectionSlippage() {
         let created = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -60, to: now)!)
         let pastTarget = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -5, to: now)!)
