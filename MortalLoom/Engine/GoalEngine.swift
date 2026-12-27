@@ -53,8 +53,9 @@ enum GoalEngine {
     /// `before` (day granularity). Goals with no earlier check-in are skipped.
     /// Returns nil when no goal has one. A rough approximation of historical
     /// alignment without daily snapshotting. Used by the Reports alignment
-    /// trend, where `before` is the start of the next week, so a check-in on
-    /// that week's Monday counts only toward its own week.
+    /// trend, where `before` is the start of the next week: a check-in on that
+    /// week's Monday is excluded from the week before it, and carries forward
+    /// into its own week and later ones until a newer check-in replaces it.
     static func averageProgressFromCheckIns(_ goals: [Goal], before date: Date) -> Double? {
         guard !goals.isEmpty else { return nil }
         let dateStr = DateFormatting.dateString(date)
