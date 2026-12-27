@@ -3,7 +3,12 @@
   "repository": "84cf42d842014ae8fdbebe13e03fafd799a3999a12d412764cfb496420e944c1",
   "reportVersion": 1,
   "categories": [
-    "security"
+    "architecture-maintainability",
+    "code-simplification",
+    "feature-completeness",
+    "privacy",
+    "security",
+    "ui-runtime-bugs"
   ],
   "coverage": [
     "broad",
@@ -17,6 +22,11 @@
     "high"
   ],
   "measurements": [
-    ["2026-12-25T17:09:57.933Z",0,72,5,0,2,130,130]
+    ["2026-12-25T17:09:57.933Z",4,72,5,0,2,130,130],
+    ["2026-12-25T17:18:19.424Z",3,58,8,0,2,126,126],
+    ["2026-12-25T17:26:36.779Z",2,64,6,0,2,172,172],
+    ["2026-12-25T17:36:27.348Z",0,62,7,0,2,123,123],
+    ["2026-12-25T18:08:30.994Z",1,66,5,0,2,158,158],
+    ["2026-12-27T18:18:52.941Z",5,64,6,0,2,117,117]
   ]
 }
