@@ -1187,7 +1187,7 @@ struct SettingsView: View {
         restoreSuccess = success
         restoreMessage = success
             ? "Restored from \(url.lastPathComponent)"
-            : "Restore failed — backup file could not be decoded."
+            : "Restore failed. The backup could not be read or saved. If the file is intact, check iCloud status and try again."
         await refreshBackups()
         if success {
             NotificationCenter.default.post(name: .dataDidSync, object: nil)
