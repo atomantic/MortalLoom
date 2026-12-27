@@ -729,45 +729,16 @@ private struct BloodTestFormView: View {
         _testDate = State(initialValue: parsedDate ?? Date())
         _hasUnparsedOriginalDate = State(initialValue: existingTest != nil && parsedDate == nil)
 
-        let initialMarkers = existingTest?.markers.mapValues(Self.formatInputValue) ?? [:]
+        let initialMarkers = existingTest?.markers.mapValues { DecimalInput.format($0) } ?? [:]
         _markerValues = State(initialValue: initialMarkers)
 
         let initialCategory = focusedMarkerKey.flatMap { BloodMarkers.categoryIndex(forKey: $0) } ?? 0
         _selectedCategory = State(initialValue: initialCategory)
     }
 
-    private static func formatInputValue(_ value: Double) -> String {
-        let raw = value.isFinite && value.truncatingRemainder(dividingBy: 1) == 0
-            ? String(format: "%.0f", value)
-            : String(value)
-        let sep = Locale.current.decimalSeparator ?? "."
-        return sep == "." ? raw : raw.replacingOccurrences(of: ".", with: sep)
-    }
-
-    private static func parseInputValue(_ text: String) -> Double? {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        let sep = Locale.current.decimalSeparator ?? "."
-        let normalized: String
-        if sep != "." && trimmed.contains(sep) {
-            guard !trimmed.contains(".") else { return nil }
-            normalized = trimmed.replacingOccurrences(of: sep, with: ".")
-        } else {
-            normalized = trimmed
-        }
-        guard let val = Double(normalized), val.isFinite else { return nil }
-        return val
-    }
-
-    private static func isInvalidInput(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return false }
-        return parseInputValue(trimmed) == nil
-    }
-
     private var invalidMarkerKeys: Set<String> {
         Set(markerValues.compactMap { key, str in
-            Self.isInvalidInput(str) ? key : nil
+            DecimalInput.isInvalid(str) ? key : nil
         })
     }
 
@@ -939,7 +910,7 @@ private struct BloodTestFormView: View {
     private var parsedMarkers: [String: Double] {
         var result: [String: Double] = [:]
         for (key, str) in markerValues {
-            if let val = Self.parseInputValue(str) {
+            if let val = DecimalInput.parse(str) {
                 result[key] = val
             }
         }
