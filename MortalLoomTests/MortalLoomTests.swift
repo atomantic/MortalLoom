@@ -4054,7 +4054,7 @@ final class StagnationAlertPlanTests: XCTestCase {
     func testIdentifierHoldsGoalIdAndSignalTypeOnly() {
         let goalId = UUID()
         XCTAssertEqual(id(Self.signal(goalId: goalId)),
-                       "mortalloom.stagnation.\(goalId.uuidString).checkin-overdue")
+                       "mortalloom.stagnation.\(goalId.uuidString).check-in-overdue")
     }
 }
 
