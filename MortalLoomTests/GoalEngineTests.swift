@@ -299,6 +299,22 @@ final class GoalEngineViewModelTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(score), 80 * 0.4 + contribution * 0.6, accuracy: 0.0001)
     }
 
+    func testAlignmentScoreLeavesOutUnmetHabitInFirstPeriod() {
+        let rootId = UUID()
+        let root = goalWithId(rootId, title: "Pillar", type: .subApex)
+        let goals = [root, goal(title: "A", parent: rootId, progress: 80)]
+        for period in [HabitCadencePeriod.daily, .weekly] {
+            var habit = Habit(name: "New", cadence: HabitCadence(period: period, target: 1), parentGoalId: rootId)
+            XCTAssertEqual(GoalEngine.alignmentScore(for: root, in: goals, habits: [habit]), 80)
+            XCTAssertNil(GoalEngine.alignmentScore(for: root, in: [root], habits: [habit]))
+
+            habit.completions = [HabitCompletion(date: DateFormatting.todayString())]
+            XCTAssertEqual(
+                try XCTUnwrap(GoalEngine.alignmentScore(for: root, in: goals, habits: [habit])),
+                80 * 0.7 + 100 * 0.3, accuracy: 0.0001)
+        }
+    }
+
     func testAlignmentScoreIgnoresArchivedHabit() {
         let rootId = UUID()
         let root = goalWithId(rootId, title: "Pillar", type: .subApex)
