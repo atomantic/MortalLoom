@@ -98,19 +98,23 @@ final class OverviewViewModel {
     typealias ClinVarStatusLoader = @Sendable () async -> String?
     typealias GenomeScanLoader = @Sendable (GenomeScanSummary?, String?) async -> GenomeScanResult?
     typealias StagnationAlertReconciler = @Sendable ([StagnationSignal], UInt64) async -> Void
+    typealias ScanRecordSaver = @Sendable (GenomeScanRecord, Int?) async -> Bool
 
     private let loadClinVarSyncedAt: ClinVarStatusLoader
     private let runGenomeScan: GenomeScanLoader
     private let reconcileStagnationAlerts: StagnationAlertReconciler
+    private let saveScanRecord: ScanRecordSaver
 
     init(
         loadClinVarSyncedAt: @escaping ClinVarStatusLoader = OverviewViewModel.defaultLoadClinVarSyncedAt,
         runGenomeScan: @escaping GenomeScanLoader = OverviewViewModel.defaultRunGenomeScan,
-        reconcileStagnationAlerts: @escaping StagnationAlertReconciler = OverviewViewModel.defaultReconcileStagnationAlerts
+        reconcileStagnationAlerts: @escaping StagnationAlertReconciler = OverviewViewModel.defaultReconcileStagnationAlerts,
+        saveScanRecord: @escaping ScanRecordSaver = { await DataStore.shared.saveGenomeScanRecord($0, removalMarker: $1) }
     ) {
         self.loadClinVarSyncedAt = loadClinVarSyncedAt
         self.runGenomeScan = runGenomeScan
         self.reconcileStagnationAlerts = reconcileStagnationAlerts
+        self.saveScanRecord = saveScanRecord
     }
 
     private static let defaultReconcileStagnationAlerts: StagnationAlertReconciler = { signals, generation in
@@ -420,6 +424,7 @@ final class OverviewViewModel {
         let generation = genomeLoadGeneration
 
         let existingSummary = needsFullScan ? nil : cachedScanSummary
+        let removalMarker = data.genomeDataRemovedAt
         let scanRunner = runGenomeScan
         let loadTask = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
@@ -458,8 +463,26 @@ final class OverviewViewModel {
                 scannedAt: record.scannedAt,
                 clinvarSyncedAt: result.clinvarSyncedAt
             )
+            if record.rulesRevision != GenomeScanRecord.currentRulesRevision {
+                await self.replaceOutdatedScanRecord(record, with: result.summary, removalMarker: removalMarker)
+            }
         }
         genomeLoadTask = loadTask
+    }
+
+    /// Redo the saved counts, which the longevity estimate reads, after the
+    /// marker rules changed. Without this they stay until the Genome tab opens.
+    private func replaceOutdatedScanRecord(
+        _ outdated: GenomeScanRecord,
+        with summary: GenomeScanSummary,
+        removalMarker: Int?
+    ) async {
+        let fresh = GenomeScanRecord.from(summary)
+        guard await saveScanRecord(fresh, removalMarker),
+              data.genomeScanRecord?.scannedAt == outdated.scannedAt else { return }
+        data.genomeScanRecord = fresh
+        lastScannedAt = fresh.scannedAt
+        recalculate()
     }
 
     /// Re-rank cached scan inputs against the latest action states, lifestyle,

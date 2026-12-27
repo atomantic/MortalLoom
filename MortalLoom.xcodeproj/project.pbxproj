@@ -74,6 +74,7 @@
 		340229B0A9040BC4457CE61F /* GaitEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4448BD0AADA7579A940AF85E /* GaitEngineTests.swift */; };
 		343DDC7B058ACF86FDB82D0C /* DataStoreRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B264F6C49A49F9CB90F5EDC2 /* DataStoreRecoveryTests.swift */; };
 		355C94B797C488C550800B6E /* AlcoholView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7711FFF525E3315AB74655 /* AlcoholView.swift */; };
+		36C6187D747B56C6CEB7A2B2 /* GenomeMarkerStrandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FC9D534B56531879DD428FA /* GenomeMarkerStrandTests.swift */; };
 		370C2FD6988FB8866B1AA136 /* SubstancesShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5185384006A3DC1455D845 /* SubstancesShared.swift */; };
 		37560298308C34F37EF0D5DA /* AirQualityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D73A7E2545FD3011BED42B1 /* AirQualityService.swift */; };
 		3765ED39C36AEB475A71D25C /* MortalLoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93CDAC363DF57A04037AECCA /* MortalLoomTests.swift */; };
@@ -99,6 +100,7 @@
 		4A852A6407B0908A37077FE6 /* GenomeReportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 339EACFBBB9A0EB910A6BEBB /* GenomeReportTests.swift */; };
 		4C31E78A1FDAC239E647CB2D /* DataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2E368CC2CD70A93D9E7BAE /* DataStore.swift */; };
 		4C7D365FE00B06FD6BEF3568 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C2474BC3DD2C321255F1AB /* OnboardingView.swift */; };
+		4CB827DB6CA110248E3163D7 /* GenomeMarkerStrandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FC9D534B56531879DD428FA /* GenomeMarkerStrandTests.swift */; };
 		4CE37FCF70F28A21B293AF48 /* GeneticEvidenceBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3446E3390076F02BB1E2CC /* GeneticEvidenceBanner.swift */; };
 		4D083D606DB0957171834D76 /* LocationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FFA7BCC54AF267C06B3057C /* LocationEngine.swift */; };
 		4D8DB5BE5E07574906E939C1 /* HealthKitSyncThrottleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 338A5275F50A10F8106A353C /* HealthKitSyncThrottleTests.swift */; };
@@ -484,6 +486,7 @@
 		6BB3FF2B8EF635AAE437983D /* BloodView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BloodView.swift; sourceTree = "<group>"; };
 		6DE7B02859718A26B4B9906E /* EpigeneticTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpigeneticTest.swift; sourceTree = "<group>"; };
 		6F82CA4A3ACADBD3666593F5 /* FunctionalAgeEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FunctionalAgeEngine.swift; sourceTree = "<group>"; };
+		6FC9D534B56531879DD428FA /* GenomeMarkerStrandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenomeMarkerStrandTests.swift; sourceTree = "<group>"; };
 		6FFD70EACFB652B2CD985DEB /* GenomeSplitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenomeSplitView.swift; sourceTree = "<group>"; };
 		70135031B6EEBE8DED98A912 /* ClinVarServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClinVarServiceTests.swift; sourceTree = "<group>"; };
 		71A0187A10BAA3CC7819A176 /* GenomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenomeView.swift; sourceTree = "<group>"; };
@@ -745,6 +748,7 @@
 				A958F184A59416E6D2C6C478 /* FunctionalAgeEngineTests.swift */,
 				4448BD0AADA7579A940AF85E /* GaitEngineTests.swift */,
 				1571F78641946AA351A04D9D /* GenomeActionLibraryTests.swift */,
+				6FC9D534B56531879DD428FA /* GenomeMarkerStrandTests.swift */,
 				2BE9471821AEECB084B2CBF5 /* GenomePriorityEngineTests.swift */,
 				339EACFBBB9A0EB910A6BEBB /* GenomeReportTests.swift */,
 				39BFC6792F29D715A30519C9 /* GenomeVisitFlowTests.swift */,
@@ -1060,6 +1064,7 @@
 				85B967FBB6DEECE16613128C /* FunctionalAgeEngineTests.swift in Sources */,
 				B201567273E24C4E3B53E936 /* GaitEngineTests.swift in Sources */,
 				49EE9A5E25CBCC29751E479C /* GenomeActionLibraryTests.swift in Sources */,
+				36C6187D747B56C6CEB7A2B2 /* GenomeMarkerStrandTests.swift in Sources */,
 				AD707A8477803FC1EF7FE162 /* GenomePriorityEngineTests.swift in Sources */,
 				2C7FA0711255BD0A9EE6CA7E /* GenomeReportTests.swift in Sources */,
 				E6D3A98EA3513802F4C59EEA /* GenomeVisitFlowTests.swift in Sources */,
@@ -1106,6 +1111,7 @@
 				074F2310D31D7D43C8D8F2DA /* FunctionalAgeEngineTests.swift in Sources */,
 				340229B0A9040BC4457CE61F /* GaitEngineTests.swift in Sources */,
 				5EE8AFC383E5E43AF6002D17 /* GenomeActionLibraryTests.swift in Sources */,
+				4CB827DB6CA110248E3163D7 /* GenomeMarkerStrandTests.swift in Sources */,
 				32B32A8F951B28CC91A73802 /* GenomePriorityEngineTests.swift in Sources */,
 				4A852A6407B0908A37077FE6 /* GenomeReportTests.swift in Sources */,
 				24AFED534D415B86620AA234 /* GenomeVisitFlowTests.swift in Sources */,

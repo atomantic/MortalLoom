@@ -1128,6 +1128,29 @@ final class DataStoreRecoveryTests: XCTestCase {
         }
     }
 
+    func testMergeKeepsTheNewerOfTwoRecountedScans() throws {
+        func data(revision: Int?, at time: TimeInterval) -> AppData {
+            var data = AppData.empty
+            data.genomeScanRecord = GenomeScanRecord(scannedAt: Date(timeIntervalSince1970: time),
+                                                     apoeHaplotype: nil, apoeStatus: nil,
+                                                     categoryRisks: [:], rulesRevision: revision)
+            return data
+        }
+        let base = data(revision: nil, at: 0)
+        let recounted = data(revision: 1, at: 10)
+        let oldAppRescan = data(revision: nil, at: 20)
+        let laterRecount = data(revision: 1, at: 30)
+        for (winner, loser) in [(recounted, oldAppRescan), (laterRecount, recounted)] {
+            for (local, cloud) in [(winner, loser), (loser, winner)] {
+                let bytes = try SharedStoreDocument.merge(base: SharedStoreDocument.encoded(base),
+                                                          local: SharedStoreDocument.encoded(local),
+                                                          cloud: SharedStoreDocument.encoded(cloud))
+                let merged = try JSONDecoder().decode(AppData.self, from: bytes)
+                XCTAssertEqual(merged.genomeScanRecord?.scannedAt, winner.genomeScanRecord?.scannedAt)
+            }
+        }
+    }
+
     func testImportingAnOlderExportKeepsTheDeletion() async throws {
         let f = try await makeGenomeFixture()
         defer { try? FileManager.default.removeItem(at: f.dir) }

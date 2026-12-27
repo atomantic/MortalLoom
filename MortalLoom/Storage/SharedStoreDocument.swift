@@ -369,6 +369,14 @@ enum SharedStoreDocument: Codable, Equatable {
                 if normalizedRemote == normalizedBase || normalizedLocal == normalizedRemote { return local }
             }
         }
+        // The scan record is recounted from the genome file, so two devices
+        // redoing it is not a conflict: keep the newer rules, then the later scan.
+        if path == ["genomeScanRecord"], let left = local?.fields, let right = remote?.fields {
+            func age(_ record: [String: Self]) -> (Decimal, Decimal) {
+                (record["rulesRevision"]?.number ?? 0, record["scannedAt"]?.number ?? 0)
+            }
+            return age(left) > age(right) ? local : remote
+        }
         if let left = local?.fields, let right = remote?.fields, base == nil || base?.fields != nil {
             let previous = base?.fields ?? [:]
             var merged: [String: Self] = [:]
