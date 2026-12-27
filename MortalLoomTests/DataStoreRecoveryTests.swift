@@ -217,7 +217,7 @@ final class DataStoreRecoveryTests: XCTestCase {
             let changed = await store.reloadIfNeeded()
             XCTAssertTrue(changed)
             let published = try Data(contentsOf: cloud)
-            XCTAssertEqual(try SharedStoreDocument.parse(published), try SharedStoreDocument.parse(pending))
+            XCTAssertTrue(try SharedStoreDocument.sameContent(published, pending))
             XCTAssertEqual(history.lastVerified(), published)
             XCTAssertFalse(history.isPendingLocal(published))
             let repeated = await store.reloadIfNeeded()
