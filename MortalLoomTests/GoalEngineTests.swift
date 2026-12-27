@@ -391,3 +391,53 @@ final class GoalEngineViewModelTests: XCTestCase {
         XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: [milestones[0]]))
     }
 }
+
+// MARK: - Reflection prompt rotation
+
+final class ReflectionPromptRotationTests: XCTestCase {
+
+    private let pool = ["p0", "p1", "p2", "p3"]
+
+    func testRepeatedTapsCycleThroughEveryPromptBeforeRepeating() {
+        var current = ReflectionPrompts.pick(from: pool)
+        var seen = [current]
+        for _ in 0..<(pool.count - 1) {
+            current = ReflectionPrompts.nextPrompt(for: nil, excluding: current, pool: pool)
+            seen.append(current)
+        }
+        XCTAssertEqual(Set(seen), Set(pool))
+        XCTAssertEqual(seen, ["p0", "p1", "p2", "p3"])
+    }
+
+    func testWrapsAroundToTheStartOfThePool() {
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: nil, excluding: "p3", pool: pool), "p0")
+    }
+
+    func testSkipsRecentlyAnsweredPrompts() {
+        let goal = Goal(
+            title: "G",
+            checkIns: [GoalCheckIn(date: "2026-12-01", promptAnswered: "p1")]
+        )
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: goal, excluding: "p0", pool: pool), "p2")
+    }
+
+    func testFallsBackToNextInOrderWhenEveryOtherPromptWasRecent() {
+        let goal = Goal(
+            title: "G",
+            checkIns: pool.dropFirst().map { GoalCheckIn(date: "2026-12-01", promptAnswered: $0) }
+        )
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: goal, excluding: "p0", pool: pool), "p1")
+    }
+
+    func testOnePromptPoolReturnsThatPrompt() {
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: nil, excluding: "only", pool: ["only"]), "only")
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: nil, excluding: nil, pool: ["only"]), "only")
+    }
+
+    func testSameInputGivesSameOutput() {
+        XCTAssertEqual(
+            ReflectionPrompts.nextPrompt(for: nil, excluding: "p1", pool: pool),
+            ReflectionPrompts.nextPrompt(for: nil, excluding: "p1", pool: pool)
+        )
+    }
+}
