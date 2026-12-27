@@ -4553,3 +4553,26 @@ final class SheetScrollProgressTests: XCTestCase {
         XCTAssertEqual(percent(at: 520), 100) // bottom rubber-banding
     }
 }
+
+/// Issue #224: screens reload when the calendar day changes.
+final class DayChangeRefreshTests: XCTestCase {
+    func testPostsDataDidSyncOnceForANewDayWhenReady() {
+        let center = NotificationCenter()
+        let posted = XCTNSNotificationExpectation(name: .dataDidSync, object: nil, notificationCenter: center)
+        posted.assertForOverFulfill = true
+        XCTAssertTrue(DayChangeRefresh.run(lastDay: "2026-03-01", today: "2026-03-02",
+                                           isReady: true, notifications: center))
+        wait(for: [posted], timeout: 1)
+    }
+
+    func testPostsNothingForSameDayOrBeforeStoreIsReady() {
+        let center = NotificationCenter()
+        let posted = XCTNSNotificationExpectation(name: .dataDidSync, object: nil, notificationCenter: center)
+        posted.isInverted = true
+        XCTAssertFalse(DayChangeRefresh.run(lastDay: "2026-03-02", today: "2026-03-02",
+                                            isReady: true, notifications: center))
+        XCTAssertFalse(DayChangeRefresh.run(lastDay: "2026-03-01", today: "2026-03-02",
+                                            isReady: false, notifications: center))
+        wait(for: [posted], timeout: 0.1)
+    }
+}
