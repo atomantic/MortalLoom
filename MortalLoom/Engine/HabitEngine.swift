@@ -75,6 +75,16 @@ enum HabitEngine {
 
     // MARK: Tracked periods
 
+    /// The earlier of `createdDate` and the first logged completion.
+    private static func trackingStart(_ habit: Habit) -> Date? {
+        guard let created = DateFormatting.dateFromString(habit.createdDate) else { return nil }
+        return habit.completions.reduce(created) { earliest, completion in
+            guard completion.count > 0,
+                  let date = DateFormatting.dateFromString(completion.date) else { return earliest }
+            return min(earliest, date)
+        }
+    }
+
     /// Number of periods (days or ISO weeks) the habit has existed for,
     /// counting the one containing `now`, so periods before it are not scored
     /// as misses. Starts at the earlier of `createdDate` and the first logged
@@ -85,12 +95,7 @@ enum HabitEngine {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> Int? {
-        guard let created = DateFormatting.dateFromString(habit.createdDate) else { return nil }
-        let first = habit.completions.reduce(created) { earliest, completion in
-            guard completion.count > 0,
-                  let date = DateFormatting.dateFromString(completion.date) else { return earliest }
-            return min(earliest, date)
-        }
+        guard let first = trackingStart(habit) else { return nil }
         let weekly = habit.cadence.period == .weekly
         // Compare noons: where DST skips midnight a day can start at 1 a.m.,
         // and the difference to the next midnight would then be zero days.
@@ -217,9 +222,12 @@ enum HabitEngine {
     ) -> Bool {
         guard habit.isActive, consecutiveMisses > 0 else { return false }
         let target = habit.cadence.target
-        if let tracked = trackedPeriods(habit, now: now, calendar: calendar),
-           tracked <= consecutiveMisses {
-            return false
+        if let start = trackingStart(habit),
+           let tracked = trackedPeriods(habit, now: now, calendar: calendar) {
+            // A week joined partway through is not a full missed week.
+            let partial = habit.cadence.period == .weekly
+                && !calendar.isDate(start, inSameDayAs: startOfWeek(start, calendar: calendar))
+            if tracked <= consecutiveMisses + (partial ? 1 : 0) { return false }
         }
 
         let counts = PeriodCounts(habit, now: now, calendar: calendar)

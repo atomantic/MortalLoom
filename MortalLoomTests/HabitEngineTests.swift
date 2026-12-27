@@ -205,7 +205,11 @@ final class HabitEngineTests: XCTestCase {
 
     func testNewWeeklyHabitIsFlaggedOnlyAfterThreeFullMissedWeeks() {
         XCTAssertFalse(HabitEngine.isStagnant(habit(period: .weekly, createdDate: daysAgo(14)), now: now))
-        XCTAssertTrue(HabitEngine.isStagnant(habit(period: .weekly, createdDate: daysAgo(21)), now: now))
+        // `now` is a Wednesday, so 23 days ago is a Monday: three full weeks.
+        XCTAssertTrue(HabitEngine.isStagnant(habit(period: .weekly, createdDate: daysAgo(23)), now: now))
+        // Joining a week partway through (here on its Sunday) does not count it.
+        XCTAssertFalse(HabitEngine.isStagnant(habit(period: .weekly, createdDate: daysAgo(17)), now: now))
+        XCTAssertTrue(HabitEngine.isStagnant(habit(period: .weekly, createdDate: daysAgo(24)), now: now))
     }
 
     func testDailyHitRateStartsAtCreation() {
