@@ -38,6 +38,17 @@ enum GoalEngine {
         return leaves
     }
 
+    // MARK: - Milestones
+
+    /// True when milestones were added, removed, completed or reopened.
+    /// Renames and reordering don't count, so they can't overwrite reported progress.
+    static func milestoneProgressChanged(from old: [GoalMilestone], to new: [GoalMilestone]) -> Bool {
+        func ids(_ milestones: [GoalMilestone]) -> (all: Set<UUID>, completed: Set<UUID>) {
+            (Set(milestones.map(\.id)), Set(milestones.filter(\.completed).map(\.id)))
+        }
+        return ids(old) != ids(new)
+    }
+
     // MARK: - Alignment Score
 
     /// Goal-only alignment: average `progressPercent` across active standard
