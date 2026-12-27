@@ -243,11 +243,12 @@ struct ClinVarView: View {
 
     private var clinvarNoHitsView: some View {
         HStack(spacing: 8) {
-            Image(systemName: "checkmark.shield.fill")
-                .foregroundColor(.success)
-            Text("No pathogenic variants found in your genome data.")
+            Image(systemName: "info.circle")
+                .foregroundColor(.textMuted)
+            Text("No ClinVar matches in this file. Consumer DNA tests check only some variants, so this does not rule out a genetic condition.")
                 .font(.caption)
                 .foregroundColor(.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

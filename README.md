@@ -31,7 +31,7 @@
 
 - **Longevity Clock**: Life expectancy adjusted for genetics, biomarkers, lifestyle, and Apple Health
 - **Epigenetic Age**: Track biological vs chronological age
-- **Blood Tests**: 50+ lab markers with reference ranges and trend tracking
+- **Blood Tests**: 40+ lab markers with reference ranges and trend tracking
 - **Body Composition**: Weight, body fat, and eye prescription history
 - **Substance Tracking**: Alcohol and nicotine logging with NIAAA risk levels
 - **Genome Analysis**: Upload 23andMe/AncestryDNA data, cross-reference ClinVar

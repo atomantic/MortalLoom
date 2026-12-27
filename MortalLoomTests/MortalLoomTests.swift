@@ -2877,7 +2877,8 @@ final class RecommendationEngineTests: XCTestCase {
         let actionable = recs.filter { $0.yearsGained > 0 }
         XCTAssertFalse(actionable.isEmpty)
         XCTAssertEqual(actionable.first?.id, "quit-smoking", "Quitting smoking should be the top recommendation")
-        XCTAssertEqual(actionable.first?.yearsGained, 10.0)
+        XCTAssertEqual(actionable.first?.yearsGained, 8.0) // from -10 (current) to -2 (former)
+        XCTAssertEqual(actionable.first?.detail, "Quitting adds about 8 years to your estimate.")
     }
 
     func testSortedByYearsGainedDescending() {

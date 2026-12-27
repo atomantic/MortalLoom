@@ -622,7 +622,7 @@ struct OverviewView: View {
                         }
                     }
                     .frame(height: 8)
-                    Text("Average progress across your active supporting goals.")
+                    Text("Average progress across your supporting goals, plus 30% habit streak health when habits are linked.")
                         .font(.caption2)
                         .foregroundColor(.textMuted)
                 }

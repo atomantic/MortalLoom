@@ -273,7 +273,7 @@ struct LifestyleView: View {
                 Image(systemName: "info.circle")
                     .font(.caption)
                     .foregroundColor(.textMuted)
-                Text("Country LE is based on WHO 2022 data relative to the US SSA baseline. Air quality reflects long-term PM2.5 exposure impact.")
+                Text("Country LE is based on WHO 2022 data relative to the US SSA baseline. Air quality reflects long-term PM2.5 exposure impact. Auto-detect uses today's reading. Choose the level that matches your usual air.")
                     .font(.system(size: 10))
                     .foregroundColor(.textMuted)
                 CitationBadge(
