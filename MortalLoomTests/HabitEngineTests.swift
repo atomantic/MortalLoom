@@ -20,11 +20,13 @@ final class HabitEngineTests: XCTestCase {
         period: HabitCadencePeriod = .daily,
         target: Int = 1,
         completions: [HabitCompletion] = [],
-        archived: Bool = false
+        archived: Bool = false,
+        createdDate: String = "2026-01-01"
     ) -> Habit {
         Habit(
             name: "test",
             cadence: HabitCadence(period: period, target: target),
+            createdDate: createdDate,
             archivedDate: archived ? "2026-01-01" : nil,
             completions: completions
         )
@@ -184,6 +186,50 @@ final class HabitEngineTests: XCTestCase {
     func testIsStagnant_inactiveHabitNeverStagnant() {
         let h = habit(completions: [], archived: true)
         XCTAssertFalse(HabitEngine.isStagnant(h, consecutiveMisses: 3, now: now))
+    }
+
+    // MARK: - Tracked periods
+
+    func testNewDailyHabitIsFlaggedOnlyAfterThreeFullMissedDays() {
+        for age in 0...2 {
+            let h = habit(createdDate: daysAgo(age))
+            XCTAssertFalse(HabitEngine.isStagnant(h, now: now), "age \(age)")
+        }
+        XCTAssertTrue(HabitEngine.isStagnant(habit(createdDate: daysAgo(3)), now: now))
+    }
+
+    func testOldDailyHabitNeedsThreeFullMissedDays() {
+        XCTAssertFalse(HabitEngine.isStagnant(habit(completions: [completion(daysAgo(3))]), now: now))
+        XCTAssertTrue(HabitEngine.isStagnant(habit(completions: [completion(daysAgo(4))]), now: now))
+    }
+
+    func testNewWeeklyHabitIsFlaggedOnlyAfterThreeFullMissedWeeks() {
+        XCTAssertFalse(HabitEngine.isStagnant(habit(period: .weekly, createdDate: daysAgo(14)), now: now))
+        XCTAssertTrue(HabitEngine.isStagnant(habit(period: .weekly, createdDate: daysAgo(21)), now: now))
+    }
+
+    func testDailyHitRateStartsAtCreation() {
+        let h = habit(completions: (0...5).map { completion(daysAgo($0)) }, createdDate: daysAgo(5))
+        XCTAssertEqual(HabitEngine.targetHitRate(h, now: now), 100, accuracy: 0.0001)
+    }
+
+    func testWeeklyHitRateStartsAtTheCreationWeek() {
+        // Created Sunday of last week; that week and this one are tracked.
+        let h = habit(period: .weekly, completions: [completion(daysAgo(0))], createdDate: daysAgo(3))
+        XCTAssertEqual(HabitEngine.trackedPeriods(h, now: now), 2)
+        XCTAssertEqual(HabitEngine.targetHitRate(h, now: now), 50, accuracy: 0.0001)
+    }
+
+    func testPastDaysLoggedBeforeCreationCount() {
+        let h = habit(completions: [completion(daysAgo(0)), completion(daysAgo(3))], createdDate: daysAgo(0))
+        XCTAssertEqual(HabitEngine.trackedPeriods(h, now: now), 4)
+        XCTAssertEqual(HabitEngine.targetHitRate(h, now: now), 50, accuracy: 0.0001)
+    }
+
+    func testUnparseableCreatedDateAppliesNoLimit() {
+        let h = habit(createdDate: "")
+        XCTAssertNil(HabitEngine.trackedPeriods(h, now: now))
+        XCTAssertTrue(HabitEngine.isStagnant(h, now: now))
     }
 
     // MARK: - Undo selection

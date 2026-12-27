@@ -73,6 +73,35 @@ enum HabitEngine {
         }
     }
 
+    // MARK: Tracked periods
+
+    /// Number of periods (days or ISO weeks) the habit has existed for,
+    /// counting the one containing `now`, so periods before it are not scored
+    /// as misses. Starts at the earlier of `createdDate` and the first logged
+    /// completion, since users can log past days. Returns nil (no limit) when
+    /// `createdDate` cannot be parsed; never less than 1.
+    static func trackedPeriods(
+        _ habit: Habit,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Int? {
+        guard let created = DateFormatting.dateFromString(habit.createdDate) else { return nil }
+        let first = habit.completions.reduce(created) { earliest, completion in
+            guard completion.count > 0,
+                  let date = DateFormatting.dateFromString(completion.date) else { return earliest }
+            return min(earliest, date)
+        }
+        let weekly = habit.cadence.period == .weekly
+        // Compare noons: where DST skips midnight a day can start at 1 a.m.,
+        // and the difference to the next midnight would then be zero days.
+        func periodStart(_ date: Date) -> Date {
+            let start = weekly ? startOfWeek(date, calendar: calendar) : startOfDay(date, calendar: calendar)
+            return calendar.date(bySettingHour: 12, minute: 0, second: 0, of: start) ?? start
+        }
+        let days = calendar.dateComponents([.day], from: periodStart(first), to: periodStart(now)).day ?? 0
+        return max(1, days / (weekly ? 7 : 1) + 1)
+    }
+
     // MARK: Undo selection
 
     /// The most recently logged completion (last appended) dated `dateStr`
@@ -129,7 +158,8 @@ enum HabitEngine {
 
     // MARK: Target-hit rate
 
-    /// Percentage of expected periods hit over the last `windowDays`.
+    /// Percentage of expected periods hit over the last `windowDays`, limited
+    /// to the periods the habit has been tracked.
     /// Returns 0.0–100.0. Used as the habit's alignment contribution.
     ///
     /// Example: a daily habit (target 1) over 14 days with 10 hits → ~71%.
@@ -146,7 +176,9 @@ enum HabitEngine {
         guard target > 0 else { return 0 }
 
         let counts = PeriodCounts(habit, now: now, calendar: calendar)
-        let periods = 1 + (windowDays - 1) / counts.daysPerPeriod
+        let windowPeriods = 1 + (windowDays - 1) / counts.daysPerPeriod
+        let tracked = trackedPeriods(habit, now: now, calendar: calendar)
+        let periods = min(windowPeriods, tracked ?? windowPeriods)
         var hits = 0
         for offset in 0..<periods where counts.count(periodsAgo: offset) >= target {
             hits += 1
@@ -173,8 +205,10 @@ enum HabitEngine {
 
     // MARK: Stagnation
 
-    /// True when the habit has missed its cadence for at least `consecutiveMisses`
-    /// periods in a row. Used by StagnationEngine to raise habit-level alerts.
+    /// True when the habit has missed its cadence for `consecutiveMisses` full
+    /// periods in a row and has not met it in the current one. Periods before
+    /// the habit was tracked never count. Used by StagnationEngine to raise
+    /// habit-level alerts.
     static func isStagnant(
         _ habit: Habit,
         consecutiveMisses: Int = 3,
@@ -183,8 +217,12 @@ enum HabitEngine {
     ) -> Bool {
         guard habit.isActive, consecutiveMisses > 0 else { return false }
         let target = habit.cadence.target
+        if let tracked = trackedPeriods(habit, now: now, calendar: calendar),
+           tracked <= consecutiveMisses {
+            return false
+        }
 
         let counts = PeriodCounts(habit, now: now, calendar: calendar)
-        return (0..<consecutiveMisses).allSatisfy { counts.count(periodsAgo: $0) < target }
+        return (0...consecutiveMisses).allSatisfy { counts.count(periodsAgo: $0) < target }
     }
 }

@@ -68,21 +68,28 @@ enum GoalEngine {
     /// If no standard descendants exist, returns habit-only score.
     /// If no habits are linked, returns goal-only score.
     /// If neither is present, returns nil.
+    ///
+    /// A habit still in its first period counts only once it has met its
+    /// target, so linking a new habit does not lower the score.
     static func alignmentScore(
         for root: Goal,
         in goals: [Goal],
         habits: [Habit],
-        habitWeight: Double = 0.3
+        habitWeight: Double = 0.3,
+        now: Date = Date(),
+        calendar: Calendar = .current
     ) -> Double? {
         let goalScore = goalOnlyAlignment(for: root, in: goals)
         let descendantIds: Set<UUID> = Set([root.id] + activeDescendants(of: root, in: goals).map(\.id))
         let linkedHabits = habits.filter { h in
             guard h.isActive, let parent = h.parentGoalId else { return false }
-            return descendantIds.contains(parent)
+            guard descendantIds.contains(parent) else { return false }
+            return HabitEngine.trackedPeriods(h, now: now, calendar: calendar) != 1
+                || HabitEngine.completionsInPeriod(h, containing: now, calendar: calendar) >= h.cadence.target
         }
         guard !linkedHabits.isEmpty else { return goalScore }
         let habitAvg = linkedHabits
-            .reduce(0.0) { $0 + HabitEngine.alignmentContribution($1) }
+            .reduce(0.0) { $0 + HabitEngine.alignmentContribution($1, now: now, calendar: calendar) }
             / Double(linkedHabits.count)
         guard let goalScore else { return habitAvg }
         let goalWeight = 1.0 - habitWeight
