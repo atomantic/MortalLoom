@@ -114,11 +114,16 @@ struct Goal: Codable, Identifiable, Sendable, Equatable {
         checkIns.last?.progressPct ?? 0
     }
 
-    var isOverdue: Bool {
+    var isOverdue: Bool { isOverdue(now: Date()) }
+
+    /// Evaluates overdue status as of an explicit `now`; `isOverdue` uses the current date.
+    func isOverdue(now: Date) -> Bool {
         guard let target = targetDate,
               let targetD = DateFormatting.dateFromString(target),
-              status == .active, !isDeferred() else { return false }
-        return Date() > targetD
+              status == .active, !isDeferred(now: now) else { return false }
+        // targetD is local midnight at the start of the due day; a goal is only
+        // overdue once that day has passed, not as soon as it begins.
+        return Calendar.current.startOfDay(for: now) > targetD
     }
 
     var daysSinceLastCheckIn: Int {
