@@ -287,7 +287,7 @@ extension GenomeEngine {
             implications: [
                 .beneficial: "No C282Y variant \u{2014} normal iron regulation.",
                 .concern: "Heterozygous carrier \u{2014} mild hemochromatosis risk. Compound heterozygosity with H63D increases risk.",
-                .majorConcern: "Homozygous C282Y \u{2014} high hereditary hemochromatosis risk. Regular phlebotomy and monitoring essential."
+                .majorConcern: "Homozygous C282Y \u{2014} high hereditary hemochromatosis risk. Ask your doctor about confirming this and checking ferritin and transferrin saturation. Treatment depends on whether iron builds up."
             ],
             rules: [
                 MarkerRule(genotypes: ["G/G"], status: .beneficial),
@@ -309,7 +309,7 @@ extension GenomeEngine {
             implications: [
                 .beneficial: "C/C \u{2014} normal MTHFR enzyme activity (~100%). Standard folate metabolism.",
                 .concern: "C/T heterozygous \u{2014} ~65% enzyme activity. Consider methylfolate supplementation.",
-                .majorConcern: "T/T homozygous \u{2014} ~30% enzyme activity. Elevated homocysteine risk. Methylfolate supplementation recommended."
+                .majorConcern: "T/T homozygous \u{2014} ~30% enzyme activity. Elevated homocysteine risk. A homocysteine test shows whether this affects you. Talk to your doctor before taking supplements."
             ],
             rules: [
                 MarkerRule(genotypes: ["C/C"], status: .beneficial),
@@ -482,7 +482,7 @@ extension GenomeEngine {
             implications: [
                 .beneficial: "C/C \u{2014} no Factor V Leiden variant. Normal clotting regulation.",
                 .concern: "C/T \u{2014} heterozygous carrier. 5-10x increased risk of venous thromboembolism. Discuss with physician before surgery, hormonal contraceptives, or long flights.",
-                .majorConcern: "T/T \u{2014} homozygous Factor V Leiden. 50-100x increased clotting risk. Anticoagulation management strongly recommended."
+                .majorConcern: "T/T \u{2014} homozygous Factor V Leiden. 50-100x increased clotting risk. Ask your doctor about confirming this and about clot prevention, especially before surgery, pregnancy or hormonal contraception."
             ],
             rules: [
                 MarkerRule(genotypes: ["C/C"], status: .beneficial),

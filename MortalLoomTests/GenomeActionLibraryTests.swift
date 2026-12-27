@@ -32,6 +32,21 @@ final class GenomeActionLibraryTests: XCTestCase {
         }
     }
 
+    /// A consumer genotype alone never decides treatment (#273), so these results defer to a doctor.
+    func testHomozygousResultsDoNotPrescribeTreatment() throws {
+        for (rsid, genotype) in [("rs1800562", "A/A"), ("rs6025", "T/T"), ("rs1801133", "T/T")] {
+            let marker = try XCTUnwrap(GenomeEngine.allCuratedMarkers.first { $0.rsid == rsid })
+            let rule = try XCTUnwrap(marker.rules.first { $0.genotypes.contains(genotype) })
+            XCTAssertEqual(rule.status, .majorConcern, rsid)
+
+            let text = try XCTUnwrap(marker.implications[rule.status])
+            XCTAssertTrue(text.contains("your doctor"), "\(rsid) should point to a doctor")
+            for word in ["essential", "recommended"] {
+                XCTAssertFalse(text.localizedCaseInsensitiveContains(word), "\(rsid) says treatment is \(word)")
+            }
+        }
+    }
+
     func testEveryActionHasAtLeastOneCondition() {
         for action in GenomeActionLibrary.all {
             XCTAssertFalse(action.conditions.isEmpty, "Action \(action.id) has no conditions — would never surface")
