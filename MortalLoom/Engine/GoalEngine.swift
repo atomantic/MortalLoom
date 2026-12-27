@@ -38,6 +38,22 @@ enum GoalEngine {
         return leaves
     }
 
+    // MARK: - Reopening
+
+    /// Return a completed or abandoned goal to active, keeping its history.
+    /// A completed goal also gets a check-in restoring its latest progress
+    /// below 100% (or 0%), so it isn't left active at 100%.
+    static func reopened(_ goal: Goal, today: String = DateFormatting.todayString()) -> Goal {
+        var result = goal
+        result.status = .active
+        result.completedDate = nil
+        if goal.status == .completed {
+            let earlier = goal.checkIns.last { $0.progressPct < 100 }?.progressPct ?? 0
+            result.checkIns.append(GoalCheckIn(date: today, progressPct: earlier, note: "Reopened goal"))
+        }
+        return result
+    }
+
     // MARK: - Milestones
 
     /// True when milestones were added, removed, completed or reopened.
