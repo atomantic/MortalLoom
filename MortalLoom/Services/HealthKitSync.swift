@@ -391,17 +391,23 @@ final class HealthKitSync {
     }
 
     /// Commit fetched metrics and the profile values derived from them. The
-    /// history repair is recorded only when metrics were fetched, the save was
-    /// not refused and the window reached every day stored at save time.
+    /// history repair is recorded only when the save was not refused, and both the
+    /// window and the fetched data reach back to the oldest day stored at save time.
     static func saveImport(
         _ newMetrics: [HealthMetricEntry], avgSleep: Double?, weeklyMinutes: Int?,
         windowStart: Date, store: DataStore, defaults: UserDefaults
     ) async -> Bool? {
         guard !newMetrics.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
 
+        // Nil when access is denied or the device locked: nothing was repaired.
+        let oldestFetched = earliestMetricDate(newMetrics)
         let outcome = await store.mutate { data -> (persist: Bool, result: (changed: Bool, coversHistory: Bool)) in
             // Read here: iCloud may have delivered older days during the fetch.
-            let coversHistory = earliestMetricDate(data.healthMetrics).map { $0 >= windowStart } ?? true
+            // Only recent data means Health has not supplied the older days (yet).
+            let oldestStored = earliestMetricDate(data.healthMetrics)
+            let coversHistory = oldestFetched.map { fetched in
+                oldestStored.map { $0 >= windowStart && fetched <= $0 } ?? true
+            } ?? false
             let metricsChanged = data.upsertHealthMetrics(newMetrics)
 
             var profileChanged = false
@@ -418,8 +424,7 @@ final class HealthKitSync {
             return (persist: changed, result: (changed, coversHistory))
         }
 
-        // An empty fetch (access denied, store locked) has repaired nothing.
-        if let outcome, outcome.coversHistory, !newMetrics.isEmpty {
+        if outcome?.coversHistory == true {
             defaults.set(true, forKey: historyRepairKey)
         }
         return outcome?.changed

@@ -165,9 +165,11 @@ extension HealthKitSyncThrottleTests {
         XCTAssertNil(result)
         XCTAssertFalse(defaults.bool(forKey: HealthKitSync.historyRepairKey))
 
-        // Nothing fetched, then a window that misses a stored day.
+        // Nothing fetched, only recent data fetched, then a window that misses a stored day.
+        let recent = HealthMetricEntry(date: DateFormatting.dateString(later))
         _ = await run([], from: start, into: store)
-        _ = await run([HealthMetricEntry(date: DateFormatting.dateString(later))], from: later, into: store)
+        _ = await run([recent], from: start, into: store)
+        _ = await run([recent], from: later, into: store)
         XCTAssertFalse(defaults.bool(forKey: HealthKitSync.historyRepairKey))
 
         result = await run([full], from: start, into: store)
