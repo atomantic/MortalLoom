@@ -157,9 +157,11 @@ extension HealthKitSyncThrottleTests {
         _ = await store.ensureLoaded()
         await store.upsertHealthMetrics([stored])
 
-        func run(_ metrics: [HealthMetricEntry], from: Date, into target: DataStore) async -> Bool? {
+        func run(_ metrics: [HealthMetricEntry], from: Date, into target: DataStore,
+                 daysLater: Double = 0) async -> Bool? {
             await HealthKitSync.saveImport(metrics, avgSleep: nil, weeklyMinutes: 90,
-                                           windowStart: from, store: target, defaults: defaults)
+                                           windowStart: from, store: target, defaults: defaults,
+                                           now: t0.addingTimeInterval(daysLater * 86_400))
         }
         var result = await run([full], from: start, into: refusing)
         XCTAssertNil(result)
@@ -177,6 +179,16 @@ extension HealthKitSyncThrottleTests {
         XCTAssertTrue(defaults.bool(forKey: HealthKitSync.historyRepairKey))
         let repaired = await store.getData().healthMetrics.first { $0.date == stored.date }
         XCTAssertEqual(repaired?.steps, 9_000)
+
+        // Health never supplies the oldest day: give up only after the grace period.
+        defaults.removePersistentDomain(forName: suite)
+        _ = await run([recent], from: start, into: store)
+        _ = await run([recent], from: start, into: store, daysLater: 13)
+        XCTAssertFalse(defaults.bool(forKey: HealthKitSync.historyRepairKey))
+        _ = await run([recent], from: start, into: refusing, daysLater: 15)
+        XCTAssertFalse(defaults.bool(forKey: HealthKitSync.historyRepairKey))
+        _ = await run([recent], from: start, into: store, daysLater: 15)
+        XCTAssertTrue(defaults.bool(forKey: HealthKitSync.historyRepairKey))
     }
 
     private func losAngeles() throws -> Calendar {

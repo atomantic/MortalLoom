@@ -98,6 +98,11 @@ final class HealthKitSync {
     /// Set once a saved import has replaced the partial first days that earlier
     /// versions wrote over complete history (#231).
     nonisolated static let historyRepairKey = "healthKitPartialDayRepairDone"
+    /// When a saved repair first fell short of the oldest stored day.
+    nonisolated static let historyRepairShortSinceKey = "healthKitPartialDayRepairShortSince"
+    /// How long to wait for Health to supply older days (a new phone may still
+    /// be downloading them) before accepting that it no longer has them.
+    nonisolated static let historyRepairGrace: TimeInterval = 14 * 24 * 60 * 60
 
     /// The last 90 days as whole calendar days: HealthKit's daily buckets start
     /// at midnight, so a later `from` would give a partial total for the first
@@ -391,23 +396,20 @@ final class HealthKitSync {
     }
 
     /// Commit fetched metrics and the profile values derived from them. The
-    /// history repair is recorded only when the save was not refused, and both the
-    /// window and the fetched data reach back to the oldest day stored at save time.
+    /// history repair is recorded only when the save was not refused, the window
+    /// reached every stored day, and the fetched data did too (or the grace ran out).
     static func saveImport(
         _ newMetrics: [HealthMetricEntry], avgSleep: Double?, weeklyMinutes: Int?,
-        windowStart: Date, store: DataStore, defaults: UserDefaults
+        windowStart: Date, store: DataStore, defaults: UserDefaults, now: Date = Date()
     ) async -> Bool? {
         guard !newMetrics.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
 
         // Nil when access is denied or the device locked: nothing was repaired.
         let oldestFetched = earliestMetricDate(newMetrics)
-        let outcome = await store.mutate { data -> (persist: Bool, result: (changed: Bool, coversHistory: Bool)) in
+        let outcome = await store.mutate { data -> (persist: Bool, result: (changed: Bool, windowCovers: Bool, oldestStored: Date?)) in
             // Read here: iCloud may have delivered older days during the fetch.
-            // Only recent data means Health has not supplied the older days (yet).
             let oldestStored = earliestMetricDate(data.healthMetrics)
-            let coversHistory = oldestFetched.map { fetched in
-                oldestStored.map { $0 >= windowStart && fetched <= $0 } ?? true
-            } ?? false
+            let windowCovers = oldestStored.map { $0 >= windowStart } ?? true
             let metricsChanged = data.upsertHealthMetrics(newMetrics)
 
             var profileChanged = false
@@ -421,11 +423,17 @@ final class HealthKitSync {
             }
 
             let changed = metricsChanged || profileChanged
-            return (persist: changed, result: (changed, coversHistory))
+            return (persist: changed, result: (changed, windowCovers, oldestStored))
         }
 
-        if outcome?.coversHistory == true {
-            defaults.set(true, forKey: historyRepairKey)
+        if let outcome, outcome.windowCovers, let oldestFetched {
+            let shortSince = defaults.object(forKey: historyRepairShortSinceKey) as? Date ?? now
+            if outcome.oldestStored.map({ oldestFetched <= $0 }) ?? true
+                || now.timeIntervalSince(shortSince) >= historyRepairGrace {
+                defaults.set(true, forKey: historyRepairKey)
+            } else {
+                defaults.set(shortSince, forKey: historyRepairShortSinceKey)
+            }
         }
         return outcome?.changed
     }
