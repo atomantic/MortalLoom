@@ -92,8 +92,11 @@ enum HabitEngine {
             return min(earliest, date)
         }
         let weekly = habit.cadence.period == .weekly
+        // Compare noons: where DST skips midnight a day can start at 1 a.m.,
+        // and the difference to the next midnight would then be zero days.
         func periodStart(_ date: Date) -> Date {
-            weekly ? startOfWeek(date, calendar: calendar) : startOfDay(date, calendar: calendar)
+            let start = weekly ? startOfWeek(date, calendar: calendar) : startOfDay(date, calendar: calendar)
+            return calendar.date(bySettingHour: 12, minute: 0, second: 0, of: start) ?? start
         }
         let days = calendar.dateComponents([.day], from: periodStart(first), to: periodStart(now)).day ?? 0
         return max(1, days / (weekly ? 7 : 1) + 1)
