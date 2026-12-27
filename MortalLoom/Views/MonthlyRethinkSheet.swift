@@ -13,17 +13,19 @@ import SwiftUI
 /// optional monthly-prompt answer, and an alignment self-rating), and the
 /// completion date is stamped so the card stops surfacing for the month.
 struct MonthlyRethinkSheet: View {
-    let allGoals: [Goal]
     let habits: [Habit]
-    /// Persist a single mutated goal — an inline edit, an archive, or the
-    /// apex carrying the compound check-in. Mirrors the single-goal `onSave`
-    /// used by the other Overview sheets.
-    let onSaveGoal: (Goal) -> Void
+    /// Persist every changed goal (inline edits, archives, and the apex
+    /// carrying the compound check-in) in one write, given the snapshots the
+    /// sheet opened with. Returns `false` when the write was refused.
+    let onSaveGoals: (_ goals: [Goal], _ originals: [Goal]) async -> Bool
     /// Called once the rethink is committed so the caller can refresh.
     let onComplete: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
+    /// The goals as they were when the sheet opened. Held in state because
+    /// the presenter can rebuild this view with newer goals mid-session.
+    @State private var allGoals: [Goal]
     /// Working copy so inline edits/archives are reflected in the tree as the
     /// user goes, without round-tripping through the data store mid-session.
     @State private var workingGoals: [Goal]
@@ -34,16 +36,18 @@ struct MonthlyRethinkSheet: View {
     // Default 5 ("Mixed") — don't assume how the user feels before they touch
     // the slider. Matches WeeklyReviewSheet.
     @State private var alignmentRating: Double = 5
+    @State private var isSaving = false
+    @State private var saveRefused = false
 
     init(
         allGoals: [Goal],
         habits: [Habit],
-        onSaveGoal: @escaping (Goal) -> Void,
+        onSaveGoals: @escaping (_ goals: [Goal], _ originals: [Goal]) async -> Bool,
         onComplete: @escaping () -> Void
     ) {
-        self.allGoals = allGoals
+        _allGoals = State(initialValue: allGoals)
         self.habits = habits
-        self.onSaveGoal = onSaveGoal
+        self.onSaveGoals = onSaveGoals
         self.onComplete = onComplete
         _workingGoals = State(initialValue: allGoals)
     }
@@ -68,6 +72,7 @@ struct MonthlyRethinkSheet: View {
                 }
                 .padding()
             }
+            .saveRefusedNotice(saveRefused)
             .background(Color.bg)
             .navigationTitle("Monthly Rethink")
             .inlineNavigationTitle()
@@ -79,7 +84,7 @@ struct MonthlyRethinkSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Finish") { finish() }
                         .fontWeight(.semibold)
-                        .disabled(workingGoals.activeApex == nil)
+                        .disabled(workingGoals.activeApex == nil || isSaving)
                 }
             }
             .onAppear {
@@ -98,9 +103,7 @@ struct MonthlyRethinkSheet: View {
                     onSave: { updated in
                         // Hold the edit in the working copy only — it's
                         // persisted once, with the archive/check-in writes, in
-                        // finish(). Saving here too would race those final
-                        // writes (each onSaveGoal runs in its own Task) and
-                        // could clobber them.
+                        // finish().
                         if let idx = workingGoals.firstIndex(where: { $0.id == updated.id }) {
                             workingGoals[idx] = updated
                         }
@@ -287,14 +290,16 @@ struct MonthlyRethinkSheet: View {
             prompt: selectedPrompt
         ) else { return }
 
-        // Persist every changed goal exactly once (edits + archives + apex).
-        for goal in outcome.goalsToSave {
-            onSaveGoal(goal)
+        // Persist every changed goal exactly once (edits + archives + apex),
+        // all or none.
+        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) {
+            let saved = await onSaveGoals(outcome.goalsToSave, allGoals)
+            if saved {
+                MonthlyRethink.recordCompletion()
+                onComplete()
+            }
+            return saved
         }
-
-        MonthlyRethink.recordCompletion()
-        onComplete()
-        dismiss()
     }
 }
 
