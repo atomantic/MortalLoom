@@ -1328,9 +1328,9 @@ extension GenomeEngine {
             category: .pharmacogenomics,
             description: "CYP2D6 metabolizes ~25% of all prescription drugs including codeine, tamoxifen, antidepressants, beta-blockers, and antipsychotics. Poor metabolizers cannot activate codeine to morphine and may not benefit from tamoxifen.",
             implications: [
-                .beneficial: "G/G (100CC) \u{2014} no C100T variant. Other CYP2D6 variants and copy number also affect metabolism, so this does not show your metabolizer status.",
-                .typical: "A/G (100CT) \u{2014} one copy of the reduced-function C100T variant. Your metabolizer status depends on your other CYP2D6 copy, which needs clinical pharmacogenomic testing.",
-                .concern: "A/A (100TT) \u{2014} two copies of the reduced-function C100T variant. Codeine and tamoxifen may work less well. Ask your doctor about clinical pharmacogenomic testing before CYP2D6-dependent drugs."
+                .beneficial: "G/G (100CC) \u{2014} C100T variant not detected. Other CYP2D6 variants and copy number also affect metabolism. This single SNP cannot show your metabolizer status; that needs clinical pharmacogenomic testing.",
+                .typical: "A/G (100CT) \u{2014} the reduced-function C100T variant and the reference allele detected. This single SNP cannot show your metabolizer status; that needs clinical pharmacogenomic testing.",
+                .concern: "A/A (100TT) \u{2014} only the reduced-function C100T variant detected. Codeine and tamoxifen may work less well. This single SNP cannot show your metabolizer status; that needs clinical pharmacogenomic testing. Ask your doctor before CYP2D6-dependent drugs."
             ],
             rules: [
                 MarkerRule(genotypes: ["G/G"], status: .beneficial),
@@ -1362,9 +1362,9 @@ extension GenomeEngine {
             category: .pharmacogenomics,
             description: "VKORC1 is the target enzyme of warfarin. This promoter variant is the strongest genetic determinant of warfarin dose, explaining ~25% of dose variability. The T allele reduces VKORC1 expression, requiring lower warfarin doses. FDA-approved pharmacogenomic dosing label.",
             implications: [
-                .beneficial: "C/C (-1639GG) \u{2014} normal VKORC1 expression. Standard warfarin dose likely (~5-7 mg/day).",
-                .typical: "C/T (-1639GA) \u{2014} intermediate VKORC1 expression. Moderate warfarin sensitivity (~3-5 mg/day typical).",
-                .concern: "T/T (-1639AA) \u{2014} low VKORC1 expression. High warfarin sensitivity (~1-3 mg/day). Over-anticoagulation and bleeding risk at standard doses. Pharmacogenomic dosing strongly recommended."
+                .beneficial: "C/C (-1639GG) \u{2014} typical VKORC1 expression and warfarin sensitivity at this variant. Dosing is for your clinician to decide, with INR monitoring.",
+                .typical: "C/T (-1639GA) \u{2014} intermediate VKORC1 expression. Somewhat higher warfarin sensitivity. Dosing is for your clinician to decide, with INR monitoring.",
+                .concern: "T/T (-1639AA) \u{2014} low VKORC1 expression. High warfarin sensitivity, with bleeding risk at standard doses. Dosing is for your clinician to decide, with INR monitoring."
             ],
             rules: [
                 MarkerRule(genotypes: ["C/C"], status: .beneficial),

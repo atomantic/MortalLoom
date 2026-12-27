@@ -45,7 +45,15 @@ final class GenomeMarkerStrandTests: XCTestCase {
         for marker in GenomeEngine.allCuratedMarkers {
             guard let alleles = plusStrandAlleles[marker.rsid] else { continue }
             let pair = alleles.map(String.init)
-            let ruled = Set(marker.rules.flatMap(\.genotypes).compactMap(GenomeEngine.normalizeGenotype))
+            var statuses: [String: Set<GenomeMarkerStatus>] = [:]
+            for rule in marker.rules {
+                for genotype in rule.genotypes {
+                    let key = GenomeEngine.normalizeGenotype(genotype) ?? "unreadable"
+                    statuses[key, default: []].insert(rule.status)
+                }
+            }
+            XCTAssertTrue(statuses.values.allSatisfy { $0.count == 1 }, marker.rsid)
+            let ruled = Set(statuses.keys)
             let expected = Set([pair[0] + pair[0], pair[0] + pair[1], pair[1] + pair[1]]
                 .compactMap(GenomeEngine.normalizeGenotype))
             XCTAssertEqual(ruled, expected, marker.rsid)

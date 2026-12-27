@@ -1608,7 +1608,8 @@ actor DataStore {
         var d = load()
         guard d.genomeDataRemovedAt == removalMarker else { return false }
         // A recount must not overwrite a scan saved since it started.
-        if let expected, d.genomeScanRecord?.scannedAt != expected.scannedAt { return false }
+        if let expected, d.genomeScanRecord?.scannedAt != expected.scannedAt
+            || d.genomeScanRecord?.rulesRevision != expected.rulesRevision { return false }
         d.genomeScanRecord = record
         return save(d)
     }

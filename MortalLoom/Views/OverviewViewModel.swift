@@ -477,11 +477,12 @@ final class OverviewViewModel {
         with summary: GenomeScanSummary,
         removalMarker: Int?
     ) async {
-        let fresh = GenomeScanRecord.from(summary)
+        var fresh = GenomeScanRecord.from(summary)
+        // Keep the scan's time so a recount never outranks a newer scan in a merge.
+        fresh.scannedAt = outdated.scannedAt
         guard await saveScanRecord(fresh, removalMarker, outdated),
               data.genomeScanRecord?.scannedAt == outdated.scannedAt else { return }
         data.genomeScanRecord = fresh
-        lastScannedAt = fresh.scannedAt
         recalculate()
     }
 
