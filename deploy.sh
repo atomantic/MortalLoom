@@ -12,6 +12,32 @@ set -euo pipefail
 # Uploads are serial with a 60s gap between each to avoid Apple's CDN
 # rejecting concurrent uploads from the same API key.
 
+usage() {
+    echo "Usage: ./deploy.sh [--skip-tests] [--ios] [--macos] [--watch] [--all]"
+    echo "With no platform option, deploy all available schemes."
+}
+
+SKIP_TESTS=false
+EXPLICIT_IOS=false
+EXPLICIT_MACOS=false
+EXPLICIT_WATCH=false
+FAN_OUT=false
+for arg in "$@"; do
+    case "$arg" in
+        --skip-tests) SKIP_TESTS=true ;;
+        --ios)   EXPLICIT_IOS=true ;;
+        --macos) EXPLICIT_MACOS=true ;;
+        --watch) EXPLICIT_WATCH=true ;;
+        --all)   FAN_OUT=true ;;
+        -h|--help) usage; exit 0 ;;
+        *)
+            printf 'Unknown option: %s\n' "$arg" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
@@ -76,24 +102,9 @@ HAS_IOS=false;   has_scheme "$SCHEME_IOS"   && HAS_IOS=true
 HAS_MACOS=false; has_scheme "$SCHEME_MACOS" && HAS_MACOS=true
 HAS_WATCH=false; has_scheme "$SCHEME_WATCH" && HAS_WATCH=true
 
-SKIP_TESTS=false
 BUILD_IOS=false
 BUILD_MACOS=false
 BUILD_WATCH=false
-EXPLICIT_IOS=false
-EXPLICIT_MACOS=false
-EXPLICIT_WATCH=false
-FAN_OUT=false
-for arg in "$@"; do
-    case "$arg" in
-        --skip-tests) SKIP_TESTS=true ;;
-        --ios)   EXPLICIT_IOS=true ;;
-        --macos) EXPLICIT_MACOS=true ;;
-        --watch) EXPLICIT_WATCH=true ;;
-        --all)   FAN_OUT=true ;;
-    esac
-done
-
 if ! $EXPLICIT_IOS && ! $EXPLICIT_MACOS && ! $EXPLICIT_WATCH && ! $FAN_OUT; then
     FAN_OUT=true
 fi
