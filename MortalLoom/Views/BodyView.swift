@@ -297,14 +297,13 @@ struct BodyView: View {
         return parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 
-    nonisolated static func validateManualMeasurements(weightText: String, bodyFatText: String) -> (weight: Double, fat: Double?)? {
-        let trimmedWeight = weightText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let weight = Double(trimmedWeight), weight.isFinite, weight > 0 else { return nil }
+    nonisolated static func validateManualMeasurements(weightText: String, bodyFatText: String, locale: Locale = .current) -> (weight: Double, fat: Double?)? {
+        guard let weight = DecimalInput.parse(weightText, locale: locale), weight > 0 else { return nil }
         let trimmedFat = bodyFatText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedFat.isEmpty {
             return (weight, nil)
         }
-        guard let fat = Double(trimmedFat), fat.isFinite, (1.0...75.0).contains(fat) else { return nil }
+        guard let fat = DecimalInput.parse(trimmedFat, locale: locale), (1.0...75.0).contains(fat) else { return nil }
         return (weight, fat)
     }
 
@@ -1469,7 +1468,7 @@ struct BodyView: View {
 
 // MARK: - Eye Exam Form
 
-private struct EyeExamFormView: View {
+struct EyeExamFormView: View {
     let existing: EyeExam?
     let onSave: (EyeExam) async -> Bool
     let onDelete: (() -> Void)?
@@ -1510,17 +1509,23 @@ private struct EyeExamFormView: View {
         }
 
         _examDate = State(initialValue: date)
-        _leftSphere = State(initialValue: existing?.leftSphere.map { String(format: "%.2f", $0) } ?? "")
-        _leftCylinder = State(initialValue: existing?.leftCylinder.map { String(format: "%.2f", $0) } ?? "")
+        _leftSphere = State(initialValue: existing?.leftSphere.map { DecimalInput.format($0) } ?? "")
+        _leftCylinder = State(initialValue: existing?.leftCylinder.map { DecimalInput.format($0) } ?? "")
         _leftAxis = State(initialValue: existing?.leftAxis.map { String($0) } ?? "")
-        _rightSphere = State(initialValue: existing?.rightSphere.map { String(format: "%.2f", $0) } ?? "")
-        _rightCylinder = State(initialValue: existing?.rightCylinder.map { String(format: "%.2f", $0) } ?? "")
+        _rightSphere = State(initialValue: existing?.rightSphere.map { DecimalInput.format($0) } ?? "")
+        _rightCylinder = State(initialValue: existing?.rightCylinder.map { DecimalInput.format($0) } ?? "")
         _rightAxis = State(initialValue: existing?.rightAxis.map { String($0) } ?? "")
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                if exam == nil {
+                    Text("Fix invalid values before saving.")
+                        .font(.caption)
+                        .foregroundColor(.danger)
+                }
+
                 Section("Exam Date") {
                     DatePicker("Date", selection: $examDate, displayedComponents: .date)
                         .datePickerStyle(.compact)
@@ -1558,7 +1563,7 @@ private struct EyeExamFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveExam() }
-                        .disabled(isSaving)
+                        .disabled(isSaving || exam == nil)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     if let field = focusedField, field.isSigned {
@@ -1610,18 +1615,40 @@ private struct EyeExamFormView: View {
         }
     }
 
-    private func saveExam() {
-        let dateStr = DateFormatting.dateString( examDate)
-        let exam = EyeExam(
-            id: existing?.id ?? UUID(),
-            date: dateStr,
-            leftSphere: Double(leftSphere),
-            leftCylinder: Double(leftCylinder),
-            leftAxis: Int(leftAxis),
-            rightSphere: Double(rightSphere),
-            rightCylinder: Double(rightCylinder),
-            rightAxis: Int(rightAxis)
+    /// Nil when a non-empty field cannot be parsed, so that saving never
+    /// replaces a value with nothing.
+    nonisolated static func makeExam(
+        id: UUID, date: String,
+        leftSphere: String, leftCylinder: String, leftAxis: String,
+        rightSphere: String, rightCylinder: String, rightAxis: String,
+        locale: Locale = .current
+    ) -> EyeExam? {
+        let powers = [leftSphere, leftCylinder, rightSphere, rightCylinder]
+        let axes = [leftAxis, rightAxis].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard !powers.contains(where: { DecimalInput.isInvalid($0, locale: locale) }),
+              axes.allSatisfy({ $0.isEmpty || Int($0) != nil }) else { return nil }
+        return EyeExam(
+            id: id,
+            date: date,
+            leftSphere: DecimalInput.parse(leftSphere, locale: locale),
+            leftCylinder: DecimalInput.parse(leftCylinder, locale: locale),
+            leftAxis: Int(axes[0]),
+            rightSphere: DecimalInput.parse(rightSphere, locale: locale),
+            rightCylinder: DecimalInput.parse(rightCylinder, locale: locale),
+            rightAxis: Int(axes[1])
         )
+    }
+
+    private var exam: EyeExam? {
+        Self.makeExam(
+            id: existing?.id ?? UUID(), date: DateFormatting.dateString(examDate),
+            leftSphere: leftSphere, leftCylinder: leftCylinder, leftAxis: leftAxis,
+            rightSphere: rightSphere, rightCylinder: rightCylinder, rightAxis: rightAxis
+        )
+    }
+
+    private func saveExam() {
+        guard let exam else { return }
         commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(exam) }
     }
 }
