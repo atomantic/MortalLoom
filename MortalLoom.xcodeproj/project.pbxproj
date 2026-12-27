@@ -320,6 +320,7 @@
 		F87688D300D9569E615B5614 /* GoalVelocityEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81F5F3F4D0A7FB74E12D44A /* GoalVelocityEngine.swift */; };
 		F9CFE333BC9375AD2A481B9C /* LifestyleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFAFEF1D1D8E89AA3E949F4F /* LifestyleView.swift */; };
 		FA966D2565276920FE650F8E /* AirQualityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D73A7E2545FD3011BED42B1 /* AirQualityService.swift */; };
+		FB04735656F352A0C863D477 /* DeepLinkSheetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BA34A1B51D908B6E26A7D7B /* DeepLinkSheetTests.swift */; };
 		FB48FECF084FE4302BBFD024 /* MortalLoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93CDAC363DF57A04037AECCA /* MortalLoomTests.swift */; };
 		FBF5402DB36C10328427EF2D /* SharedStoreDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0829D8334B59377FCD28A966 /* SharedStoreDocument.swift */; };
 		FD79C1DC2B92312BA8E7CE6B /* DataStoreRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B264F6C49A49F9CB90F5EDC2 /* DataStoreRecoveryTests.swift */; };
@@ -446,6 +447,7 @@
 		39BFC6792F29D715A30519C9 /* GenomeVisitFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenomeVisitFlowTests.swift; sourceTree = "<group>"; };
 		3A2AB6C5180FFA3EF161FEA5 /* BloodDonation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BloodDonation.swift; sourceTree = "<group>"; };
 		3B3EFC3FC269FB7ACFE515BA /* GenomeActionLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenomeActionLibrary.swift; sourceTree = "<group>"; };
+		3BA34A1B51D908B6E26A7D7B /* DeepLinkSheetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkSheetTests.swift; sourceTree = "<group>"; };
 		3CD800E943F7A7B28BFBD7F0 /* RenamedCloudDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenamedCloudDocument.swift; sourceTree = "<group>"; };
 		3D58D59BA5D0FE4BE06B0561 /* SheetSave.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetSave.swift; sourceTree = "<group>"; };
 		3D7711FFF525E3315AB74655 /* AlcoholView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlcoholView.swift; sourceTree = "<group>"; };
@@ -821,6 +823,7 @@
 		E277B8B2C113240F9FABA441 /* MortalLoomUITests */ = {
 			isa = PBXGroup;
 			children = (
+				3BA34A1B51D908B6E26A7D7B /* DeepLinkSheetTests.swift */,
 				1B2CB5E984C7556ED4DE0610 /* ScreenshotTests.swift */,
 			);
 			path = MortalLoomUITests;
@@ -1126,6 +1129,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FB04735656F352A0C863D477 /* DeepLinkSheetTests.swift in Sources */,
 				2E1D5E1CCBA2285ED8D913BD /* ScreenshotTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

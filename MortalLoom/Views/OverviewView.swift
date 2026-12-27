@@ -18,6 +18,8 @@ struct OverviewView: View {
     @State private var editingGoal: Goal?
     @State private var showWeeklyReview = false
     @State private var showMonthlyRethink = false
+    /// Review sheets read the loaded goals, so queued links wait for this.
+    @State private var hasLoaded = false
     @State private var selectedChartYear: Int?
     @AppStorage(HabitTab.selectedKey) private var habitsTab: HabitTab = .myHabits
     @AppStorage(GenomeTab.selectedKey) private var genomeTab: GenomeTab = .bioAge
@@ -59,12 +61,12 @@ struct OverviewView: View {
         }
         // Deep links from the weekly-review / monthly-rethink reminder
         // notifications (mortalloom://review/weekly|monthly). Overview is the
-        // owning page for both sheets, so it opens them directly on request.
+        // owning page for both sheets.
         .onReceive(NotificationCenter.default.publisher(for: .openWeeklyReview)) { _ in
-            showWeeklyReview = true
+            presentPendingReview()
         }
         .onReceive(NotificationCenter.default.publisher(for: .openMonthlyRethink)) { _ in
-            showMonthlyRethink = true
+            presentPendingReview()
         }
         .sheet(isPresented: $showCitations) { CitationsView() }
         .sheet(isPresented: $showAddGoal) {
@@ -470,11 +472,23 @@ struct OverviewView: View {
 
     // MARK: - Data Loading
 
+    /// Opens the sheet for a queued review deep link, consuming it so it opens
+    /// only once.
+    private func presentPendingReview() {
+        guard hasLoaded else { return }
+        if NavigationFocus.consumeWeeklyReview() {
+            showWeeklyReview = true
+        } else if NavigationFocus.consumeMonthlyRethink() {
+            showMonthlyRethink = true
+        }
+    }
+
     /// View-side load: delegates data + engine orchestration to the view-model,
     /// then applies the first-launch section collapse (a UI-only preference the
     /// view owns).
     private func loadData() async {
         await vm.load()
+        hasLoaded = true
         // First-launch section state: the sections default to collapsed so the
         // first frame doesn't flash tall empty "—" placeholders. Once data has
         // loaded, expand them a single time iff a profile with a birth date
@@ -516,6 +530,7 @@ struct OverviewView: View {
             // can still apply the expansion. Until then the collapsed defaults
             // stand, which is exactly the no-data first-launch screen we want.
         }
+        presentPendingReview()
     }
 
     // MARK: - Goal Prompt Card

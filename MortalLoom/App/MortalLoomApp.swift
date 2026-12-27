@@ -146,7 +146,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct ContentView: View {
     @State private var appearance = AppearanceManager.shared
     @State private var store = StoreManager.shared
-    @State private var selectedPage: AppPage = .overview
+    // Owned here (not by MacContentView) so a deep link that arrives before the
+    // ready state still selects its page on both platforms.
+    @State private var selectedPage: AppPage = AppConstants.startPage ?? .overview
     @State private var showSideMenu = false
     // Onboarding starts hidden and is only shown after the startup task
     // determines whether the user has data (local or iCloud). This prevents
@@ -225,7 +227,7 @@ struct ContentView: View {
                 }
             case .ready:
                 #if os(macOS)
-                MacContentView()
+                MacContentView(selectedPage: $selectedPage)
                 #else
                 iOSContent
                 #endif
@@ -380,9 +382,6 @@ struct ContentView: View {
                 showToast($iCloudWarning, message: "Setup will be available after iCloud syncs.")
             }
         }
-        #if os(iOS)
-        // macOS routes through MacContentView's own selectedPage state —
-        // only iOS uses ContentView.selectedPage as the source of truth.
         .onReceive(NotificationCenter.default.publisher(for: .navigateToPage)) { notif in
             if let page = notif.object as? AppPage {
                 NavigationFocus.clearIfSuperseded(navigatingTo: page)
@@ -401,7 +400,13 @@ struct ContentView: View {
             selectedPage = route.targetPage
             route.applySideEffects()
         }
-        #endif
+        // A notification tap can be handled before this view subscribes to
+        // `.navigateToPage`; its queued target still says where to go.
+        .onChange(of: startupScreen) { _, screen in
+            if screen == .ready, let page = NavigationFocus.pendingTarget?.targetPage {
+                selectedPage = page
+            }
+        }
         .task {
             if AppConstants.useSampleData {
                 // Sample-data mode: load fake data in-memory only, and skip
@@ -621,18 +626,26 @@ struct ContentView: View {
 
 #if os(macOS)
 struct MacContentView: View {
-    @State private var selectedPage: AppPage? = AppConstants.startPage ?? .overview
+    @Binding var selectedPage: AppPage
 
     private var selectedTabBinding: Binding<Int> {
         Binding<Int>(
-            get: { (selectedPage ?? .overview).rawValue },
+            get: { selectedPage.rawValue },
             set: { selectedPage = AppPage.from(tabIndex: $0) }
+        )
+    }
+
+    /// The sidebar list selects an optional; ignore deselection.
+    private var sidebarSelection: Binding<AppPage?> {
+        Binding<AppPage?>(
+            get: { selectedPage },
+            set: { if let page = $0 { selectedPage = page } }
         )
     }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selectedPage) {
+            List(selection: sidebarSelection) {
                 HStack(spacing: 8) {
                     Image(systemName: "heart.text.clipboard")
                         .foregroundColor(.accentColor)
@@ -694,7 +707,7 @@ struct MacContentView: View {
         } detail: {
             Group {
                 switch selectedPage {
-                case .overview, .none:
+                case .overview:
                     OverviewView(selectedTab: selectedTabBinding)
                 case .body:
                     BodyView()
@@ -726,21 +739,6 @@ struct MacContentView: View {
             // overlap the sidebar.
             .frame(minWidth: 720, maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.bg)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .navigateToPage)) { notif in
-            if let page = notif.object as? AppPage {
-                NavigationFocus.clearIfSuperseded(navigatingTo: page)
-                selectedPage = page
-            }
-        }
-        .onChange(of: selectedPage) { _, newPage in
-            NavigationFocus.clearIfSuperseded(navigatingTo: newPage)
-        }
-        .onOpenURL { url in
-            guard let route = DeepLinkRouter.parse(url) else { return }
-            NavigationFocus.clearIfSuperseded(navigatingTo: route.targetPage)
-            selectedPage = route.targetPage
-            route.applySideEffects()
         }
     }
 }
