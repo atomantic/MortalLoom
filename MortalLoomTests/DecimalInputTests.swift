@@ -19,6 +19,12 @@ final class DecimalInputTests: XCTestCase {
         XCTAssertNil(DecimalInput.parse("-1,25", locale: us))
     }
 
+    func testLocalizedDigitsAreRead() {
+        let arabic = Locale(identifier: "ar_SA")
+        let separator = arabic.decimalSeparator ?? "."
+        XCTAssertEqual(DecimalInput.parse("\u{0661}\(separator)\u{0662}\u{0665}", locale: arabic), 1.25)
+    }
+
     func testEmptyIsNotInvalidButGarbageAndNonFiniteAre() {
         XCTAssertFalse(DecimalInput.isInvalid("  ", locale: us))
         XCTAssertTrue(DecimalInput.isInvalid("-", locale: us))

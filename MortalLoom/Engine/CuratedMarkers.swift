@@ -973,9 +973,9 @@ extension GenomeEngine {
             category: .athletic,
             description: "The ACE I/D polymorphism affects angiotensin-converting enzyme levels. The I allele (lower ACE) is associated with endurance performance and altitude adaptation. The D allele (higher ACE) is associated with power/sprint performance. This SNP is a proxy for I/D: C marks I and G marks D.",
             implications: [
-                .beneficial: "C/C (I/I) \u{2014} associated with endurance-favorable ACE levels.",
-                .typical: "C/G (I/D) \u{2014} mixed profile. Balanced endurance and power potential.",
-                .concern: "G/G (D/D) \u{2014} associated with higher ACE activity. Power-oriented physiology, but also linked to higher blood pressure and cardiovascular strain during prolonged endurance exercise."
+                .beneficial: "C/C (inferred I/I) \u{2014} associated with endurance-favorable ACE levels.",
+                .typical: "C/G (inferred I/D) \u{2014} mixed profile. Balanced endurance and power potential.",
+                .concern: "G/G (inferred D/D) \u{2014} associated with higher ACE activity. Power-oriented physiology, but also linked to higher blood pressure and cardiovascular strain during prolonged endurance exercise."
             ],
             rules: [
                 MarkerRule(genotypes: ["C/C"], status: .beneficial),

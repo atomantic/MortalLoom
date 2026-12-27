@@ -15,7 +15,7 @@ enum DecimalInput {
     /// The finite value typed by the user, with either a period or the region's
     /// separator (not both). Nil for empty or unparseable text.
     static func parse(_ text: String, locale: Locale = .current) -> Double? {
-        var normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var normalized = String(text.trimmingCharacters(in: .whitespacesAndNewlines).map(asciiDigit))
         let separator = locale.decimalSeparator ?? "."
         if separator != ".", normalized.contains(separator) {
             guard !normalized.contains(".") else { return nil }
@@ -23,6 +23,13 @@ enum DecimalInput {
         }
         guard let value = Double(normalized), value.isFinite else { return nil }
         return value
+    }
+
+    /// Some keypads type their own digits (Arabic-Indic, for one), which `Double` rejects.
+    private static func asciiDigit(_ character: Character) -> Character {
+        guard character.unicodeScalars.first?.properties.generalCategory == .decimalNumber,
+              let value = character.wholeNumberValue else { return character }
+        return Character(String(value))
     }
 
     /// True when the field holds something that would be lost on save.

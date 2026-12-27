@@ -481,7 +481,9 @@ final class OverviewViewModel {
         // Keep the scan's time so a recount never outranks a newer scan in a merge.
         fresh.scannedAt = outdated.scannedAt
         guard await saveScanRecord(fresh, removalMarker, outdated),
-              data.genomeScanRecord?.scannedAt == outdated.scannedAt else { return }
+              data.genomeDataRemovedAt == removalMarker,
+              data.genomeScanRecord?.scannedAt == outdated.scannedAt,
+              data.genomeScanRecord?.rulesRevision == outdated.rulesRevision else { return }
         data.genomeScanRecord = fresh
         recalculate()
     }
