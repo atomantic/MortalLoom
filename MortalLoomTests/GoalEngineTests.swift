@@ -299,7 +299,7 @@ final class GoalEngineViewModelTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(score), 80 * 0.4 + contribution * 0.6, accuracy: 0.0001)
     }
 
-    func testAlignmentScoreLeavesOutUnmetHabitInFirstPeriod() {
+    func testAlignmentScoreLeavesOutUnmetHabitInFirstPeriod() throws {
         let rootId = UUID()
         let root = goalWithId(rootId, title: "Pillar", type: .subApex)
         let goals = [root, goal(title: "A", parent: rootId, progress: 80)]
