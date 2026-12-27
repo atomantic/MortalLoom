@@ -49,6 +49,25 @@ enum GoalEngine {
         return ids(old) != ids(new)
     }
 
+    /// Average of each goal's most recent check-in dated strictly before
+    /// `before` (day granularity). Goals with no earlier check-in are skipped.
+    /// Returns nil when no goal has one. A rough approximation of historical
+    /// alignment without daily snapshotting. Used by the Reports alignment
+    /// trend, where `before` is the start of the next week, so a check-in on
+    /// that week's Monday counts only toward its own week.
+    static func averageProgressFromCheckIns(_ goals: [Goal], before date: Date) -> Double? {
+        guard !goals.isEmpty else { return nil }
+        let dateStr = DateFormatting.dateString(date)
+        var total = 0.0
+        var count = 0
+        for g in goals {
+            guard let last = g.checkIns.last(where: { $0.date < dateStr }) else { continue }
+            total += last.progressPct
+            count += 1
+        }
+        return count > 0 ? total / Double(count) : nil
+    }
+
     // MARK: - Alignment Score
 
     /// Goal-only alignment: average `progressPercent` across active standard
