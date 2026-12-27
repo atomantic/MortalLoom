@@ -30,6 +30,9 @@ final class NotificationService {
     /// repeatedly with the same input (Overview's recalculate fires every
     /// data-sync, even when nothing goal-related changed).
     private var lastReconciledSet: Set<String> = []
+    /// Stagnation signals that arrived while delivery wasn't allowed, replayed
+    /// by `scheduleReflectionPlan` once it is.
+    private var undeliveredSignals: [StagnationSignal]?
     /// Incremented whenever stagnation alerts are cleared (reset / account
     /// switch) so any queued or in-flight `reconcileStagnationAlerts` call
     /// aborts instead of re-adding prior-account alerts.
@@ -104,8 +107,6 @@ final class NotificationService {
         do {
             let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
             notificationLogger.info("🔔 auth granted: \(granted, privacy: .public)")
-            // Alerts reconciled before permission existed must be retried.
-            if granted { lastReconciledSet = [] }
             NotificationCenter.default.post(name: .notificationAuthorizationDidChange, object: nil)
             return granted
         } catch {
@@ -158,6 +159,10 @@ final class NotificationService {
         async let weekly: Void = scheduleWeeklyReviewReminder()
         async let monthly: Void = scheduleMonthlyRethinkReminder()
         _ = await (daily, weekly, monthly)
+
+        if let undeliveredSignals {
+            await reconcileStagnationAlerts(undeliveredSignals)
+        }
     }
 
     /// Daily nudge — fires every day at the configured hour (default 9am).
@@ -308,8 +313,19 @@ final class NotificationService {
             guard enabled else {
                 center.removePendingNotificationRequests(withIdentifiers: existingStagnationIds)
                 lastReconciledSet = []
+                undeliveredSignals = nil
                 return
             }
+
+            // Don't record the set as reconciled if nothing can be delivered.
+            let authorized = await isAuthorized()
+            guard generation == reconciliationGeneration else { return }
+            guard authorized else {
+                lastReconciledSet = []
+                undeliveredSignals = signals
+                return
+            }
+            undeliveredSignals = nil
 
             // Cancel stagnation notifications whose signals no longer fire.
             let stale = existingStagnationIds.filter { !activeIds.contains($0) }
@@ -380,8 +396,10 @@ final class NotificationService {
     func clearGoalAndDeliveredNotifications() async {
         reconciliationGeneration &+= 1
         lastReconciledSet = []
+        undeliveredSignals = nil
         await enqueueStagnationWork { [self] in
             lastReconciledSet = []
+            undeliveredSignals = nil
             let center = UNUserNotificationCenter.current()
             let existing = await center.pendingNotificationRequests()
             let stagnationIds = existing
