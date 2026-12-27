@@ -160,8 +160,11 @@ final class NotificationService {
         async let monthly: Void = scheduleMonthlyRethinkReminder()
         _ = await (daily, weekly, monthly)
 
-        if let undeliveredSignals {
-            await reconcileStagnationAlerts(undeliveredSignals)
+        // Read inside the serialized work, so a newer reconciliation queued
+        // ahead of this one isn't overwritten by older signals.
+        await enqueueStagnationWork { [self] in
+            guard let undeliveredSignals else { return }
+            await applyStagnationSignals(undeliveredSignals, generation: reconciliationGeneration)
         }
     }
 
@@ -290,60 +293,65 @@ final class NotificationService {
         let generation = expectedGeneration ?? reconciliationGeneration
         guard generation == reconciliationGeneration else { return }
         await enqueueStagnationWork { [self] in
-            guard generation == reconciliationGeneration else { return }
-            let enabled = UserDefaults.standard.bool(forKey: Self.stagnationAlertsEnabledKey)
-            let center = UNUserNotificationCenter.current()
+            await applyStagnationSignals(signals, generation: generation)
+        }
+    }
 
-            let activeSignals = signals.filter { $0.goalId != nil }
-            let activeIds = Set(activeSignals.map { Self.identifier(for: $0) })
+    /// Body of `reconcileStagnationAlerts`. Call only from `enqueueStagnationWork`.
+    private func applyStagnationSignals(_ signals: [StagnationSignal], generation: UInt64) async {
+        guard generation == reconciliationGeneration else { return }
+        let enabled = UserDefaults.standard.bool(forKey: Self.stagnationAlertsEnabledKey)
+        let center = UNUserNotificationCenter.current()
 
-            // Short-circuit when the caller keeps passing the same signal set
-            // (e.g. Overview.recalculate firing on non-goal data-sync events).
-            // Still honour the enabled toggle — if the user just flipped it,
-            // we want to reconcile even with an unchanged set.
-            if enabled && activeIds == lastReconciledSet { return }
+        let activeSignals = signals.filter { $0.goalId != nil }
+        let activeIds = Set(activeSignals.map { Self.identifier(for: $0) })
 
-            // Pull the current pending set so we know what to prune.
-            let existing = await center.pendingNotificationRequests()
-            guard generation == reconciliationGeneration else { return }
-            let existingStagnationIds = existing
-                .map(\.identifier)
-                .filter { $0.hasPrefix(Self.stagnationPrefix) }
+        // Short-circuit when the caller keeps passing the same signal set
+        // (e.g. Overview.recalculate firing on non-goal data-sync events).
+        // Still honour the enabled toggle — if the user just flipped it,
+        // we want to reconcile even with an unchanged set.
+        if enabled && undeliveredSignals == nil && activeIds == lastReconciledSet { return }
 
-            guard enabled else {
-                center.removePendingNotificationRequests(withIdentifiers: existingStagnationIds)
-                lastReconciledSet = []
-                undeliveredSignals = nil
-                return
-            }
+        // Pull the current pending set so we know what to prune.
+        let existing = await center.pendingNotificationRequests()
+        guard generation == reconciliationGeneration else { return }
+        let existingStagnationIds = existing
+            .map(\.identifier)
+            .filter { $0.hasPrefix(Self.stagnationPrefix) }
 
-            // Don't record the set as reconciled if nothing can be delivered.
-            let authorized = await isAuthorized()
-            guard generation == reconciliationGeneration else { return }
-            guard authorized else {
-                lastReconciledSet = []
-                undeliveredSignals = signals
-                return
-            }
+        guard enabled else {
+            center.removePendingNotificationRequests(withIdentifiers: existingStagnationIds)
+            lastReconciledSet = []
             undeliveredSignals = nil
+            return
+        }
 
-            // Cancel stagnation notifications whose signals no longer fire.
-            let stale = existingStagnationIds.filter { !activeIds.contains($0) }
-            if !stale.isEmpty {
-                center.removePendingNotificationRequests(withIdentifiers: stale)
-            }
+        // Don't record the set as reconciled if nothing can be delivered.
+        let authorized = await isAuthorized()
+        guard generation == reconciliationGeneration else { return }
+        guard authorized else {
+            lastReconciledSet = []
+            undeliveredSignals = signals
+            return
+        }
+        undeliveredSignals = nil
 
-            // Schedule any new ones that don't already have a pending request.
-            let existingSet = Set(existingStagnationIds)
-            for signal in activeSignals {
-                guard generation == reconciliationGeneration else { return }
-                let id = Self.identifier(for: signal)
-                guard !existingSet.contains(id) else { continue }
-                await scheduleStagnationAlert(signal, id: id, generation: generation)
-            }
-            if generation == reconciliationGeneration {
-                lastReconciledSet = activeIds
-            }
+        // Cancel stagnation notifications whose signals no longer fire.
+        let stale = existingStagnationIds.filter { !activeIds.contains($0) }
+        if !stale.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+        }
+
+        // Schedule any new ones that don't already have a pending request.
+        let existingSet = Set(existingStagnationIds)
+        for signal in activeSignals {
+            guard generation == reconciliationGeneration else { return }
+            let id = Self.identifier(for: signal)
+            guard !existingSet.contains(id) else { continue }
+            await scheduleStagnationAlert(signal, id: id, generation: generation)
+        }
+        if generation == reconciliationGeneration {
+            lastReconciledSet = activeIds
         }
     }
 
