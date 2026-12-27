@@ -107,5 +107,114 @@ extension HealthKitSyncThrottleTests {
         metrics[firstDay] = HealthMetricEntry(date: firstDay, exerciseMinutes: 24)
         XCTAssertEqual(HealthKitSync.weeklyExerciseMinutes(metrics, through: t0), 90)
     }
+
+    func testImportWindowStartsAtMidnightNinetyDaysBack() throws {
+        let calendar = try losAngeles()
+        // Evening import; the window crosses the 2026-03-08 spring-forward.
+        let now = try date(2026, 5, 1, hour: 21, in: calendar)
+        let window = HealthKitSync.importWindow(now: now, calendar: calendar)
+
+        XCTAssertEqual(window.from, try date(2026, 1, 31, hour: 0, in: calendar))
+        XCTAssertEqual(window.to, now)
+    }
+
+    func testImportWindowRepairCoversOnlyOlderStoredHistory() throws {
+        let calendar = try losAngeles()
+        let now = try date(2026, 12, 1, hour: 21, in: calendar)
+        let older = try date(2025, 6, 15, hour: 12, in: calendar)
+        let recent = try date(2026, 11, 1, hour: 0, in: calendar)
+
+        XCTAssertEqual(HealthKitSync.importWindow(now: now, calendar: calendar, repairingFrom: older).from,
+                       try date(2025, 6, 15, hour: 0, in: calendar))
+        XCTAssertEqual(HealthKitSync.importWindow(now: now, calendar: calendar, repairingFrom: recent).from,
+                       try date(2026, 9, 2, hour: 0, in: calendar))
+        XCTAssertEqual(HealthKitSync.earliestMetricDate(
+            ["2026-02-01", "not a date", "2025-03-04"].map { HealthMetricEntry(date: $0) }),
+                       DateFormatting.dateFromString("2025-03-04"))
+    }
+
+    @MainActor
+    func testHistoryRepairIsRecordedOnlyAfterASavedImportThatCoversIt() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let suite = "HealthKitRepair-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let local = dir.appendingPathComponent("local.json")
+        try Data("unreadable".utf8).write(to: local)
+        let refusing = DataStore(fixtureURLs: (local, nil))
+        let store = DataStore(fixtureURLs: (dir.appendingPathComponent("good.json"), nil))
+
+        var stored = HealthMetricEntry(date: "2025-03-04")
+        stored.steps = 100
+        var full = stored
+        full.steps = 9_000
+        let start = try XCTUnwrap(DateFormatting.dateFromString(stored.date))
+        let later = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: start))
+        _ = await store.ensureLoaded()
+        await store.upsertHealthMetrics([stored])
+
+        func run(_ metrics: [HealthMetricEntry], from: Date, into target: DataStore,
+                 daysLater: Double = 0) async -> Bool? {
+            await HealthKitSync.saveImport(metrics, avgSleep: nil, weeklyMinutes: 90,
+                                           windowStart: from, store: target, defaults: defaults,
+                                           now: t0.addingTimeInterval(daysLater * 86_400))
+        }
+        var result = await run([full], from: start, into: refusing)
+        XCTAssertNil(result)
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+
+        // Nothing fetched, only recent data fetched, then a window that misses a stored day.
+        let recent = HealthMetricEntry(date: DateFormatting.dateString(later))
+        _ = await run([], from: start, into: store)
+        _ = await run([recent], from: start, into: store)
+        _ = await run([recent], from: later, into: store)
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+
+        result = await run([full], from: start, into: store)
+        XCTAssertEqual(result, true)
+        XCTAssertEqual(defaults.object(forKey: HealthKitSync.historyRepairedFromKey) as? Date, start)
+        let repaired = await store.getData().healthMetrics.first { $0.date == stored.date }
+        XCTAssertEqual(repaired?.steps, 9_000)
+
+        // An import into an empty store must not settle history that arrives later.
+        defaults.removePersistentDomain(forName: suite)
+        let empty = DataStore(fixtureURLs: (dir.appendingPathComponent("empty.json"), nil))
+        _ = await empty.ensureLoaded()
+        _ = await run([recent], from: later, into: empty)
+        XCTAssertTrue(HealthKitSync.needsHistoryRepair(earliestStored: start, defaults: defaults))
+        XCTAssertFalse(HealthKitSync.needsHistoryRepair(earliestStored: later, defaults: defaults))
+
+        // Health never supplies the oldest day: give up only after the grace period.
+        defaults.removePersistentDomain(forName: suite)
+        _ = await run([recent], from: start, into: store)
+        _ = await run([recent], from: start, into: store, daysLater: 13)
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        _ = await run([recent], from: start, into: refusing, daysLater: 15)
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        _ = await run([recent], from: start, into: store, daysLater: 15)
+        XCTAssertEqual(defaults.object(forKey: HealthKitSync.historyRepairedFromKey) as? Date, start)
+
+        // A wait already under way doesn't cut short the one for older history.
+        defaults.removePersistentDomain(forName: suite)
+        _ = await run([recent], from: start, into: store)
+        let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -30, to: start))
+        await store.upsertHealthMetrics([HealthMetricEntry(date: DateFormatting.dateString(older), steps: 5)])
+        _ = await run([recent], from: older, into: store, daysLater: 20)
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+    }
+
+    private func losAngeles() throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        return calendar
+    }
+
+    private func date(_ year: Int, _ month: Int, _ day: Int, hour: Int, in calendar: Calendar) throws -> Date {
+        try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)))
+    }
 }
 #endif

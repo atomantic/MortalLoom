@@ -97,16 +97,24 @@ final class OverviewViewModel {
     )
     typealias ClinVarStatusLoader = @Sendable () async -> String?
     typealias GenomeScanLoader = @Sendable (GenomeScanSummary?, String?) async -> GenomeScanResult?
+    typealias StagnationAlertReconciler = @Sendable ([StagnationSignal], UInt64) async -> Void
 
     private let loadClinVarSyncedAt: ClinVarStatusLoader
     private let runGenomeScan: GenomeScanLoader
+    private let reconcileStagnationAlerts: StagnationAlertReconciler
 
     init(
         loadClinVarSyncedAt: @escaping ClinVarStatusLoader = OverviewViewModel.defaultLoadClinVarSyncedAt,
-        runGenomeScan: @escaping GenomeScanLoader = OverviewViewModel.defaultRunGenomeScan
+        runGenomeScan: @escaping GenomeScanLoader = OverviewViewModel.defaultRunGenomeScan,
+        reconcileStagnationAlerts: @escaping StagnationAlertReconciler = OverviewViewModel.defaultReconcileStagnationAlerts
     ) {
         self.loadClinVarSyncedAt = loadClinVarSyncedAt
         self.runGenomeScan = runGenomeScan
+        self.reconcileStagnationAlerts = reconcileStagnationAlerts
+    }
+
+    private static let defaultReconcileStagnationAlerts: StagnationAlertReconciler = { signals, generation in
+        await NotificationService.shared.reconcileStagnationAlerts(signals, generation: generation)
     }
 
     private static let defaultLoadClinVarSyncedAt: ClinVarStatusLoader = {
@@ -194,28 +202,23 @@ final class OverviewViewModel {
         todayStr = DateFormatting.todayString()
         weekAgoStr = DateFormatting.dateString(daysAgo: 7)
 
-        guard let birthDate = data.profile.birthDate else {
-            deathClock = nil
-            levDeathClock = nil
-            lev = nil
-            return
-        }
+        // Only the longevity clock needs a birth date; goals, habits, genome
+        // and notifications are refreshed either way.
+        let birthDate = data.profile.birthDate
         countdownMode = data.profile.countdownMode
         let sleepStages = SleepEngine.stageBreakdown(metrics: data.healthMetrics)
-        deathClock = DeathClockEngine.calculate(
-            birthDateStr: birthDate,
-            sex: data.profile.biologicalSex,
-            lifestyle: data.profile.lifestyle,
-            genome: data.genomeScanRecord,
-            sleepStages: sleepStages,
-            locationProfile: data.profile.locationProfile,
-            socioeconomic: data.profile.socioeconomic,
-            healthMetrics: data.healthMetrics
-        )
-        cachedSleepImpact = SleepEngine.enhancedLongevityImpact(
-            averageHours: data.profile.lifestyle.sleepHoursPerNight,
-            stageBreakdown: sleepStages
-        )
+        deathClock = birthDate.flatMap {
+            DeathClockEngine.calculate(
+                birthDateStr: $0,
+                sex: data.profile.biologicalSex,
+                lifestyle: data.profile.lifestyle,
+                genome: data.genomeScanRecord,
+                sleepStages: sleepStages,
+                locationProfile: data.profile.locationProfile,
+                socioeconomic: data.profile.socioeconomic,
+                healthMetrics: data.healthMetrics
+            )
+        }
         cachedAlcoholRisk = DeathClockEngine.alcoholRisk(drinks: data.alcoholDrinks, sex: data.profile.biologicalSex)
         if let record = data.genomeScanRecord {
             if let summary = cachedScanSummary, lastScannedAt == record.scannedAt {
@@ -264,16 +267,28 @@ final class OverviewViewModel {
         // user isn't nagged about stagnation that no longer exists.
         let signalsSnapshot = cachedStagnationSignals
         let generation = dataGeneration
+        let reconcile = reconcileStagnationAlerts
         Task { @MainActor in
-            await NotificationService.shared.reconcileStagnationAlerts(signalsSnapshot, generation: generation)
+            await reconcile(signalsSnapshot, generation)
         }
-        if let dc = deathClock {
+        if let birthDate, let dc = deathClock {
+            cachedSleepImpact = SleepEngine.enhancedLongevityImpact(
+                averageHours: data.profile.lifestyle.sleepHoursPerNight,
+                stageBreakdown: sleepStages
+            )
             levDeathClock = DeathClockEngine.calculateLEVResult(standardResult: dc, birthDateStr: birthDate, levTargetAge: data.profile.levTargetAge)
             lev = DeathClockEngine.calculateLEV(
                 birthDateStr: birthDate,
                 lifeExpectancy: dc.lifeExpectancy.total
             )
             recomputeChartData(dc)
+        } else {
+            levDeathClock = nil
+            lev = nil
+            cachedSleepImpact = 0
+            cachedHealthScore = 0
+            cachedNormalPoints = []
+            cachedLevPoints = []
         }
     }
 

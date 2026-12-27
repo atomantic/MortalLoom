@@ -1075,6 +1075,22 @@ final class GoalModelTests: XCTestCase {
         XCTAssertEqual(goal.progressPercent, 75)
     }
 
+    func testGoalDueTodayIsNotOverdueAnyTimeThatDay() throws {
+        let calendar = Calendar.current
+        let goal = Goal(title: "Due today", targetDate: "2026-06-15")
+        let startOfDay = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 0, minute: 0)))
+        let lateEvening = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 23, minute: 59)))
+        XCTAssertFalse(goal.isOverdue(now: startOfDay))
+        XCTAssertFalse(goal.isOverdue(now: lateEvening))
+    }
+
+    func testGoalDueYesterdayIsOverdue() throws {
+        let calendar = Calendar.current
+        let goal = Goal(title: "Due yesterday", targetDate: "2026-06-15")
+        let nextMorning = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 16, hour: 0, minute: 0)))
+        XCTAssertTrue(goal.isOverdue(now: nextMorning))
+    }
+
     func testGoalIsOverdue() {
         let pastDate = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -10, to: Date())!)
         let futureDate = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: 10, to: Date())!)
@@ -4174,6 +4190,7 @@ final class DeepLinkRouterTests: XCTestCase {
     func testSheetRoutesPostOpenRequests() {
         // Keep the four synthetic requests out of the host app's live sheets.
         let center = NotificationCenter()
+        defer { NavigationFocus.clear() }
         let goalId = UUID()
         let cases: [(DeepLinkRoute, Notification.Name, UUID?)] = [
             (.goalEdit(goalId), .openGoalEdit, goalId),
@@ -4191,6 +4208,55 @@ final class DeepLinkRouterTests: XCTestCase {
             route.applySideEffects(center: center)
             wait(for: [expectation], timeout: 1.0)
         }
+    }
+
+    /// Sheet routes must also queue their target, so a destination view that
+    /// mounts after the post can still open the sheet — exactly once.
+    @MainActor
+    func testSheetRoutesQueueTargetConsumedOnce() {
+        defer { NavigationFocus.clear() }
+        let goalId = UUID()
+        let cases: [(DeepLinkRoute, NavigationFocus.PendingTarget, () -> Bool)] = [
+            (.goalEdit(goalId), .goalEdit(goalId), { NavigationFocus.consumeGoalEdit(matching: goalId) }),
+            (.goalReflect(goalId), .goalReflect(goalId), { NavigationFocus.consumeGoalReflect(matching: goalId) }),
+            (.weeklyReview, .weeklyReview, { NavigationFocus.consumeWeeklyReview() }),
+            (.monthlyRethink, .monthlyRethink, { NavigationFocus.consumeMonthlyRethink() }),
+        ]
+        for (route, target, consume) in cases {
+            route.applySideEffects(center: NotificationCenter())
+            XCTAssertEqual(NavigationFocus.pendingTarget, target)
+            XCTAssertEqual(target.targetPage, route.targetPage)
+            XCTAssertTrue(consume(), "\(target) should be consumable")
+            XCTAssertFalse(consume(), "\(target) must not open twice")
+        }
+    }
+
+    @MainActor
+    func testQueuedSheetTargetIsSuperseded() {
+        defer { NavigationFocus.clear() }
+        let goalId = UUID()
+        for target: NavigationFocus.PendingTarget in [
+            .goalEdit(goalId), .goalReflect(goalId), .weeklyReview, .monthlyRethink,
+        ] {
+            NavigationFocus.queue(target)
+            NavigationFocus.clearIfSuperseded(navigatingTo: target.targetPage)
+            XCTAssertEqual(NavigationFocus.pendingTarget, target)
+            NavigationFocus.clearIfSuperseded(navigatingTo: .settings)
+            XCTAssertNil(NavigationFocus.pendingTarget)
+        }
+
+        // A page-only link drops a sheet queued for that same page.
+        NavigationFocus.queue(.goalReflect(goalId))
+        DeepLinkRoute.page(.goals).applySideEffects(center: NotificationCenter())
+        XCTAssertNil(NavigationFocus.pendingTarget)
+
+        // A newer link replaces an unconsumed one; a mismatched id is left queued.
+        NavigationFocus.queue(.weeklyReview)
+        NavigationFocus.queue(.goalReflect(goalId))
+        XCTAssertFalse(NavigationFocus.consumeWeeklyReview())
+        XCTAssertFalse(NavigationFocus.consumeGoalEdit(matching: goalId))
+        XCTAssertFalse(NavigationFocus.consumeGoalReflect(matching: UUID()))
+        XCTAssertEqual(NavigationFocus.pendingTarget, .goalReflect(goalId))
     }
 }
 

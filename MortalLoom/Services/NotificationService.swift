@@ -30,6 +30,9 @@ final class NotificationService {
     /// repeatedly with the same input (Overview's recalculate fires every
     /// data-sync, even when nothing goal-related changed).
     private var lastReconciledSet: Set<String> = []
+    /// Stagnation signals that arrived while delivery wasn't allowed, replayed
+    /// by `scheduleReflectionPlan` once it is.
+    private var undeliveredSignals: [StagnationSignal]?
     /// Incremented whenever stagnation alerts are cleared (reset / account
     /// switch) so any queued or in-flight `reconcileStagnationAlerts` call
     /// aborts instead of re-adding prior-account alerts.
@@ -104,6 +107,7 @@ final class NotificationService {
         do {
             let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
             notificationLogger.info("🔔 auth granted: \(granted, privacy: .public)")
+            NotificationCenter.default.post(name: .notificationAuthorizationDidChange, object: nil)
             return granted
         } catch {
             notificationLogger.error("🔔 auth error: \(error.localizedDescription, privacy: .private)")
@@ -111,10 +115,20 @@ final class NotificationService {
         }
     }
 
+    /// The system's current permission state. Never prompts.
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
     /// True if the user currently has authorization (checked via the system).
     func isAuthorized() async -> Bool {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        NotificationPermissionNotice.allowsDelivery(await authorizationStatus())
+    }
+
+    /// Weekly review is default-on (matches the Settings @AppStorage default),
+    /// so an unset key reads as true — `bool(forKey:)` would return false.
+    var isWeeklyReviewEnabled: Bool {
+        UserDefaults.standard.object(forKey: Self.weeklyReviewEnabledKey) as? Bool ?? true
     }
 
     // MARK: Reflection plan (daily / weekly / monthly)
@@ -145,6 +159,13 @@ final class NotificationService {
         async let weekly: Void = scheduleWeeklyReviewReminder()
         async let monthly: Void = scheduleMonthlyRethinkReminder()
         _ = await (daily, weekly, monthly)
+
+        // Read inside the serialized work, so a newer reconciliation queued
+        // ahead of this one isn't overwritten by older signals.
+        await enqueueStagnationWork { [self] in
+            guard let undeliveredSignals else { return }
+            await applyStagnationSignals(undeliveredSignals, generation: reconciliationGeneration)
+        }
     }
 
     /// Daily nudge — fires every day at the configured hour (default 9am).
@@ -170,12 +191,7 @@ final class NotificationService {
         let weekday = defaults.object(forKey: Self.weeklyReviewWeekdayKey) as? Int ?? 1
         let hour = defaults.object(forKey: Self.weeklyReviewHourKey) as? Int ?? 18
         await scheduleCalendarReminder(
-            // Default-on (matches the Settings @AppStorage default) — read via
-            // `object … ?? true` rather than `bool(forKey:)` so a user who
-            // never persisted the key (e.g. skipped onboarding on a device that
-            // already had iCloud data) still gets the reminder scheduled at
-            // launch, instead of the silent false that `bool(forKey:)` returns.
-            enabled: defaults.object(forKey: Self.weeklyReviewEnabledKey) as? Bool ?? true,
+            enabled: isWeeklyReviewEnabled,
             identifier: Self.weeklyReviewIdentifier,
             title: "Weekly Review",
             body: "5 minutes to reset alignment and plan the week.",
@@ -277,49 +293,65 @@ final class NotificationService {
         let generation = expectedGeneration ?? reconciliationGeneration
         guard generation == reconciliationGeneration else { return }
         await enqueueStagnationWork { [self] in
+            await applyStagnationSignals(signals, generation: generation)
+        }
+    }
+
+    /// Body of `reconcileStagnationAlerts`. Call only from `enqueueStagnationWork`.
+    private func applyStagnationSignals(_ signals: [StagnationSignal], generation: UInt64) async {
+        guard generation == reconciliationGeneration else { return }
+        let enabled = UserDefaults.standard.bool(forKey: Self.stagnationAlertsEnabledKey)
+        let center = UNUserNotificationCenter.current()
+
+        let activeSignals = signals.filter { $0.goalId != nil }
+        let activeIds = Set(activeSignals.map { Self.identifier(for: $0) })
+
+        // Short-circuit when the caller keeps passing the same signal set
+        // (e.g. Overview.recalculate firing on non-goal data-sync events).
+        // Still honour the enabled toggle — if the user just flipped it,
+        // we want to reconcile even with an unchanged set.
+        if enabled && undeliveredSignals == nil && activeIds == lastReconciledSet { return }
+
+        // Pull the current pending set so we know what to prune.
+        let existing = await center.pendingNotificationRequests()
+        guard generation == reconciliationGeneration else { return }
+        let existingStagnationIds = existing
+            .map(\.identifier)
+            .filter { $0.hasPrefix(Self.stagnationPrefix) }
+
+        guard enabled else {
+            center.removePendingNotificationRequests(withIdentifiers: existingStagnationIds)
+            lastReconciledSet = []
+            undeliveredSignals = nil
+            return
+        }
+
+        // Cancel stagnation notifications whose signals no longer fire.
+        let stale = existingStagnationIds.filter { !activeIds.contains($0) }
+        if !stale.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+        }
+
+        // Don't record the set as reconciled if nothing can be delivered.
+        let authorized = await isAuthorized()
+        guard generation == reconciliationGeneration else { return }
+        guard authorized else {
+            lastReconciledSet = []
+            undeliveredSignals = signals
+            return
+        }
+        undeliveredSignals = nil
+
+        // Schedule any new ones that don't already have a pending request.
+        let existingSet = Set(existingStagnationIds)
+        for signal in activeSignals {
             guard generation == reconciliationGeneration else { return }
-            let enabled = UserDefaults.standard.bool(forKey: Self.stagnationAlertsEnabledKey)
-            let center = UNUserNotificationCenter.current()
-
-            let activeSignals = signals.filter { $0.goalId != nil }
-            let activeIds = Set(activeSignals.map { Self.identifier(for: $0) })
-
-            // Short-circuit when the caller keeps passing the same signal set
-            // (e.g. Overview.recalculate firing on non-goal data-sync events).
-            // Still honour the enabled toggle — if the user just flipped it,
-            // we want to reconcile even with an unchanged set.
-            if enabled && activeIds == lastReconciledSet { return }
-
-            // Pull the current pending set so we know what to prune.
-            let existing = await center.pendingNotificationRequests()
-            guard generation == reconciliationGeneration else { return }
-            let existingStagnationIds = existing
-                .map(\.identifier)
-                .filter { $0.hasPrefix(Self.stagnationPrefix) }
-
-            guard enabled else {
-                center.removePendingNotificationRequests(withIdentifiers: existingStagnationIds)
-                lastReconciledSet = []
-                return
-            }
-
-            // Cancel stagnation notifications whose signals no longer fire.
-            let stale = existingStagnationIds.filter { !activeIds.contains($0) }
-            if !stale.isEmpty {
-                center.removePendingNotificationRequests(withIdentifiers: stale)
-            }
-
-            // Schedule any new ones that don't already have a pending request.
-            let existingSet = Set(existingStagnationIds)
-            for signal in activeSignals {
-                guard generation == reconciliationGeneration else { return }
-                let id = Self.identifier(for: signal)
-                guard !existingSet.contains(id) else { continue }
-                await scheduleStagnationAlert(signal, id: id, generation: generation)
-            }
-            if generation == reconciliationGeneration {
-                lastReconciledSet = activeIds
-            }
+            let id = Self.identifier(for: signal)
+            guard !existingSet.contains(id) else { continue }
+            await scheduleStagnationAlert(signal, id: id, generation: generation)
+        }
+        if generation == reconciliationGeneration {
+            lastReconciledSet = activeIds
         }
     }
 
@@ -372,8 +404,10 @@ final class NotificationService {
     func clearGoalAndDeliveredNotifications() async {
         reconciliationGeneration &+= 1
         lastReconciledSet = []
+        undeliveredSignals = nil
         await enqueueStagnationWork { [self] in
             lastReconciledSet = []
+            undeliveredSignals = nil
             let center = UNUserNotificationCenter.current()
             let existing = await center.pendingNotificationRequests()
             let stagnationIds = existing
@@ -411,6 +445,30 @@ final class NotificationService {
             .filter { $0.isLetter || $0 == "-" }
         return "\(stagnationPrefix)\(goalSegment).\(titleKey)"
     }
+}
+
+// MARK: - Permission notice
+
+/// What Settings offers when a reminder is on but can't be delivered.
+enum NotificationPermissionNotice: Equatable {
+    /// Permission was never requested, so the system prompt is still available.
+    case request
+    /// Permission was refused; only system settings can change it.
+    case openSettings
+
+    static func allowsDelivery(_ status: UNAuthorizationStatus) -> Bool {
+        status == .authorized || status == .provisional
+    }
+
+    static func resolve(anyReminderOn: Bool, status: UNAuthorizationStatus) -> Self? {
+        guard anyReminderOn, !allowsDelivery(status) else { return nil }
+        return status == .notDetermined ? .request : .openSettings
+    }
+}
+
+extension Notification.Name {
+    /// Posted after a permission request returns, so visible UI can re-read it.
+    static let notificationAuthorizationDidChange = Notification.Name("notificationAuthorizationDidChange")
 }
 
 // MARK: - ReflectionPlan

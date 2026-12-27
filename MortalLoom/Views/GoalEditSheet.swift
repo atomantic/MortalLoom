@@ -662,7 +662,8 @@ struct GoalEditSheet: View {
             result.milestones = milestones
             result.horizon = horizon
 
-            if !milestones.isEmpty, let lastCheckIn = result.checkIns.last {
+            if !milestones.isEmpty, let lastCheckIn = result.checkIns.last,
+               GoalEngine.milestoneProgressChanged(from: goal?.milestones ?? [], to: milestones) {
                 let milestonePct = Double(milestones.filter(\.completed).count) / Double(milestones.count) * 100
                 if milestonePct != lastCheckIn.progressPct {
                     result.checkIns.append(GoalCheckIn(progressPct: milestonePct, note: "Updated milestones"))

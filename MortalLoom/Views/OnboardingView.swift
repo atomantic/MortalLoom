@@ -1229,11 +1229,14 @@ struct OnboardingView: View {
             case .saved:
                 break
             }
-            // Respect an explicit opt-out when the wizard is run again.
-            if UserDefaults.standard.object(forKey: NotificationService.weeklyReviewEnabledKey) == nil {
-                UserDefaults.standard.set(true, forKey: NotificationService.weeklyReviewEnabledKey)
-            }
             UserDefaults.standard.set(true, forKey: AppConstants.hasCompletedOnboardingKey)
+            // Asks for notification permission and schedules the reminder,
+            // unless the user opted out before running the wizard again.
+            // Not awaited: the macOS prompt is a banner that can sit unanswered,
+            // and the wizard shouldn't stay open waiting for it.
+            if NotificationService.shared.isWeeklyReviewEnabled {
+                Task { await NotificationService.shared.setWeeklyReviewEnabled(true) }
+            }
             NotificationCenter.default.post(name: .profileDidChange, object: nil)
             isPresented = false
         }

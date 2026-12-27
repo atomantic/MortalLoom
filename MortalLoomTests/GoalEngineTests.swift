@@ -309,4 +309,40 @@ final class GoalEngineViewModelTests: XCTestCase {
         let score = GoalEngine.alignmentScore(for: root, in: goals, habits: [archived])
         XCTAssertEqual(try XCTUnwrap(score), 80, accuracy: 0.0001)
     }
+
+    // MARK: - milestoneProgressChanged
+
+    private let milestones = [
+        GoalMilestone(title: "5k", completed: true, completedDate: "2026-01-01"),
+        GoalMilestone(title: "10k"),
+    ]
+
+    func testMilestoneProgressUnchangedWhenNothingEdited() {
+        XCTAssertFalse(GoalEngine.milestoneProgressChanged(from: milestones, to: milestones))
+        XCTAssertFalse(GoalEngine.milestoneProgressChanged(from: [], to: []))
+    }
+
+    func testMilestoneProgressUnchangedByRenameOrReorder() {
+        var edited = Array(milestones.reversed())
+        edited[0].title = "Ten kilometres"
+        XCTAssertFalse(GoalEngine.milestoneProgressChanged(from: milestones, to: edited))
+    }
+
+    func testMilestoneProgressChangedByCompleting() {
+        var edited = milestones
+        edited[1].completed = true
+        XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: edited))
+    }
+
+    func testMilestoneProgressChangedByReopening() {
+        var edited = milestones
+        edited[0].completed = false
+        XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: edited))
+    }
+
+    func testMilestoneProgressChangedByAddingOrRemoving() {
+        let added = milestones + [GoalMilestone(title: "Half")]
+        XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: added))
+        XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: [milestones[0]]))
+    }
 }
