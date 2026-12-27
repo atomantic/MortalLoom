@@ -456,9 +456,7 @@ struct ContentView: View {
 
     private func localCopyNotice(_ reason: DataStore.CloudWait) -> some View {
         VStack(spacing: 6) {
-            Text(reason == .missingFile
-                 ? "Checking iCloud copies automatically. Edits are saved on this device."
-                 : "Using saved data. Edits stay on this device until iCloud syncs.")
+            Text(localCopyExplanation(reason))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 16) {
@@ -468,6 +466,10 @@ struct ContentView: View {
                         Button("Review iCloud Copies…") { showSyncRecoveryCopies = true }
                         Button("Create from This Device…") { showRecreateConfirmation = true }
                     }
+                } else if reason == .conflict {
+                    Button("Review Versions…") {
+                        Task { if await DataStore.shared.reviewConflict() { await showSyncRecovery() } }
+                    }
                 }
             }
             .buttonStyle(.bordered)
@@ -476,6 +478,14 @@ struct ContentView: View {
         .padding(8)
         .frame(maxWidth: .infinity)
         .background(.regularMaterial)
+    }
+
+    private func localCopyExplanation(_ reason: DataStore.CloudWait) -> String {
+        switch reason {
+        case .updating: "Using saved data. Edits stay on this device until iCloud syncs."
+        case .missingFile: "Checking iCloud copies automatically. Edits are saved on this device."
+        case .conflict: "Open MortalLoom on your other device to combine its changes. Edits are saved on this device until then."
+        }
     }
 
     private var recoveryExplanation: String {

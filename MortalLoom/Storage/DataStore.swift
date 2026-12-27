@@ -203,7 +203,7 @@ actor DataStore {
     private var recoveryReason: RecoveryReason = .unreadable
     private var lastPublishedCloudBytes: Data?
     enum CloudWait: Sendable {
-        case updating, missingFile
+        case updating, missingFile, conflict
     }
     // A verified local session can be loaded while we still await iCloud.
     private var cloudWait: CloudWait? {
@@ -887,7 +887,10 @@ actor DataStore {
         case .conflicted:
             switch settleConflict(at: cloudURL) {
             case .settled: rememberNumberedCopies(beside: cloudURL, history: history)
-            case .waiting: openWhileWaiting(.updating, local: local, history: history)
+            case .waiting:
+                openWhileWaiting(.conflict, local: local, history: history)
+                // With no trusted copy to work from, let the user choose.
+                if !loaded { blockWritesForRecovery(.conflictingVersions) }
             case .blocked: break
             }
         case .unavailable:
@@ -1014,7 +1017,7 @@ actor DataStore {
             switch settleConflict(at: cloudURL) {
             case .settled: return true
             case .waiting:
-                enterCloudWait(.updating)
+                enterCloudWait(.conflict)
                 return !wasLoaded || previousWait != cloudWait
             case .blocked: return false
             }
@@ -1395,7 +1398,7 @@ actor DataStore {
                                 try history.preserveCandidate(encoded, as: "ConflictingEdit")
                                 throw SharedStoreDocument.Conflict()
                             }
-                            enterCloudWait(.updating)
+                            enterCloudWait(.conflict)
                             if replacementBackupReason == nil {
                                 savedLocally = queueWhileWaiting(encoded, history: history)
                             } else {
@@ -2661,28 +2664,41 @@ actor DataStore {
 
     func canRecoverLastKnownGood() -> Bool { recoveryBytes() != nil }
 
-    private var reviewedCloudRecoveryBytes: Data?
+    private struct CloudReview: Equatable {
+        let current: Data
+        let conflicts: Set<Data>
+    }
+    private var reviewedCloud: CloudReview?
+
+    /// The device that made the other edit may never come back. Let the user
+    /// stop waiting and choose a version. Queued edits stay on this device.
+    func reviewConflict() -> Bool {
+        guard loaded, !needsRecovery, cloudWait == .conflict else { return false }
+        blockWritesForRecovery(.conflictingVersions)
+        return true
+    }
 
     /// Confirm what can be selected before presenting an explicit recovery
-    /// choice, then pin that exact revision until the user decides.
+    /// choice, then pin those exact versions until the user decides.
     func canAcceptCurrentCloudForRecovery() -> Bool {
-        reviewedCloudRecoveryBytes = nil
+        reviewedCloud = nil
         guard needsRecovery,
               [.unexpectedReduction, .divergentEdits, .conflictingVersions].contains(recoveryReason),
-              let cloudURL = iCloudURL, let bytes = cloudBytesForReview(at: cloudURL) else { return false }
-        reviewedCloudRecoveryBytes = bytes
+              let cloudURL = iCloudURL, let review = cloudForReview(at: cloudURL) else { return false }
+        reviewedCloud = review
         return true
     }
 
     /// iCloud keeps one version of a conflict as the current file.
-    private func cloudBytesForReview(at url: URL) -> Data? {
+    private func cloudForReview(at url: URL) -> CloudReview? {
         switch readStoreFile(url, cloud: true) {
-        case .readable(_, let bytes): return bytes
+        case .readable(_, let bytes): return CloudReview(current: bytes, conflicts: [])
         case .conflicted:
-            guard conflictVersions(at: url).allSatisfy(\.hasLocalContents),
-                  let bytes = try? Data(contentsOf: url),
+            let versions = conflictVersions(at: url)
+            let conflicts = versions.compactMap { $0.hasLocalContents ? try? Data(contentsOf: $0.url) : nil }
+            guard conflicts.count == versions.count, let bytes = try? Data(contentsOf: url),
                   (try? JSONDecoder().decode(AppData.self, from: bytes)) != nil else { return nil }
-            return bytes
+            return CloudReview(current: bytes, conflicts: Set(conflicts))
         case .missing, .waiting, .unavailable: return nil
         }
     }
@@ -2691,11 +2707,12 @@ actor DataStore {
     /// conflict versions, then switch this device to the reviewed cloud
     /// snapshot without writing it.
     func acceptCurrentCloudForRecovery() -> Bool {
-        guard needsRecovery, let expected = reviewedCloudRecoveryBytes, let cloudURL = iCloudURL else { return false }
+        guard needsRecovery, let reviewed = reviewedCloud, let cloudURL = iCloudURL else { return false }
+        let expected = reviewed.current
         var accepted = false
         var error: NSError?
         NSFileCoordinator().coordinate(writingItemAt: cloudURL, options: [], error: &error) { url in
-            guard cloudBytesForReview(at: url) == expected else { return }
+            guard cloudForReview(at: url) == reviewed else { return }
             do {
                 guard let history = try syncHistory(), try history.matchesLocalOwner() else { return }
                 let versions = conflictVersions(at: url)
@@ -2717,7 +2734,7 @@ actor DataStore {
         cloudWait = nil
         needsRecovery = false
         loaded = true
-        reviewedCloudRecoveryBytes = nil
+        reviewedCloud = nil
         publishWidgetSnapshot()
         return true
     }

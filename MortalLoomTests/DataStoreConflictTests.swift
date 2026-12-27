@@ -134,7 +134,7 @@ final class DataStoreConflictTests: XCTestCase {
                                        others: [ourVersionIsCurrent ? theirs : ours])
             let startedWaiting = await online.store.reloadIfNeeded()
             XCTAssertTrue(startedWaiting)
-            guard case .usingLocal(.updating) = await online.store.ensureLoaded() else { return XCTFail("Expected to wait") }
+            guard case .usingLocal(.conflict) = await online.store.ensureLoaded() else { return XCTFail("Expected to wait") }
             XCTAssertEqual(try online.unresolved().count, 1)
             try online.deliver(theirs)
             _ = await online.store.reloadIfNeeded()
@@ -356,7 +356,7 @@ final class DataStoreConflictTests: XCTestCase {
         _ = await offline.store.reloadIfNeeded()
         XCTAssertEqual(try offline.cloudBytes(), theirs)
         XCTAssertEqual(try offline.unresolved().count, 1)
-        guard case .usingLocal(.updating) = await offline.store.ensureLoaded() else { return XCTFail("Expected to wait") }
+        guard case .usingLocal(.conflict) = await offline.store.ensureLoaded() else { return XCTFail("Expected to wait") }
 
         // The merged copy is durable here. Pretend the app stopped right after
         // it also reached iCloud, before the conflict was marked resolved.
@@ -401,7 +401,7 @@ final class DataStoreConflictTests: XCTestCase {
         await assertRecovery(fresh.store)
     }
 
-    func testUnchangedAndRevertedEditsDoNotCreateRevisions() async throws {
+    func testUnchangedSavesDoNotCreateRevisions() async throws {
         let (offline, _) = try await makeDevices()
         let goal = Goal(title: "Temporary")
         await offline.store.addGoal(goal)
@@ -412,5 +412,78 @@ final class DataStoreConflictTests: XCTestCase {
         let lineage = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])["_mortalLoomSync"]
         XCTAssertEqual((lineage as? [String: Any])?["kind"] as? String, "edit")
         XCTAssertFalse(SharedStoreDocument.isExplicitReplacement(bytes, of: bytes))
+    }
+
+    func testUndoingAQueuedEditLeavesTheCloudRevisionAlone() async throws {
+        let (offline, online) = try await makeDevices()
+        await offline.store.addGoal(Goal(title: "Offline"))
+        await online.store.addGoal(Goal(title: "Online"))
+        _ = await online.store.reloadIfNeeded()
+        let theirs = try online.cloudBytes()
+        try online.deliverConflict(current: theirs, others: [offline.cloudBytes()])
+        let goal = Goal(title: "Temporary")
+        await online.store.addGoal(goal)
+        XCTAssertNotEqual(try Data(contentsOf: online.local), theirs)
+        let undone = await online.store.removeGoal(id: goal.id)
+        XCTAssertTrue(undone)
+
+        try online.deliver(theirs)
+        _ = await online.store.reloadIfNeeded()
+        XCTAssertEqual(try online.cloudBytes(), theirs)
+        let status = await online.store.documentSyncStatus()
+        XCTAssertEqual(status, .verified(revision: String(SharedStoreDocument.signature(theirs).prefix(10))))
+    }
+
+    func testAVersionThatArrivesDuringReviewNeedsAnotherReview() async throws {
+        let (offline, online) = try await makeDevices()
+        await rename(shared, to: "Phone", in: offline.store)
+        await rename(shared, to: "Mac", in: online.store)
+        let theirs = try online.cloudBytes()
+        try offline.deliverConflict(current: theirs, others: [offline.cloudBytes()])
+        _ = await offline.store.reloadIfNeeded()
+        let offered = await offline.store.canAcceptCurrentCloudForRecovery()
+        XCTAssertTrue(offered)
+
+        await online.store.addGoal(Goal(title: "Late"))
+        try offline.deliverConflict(current: theirs, others: [online.cloudBytes()])
+        let stale = await offline.store.acceptCurrentCloudForRecovery()
+        XCTAssertFalse(stale)
+        XCTAssertEqual(try offline.unresolved().count, 2)
+        let offeredAgain = await offline.store.canAcceptCurrentCloudForRecovery()
+        XCTAssertTrue(offeredAgain)
+        let accepted = await offline.store.acceptCurrentCloudForRecovery()
+        XCTAssertTrue(accepted)
+        XCTAssertTrue(try offline.unresolved().isEmpty)
+    }
+
+    func testWaitingDeviceCanAlwaysReachReview() async throws {
+        let (offline, online) = try await makeDevices()
+        await offline.store.addGoal(Goal(title: "Offline"))
+        await online.store.addGoal(Goal(title: "Online"))
+        _ = await online.store.reloadIfNeeded()
+        let theirs = try online.cloudBytes()
+
+        // The other device never returns, so the user stops waiting.
+        try online.deliverConflict(current: theirs, others: [offline.cloudBytes()])
+        await online.store.addGoal(Goal(title: "Queued"))
+        let reviewing = await online.store.reviewConflict()
+        XCTAssertTrue(reviewing)
+        await assertRecovery(online.store)
+        let offered = await online.store.canAcceptCurrentCloudForRecovery()
+        XCTAssertTrue(offered)
+        let queued = try Data(contentsOf: online.local)
+        let accepted = await online.store.acceptCurrentCloudForRecovery()
+        XCTAssertTrue(accepted)
+        XCTAssertTrue(try online.unresolved().isEmpty)
+        XCTAssertEqual(online.archivedConflicts(), [try offline.cloudBytes()])
+        XCTAssertTrue(online.history.snapshotURLs().contains {
+            $0.lastPathComponent.hasPrefix("LocalBeforeCloudAcceptance-") && (try? Data(contentsOf: $0)) == queued
+        })
+
+        // PortOS and older versions can't combine anything. Don't wait for them.
+        let unmarked = try SharedStoreDocument.withoutReplacementMarker(offline.cloudBytes())
+        try online.deliverConflict(current: theirs, others: [unmarked])
+        _ = await online.store.reloadIfNeeded()
+        await assertRecovery(online.store)
     }
 }

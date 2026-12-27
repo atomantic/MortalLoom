@@ -172,7 +172,12 @@ enum SharedStoreDocument: Codable, Equatable {
         }
         // Both can be ours if the app stopped after publishing a merge. Lineage
         // then shows that the merge replaces the earlier edit.
-        guard let own = [current, conflict].first(where: { written.contains($0) && $0 != lastUploaded }) else { return .wait }
+        guard let own = [current, conflict].first(where: { written.contains($0) && $0 != lastUploaded }) else {
+            // Without a common revision no device can merge, for example when
+            // PortOS or an older app version wrote one side. Don't wait for it.
+            let histories = [current, conflict].map { Set(ancestors(of: $0) + [revisionID($0)]) }
+            return histories[0].isDisjoint(with: histories[1]) ? .review : .wait
+        }
         let other = own == current ? conflict : current
         guard let base = sharedBase(own, other, uploaded: lastUploaded) else { return .review }
         return .merge(base: base, own: own, other: other)
