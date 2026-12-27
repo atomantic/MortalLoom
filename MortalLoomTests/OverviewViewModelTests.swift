@@ -53,7 +53,7 @@ final class OverviewViewModelTests: XCTestCase {
             loadClinVarSyncedAt: { nil },
             runGenomeScan: { _, _ in (summary, [], nil) },
             reconcileStagnationAlerts: { _, _ in },
-            saveScanRecord: { record, _ in
+            saveScanRecord: { record, _, _ in
                 saved.withLock { $0.append(record) }
                 return true
             }

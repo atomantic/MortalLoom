@@ -1328,9 +1328,9 @@ extension GenomeEngine {
             category: .pharmacogenomics,
             description: "CYP2D6 metabolizes ~25% of all prescription drugs including codeine, tamoxifen, antidepressants, beta-blockers, and antipsychotics. Poor metabolizers cannot activate codeine to morphine and may not benefit from tamoxifen.",
             implications: [
-                .beneficial: "G/G (100CC) \u{2014} normal CYP2D6 activity. Standard drug metabolism for CYP2D6 substrates.",
-                .typical: "A/G (100CT) \u{2014} intermediate metabolizer. May need dose adjustments for some CYP2D6 substrates.",
-                .concern: "A/A (100TT) \u{2014} reduced CYP2D6 activity. Codeine may be ineffective. Tamoxifen activation impaired. Pharmacogenomic testing recommended before CYP2D6-dependent drugs."
+                .beneficial: "G/G (100CC) \u{2014} no C100T variant. Other CYP2D6 variants and copy number also affect metabolism, so this does not show your metabolizer status.",
+                .typical: "A/G (100CT) \u{2014} one copy of the reduced-function C100T variant. Your metabolizer status depends on your other CYP2D6 copy, which needs clinical pharmacogenomic testing.",
+                .concern: "A/A (100TT) \u{2014} two copies of the reduced-function C100T variant. Codeine and tamoxifen may work less well. Ask your doctor about clinical pharmacogenomic testing before CYP2D6-dependent drugs."
             ],
             rules: [
                 MarkerRule(genotypes: ["G/G"], status: .beneficial),

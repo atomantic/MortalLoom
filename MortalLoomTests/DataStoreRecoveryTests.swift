@@ -1128,27 +1128,37 @@ final class DataStoreRecoveryTests: XCTestCase {
         }
     }
 
-    func testMergeKeepsTheNewerOfTwoRecountedScans() throws {
-        func data(revision: Int?, at time: TimeInterval) -> AppData {
+    func testMergeKeepsTheLaterOfTwoScansWithoutAConflict() throws {
+        func data(at time: TimeInterval) -> AppData {
             var data = AppData.empty
             data.genomeScanRecord = GenomeScanRecord(scannedAt: Date(timeIntervalSince1970: time),
-                                                     apoeHaplotype: nil, apoeStatus: nil,
-                                                     categoryRisks: [:], rulesRevision: revision)
+                                                     apoeHaplotype: nil, apoeStatus: nil, categoryRisks: [:])
             return data
         }
-        let base = data(revision: nil, at: 0)
-        let recounted = data(revision: 1, at: 10)
-        let oldAppRescan = data(revision: nil, at: 20)
-        let laterRecount = data(revision: 1, at: 30)
-        for (winner, loser) in [(recounted, oldAppRescan), (laterRecount, recounted)] {
-            for (local, cloud) in [(winner, loser), (loser, winner)] {
-                let bytes = try SharedStoreDocument.merge(base: SharedStoreDocument.encoded(base),
-                                                          local: SharedStoreDocument.encoded(local),
-                                                          cloud: SharedStoreDocument.encoded(cloud))
-                let merged = try JSONDecoder().decode(AppData.self, from: bytes)
-                XCTAssertEqual(merged.genomeScanRecord?.scannedAt, winner.genomeScanRecord?.scannedAt)
-            }
+        let base = data(at: 0), earlier = data(at: 10), later = data(at: 20)
+        for (local, cloud) in [(earlier, later), (later, earlier)] {
+            let bytes = try SharedStoreDocument.merge(base: SharedStoreDocument.encoded(base),
+                                                      local: SharedStoreDocument.encoded(local),
+                                                      cloud: SharedStoreDocument.encoded(cloud))
+            let merged = try JSONDecoder().decode(AppData.self, from: bytes)
+            XCTAssertEqual(merged.genomeScanRecord?.scannedAt, later.genomeScanRecord?.scannedAt)
         }
+    }
+
+    func testRecountDoesNotReplaceAScanSavedSinceItStarted() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        func record(at time: TimeInterval) -> GenomeScanRecord {
+            GenomeScanRecord(scannedAt: Date(timeIntervalSince1970: time),
+                             apoeHaplotype: nil, apoeStatus: nil, categoryRisks: [:])
+        }
+        let marker = await f.store.getData().genomeDataRemovedAt
+        _ = await f.store.saveGenomeScanRecord(record(at: 20), removalMarker: marker)
+        let saved = await f.store.saveGenomeScanRecord(record(at: 30), removalMarker: marker,
+                                                       replacing: record(at: 10))
+        XCTAssertFalse(saved)
+        let current = await f.store.getData().genomeScanRecord
+        XCTAssertEqual(current?.scannedAt, record(at: 20).scannedAt)
     }
 
     func testImportingAnOlderExportKeepsTheDeletion() async throws {

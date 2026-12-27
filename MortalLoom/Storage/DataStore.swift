@@ -1603,9 +1603,12 @@ actor DataStore {
     /// genome was read. A scan outliving a deletion is refused: task
     /// cancellation alone cannot stop a save that is already queued.
     @discardableResult
-    func saveGenomeScanRecord(_ record: GenomeScanRecord, removalMarker: Int?) -> Bool {
+    func saveGenomeScanRecord(_ record: GenomeScanRecord, removalMarker: Int?,
+                              replacing expected: GenomeScanRecord? = nil) -> Bool {
         var d = load()
         guard d.genomeDataRemovedAt == removalMarker else { return false }
+        // A recount must not overwrite a scan saved since it started.
+        if let expected, d.genomeScanRecord?.scannedAt != expected.scannedAt { return false }
         d.genomeScanRecord = record
         return save(d)
     }

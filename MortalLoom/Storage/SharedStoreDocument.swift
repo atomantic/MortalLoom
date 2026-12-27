@@ -370,12 +370,11 @@ enum SharedStoreDocument: Codable, Equatable {
             }
         }
         // The scan record is recounted from the genome file, so two devices
-        // redoing it is not a conflict: keep the newer rules, then the later scan.
+        // redoing it is not a conflict: keep the later scan. If that one used
+        // older marker rules, its revision gets it recounted.
         if path == ["genomeScanRecord"], let left = local?.fields, let right = remote?.fields {
-            func age(_ record: [String: Self]) -> (Decimal, Decimal) {
-                (record["rulesRevision"]?.number ?? 0, record["scannedAt"]?.number ?? 0)
-            }
-            return age(left) > age(right) ? local : remote
+            let localIsLater = (left["scannedAt"]?.number ?? 0) > (right["scannedAt"]?.number ?? 0)
+            return localIsLater ? local : remote
         }
         if let left = local?.fields, let right = remote?.fields, base == nil || base?.fields != nil {
             let previous = base?.fields ?? [:]

@@ -98,7 +98,7 @@ final class OverviewViewModel {
     typealias ClinVarStatusLoader = @Sendable () async -> String?
     typealias GenomeScanLoader = @Sendable (GenomeScanSummary?, String?) async -> GenomeScanResult?
     typealias StagnationAlertReconciler = @Sendable ([StagnationSignal], UInt64) async -> Void
-    typealias ScanRecordSaver = @Sendable (GenomeScanRecord, Int?) async -> Bool
+    typealias ScanRecordSaver = @Sendable (GenomeScanRecord, Int?, GenomeScanRecord) async -> Bool
 
     private let loadClinVarSyncedAt: ClinVarStatusLoader
     private let runGenomeScan: GenomeScanLoader
@@ -109,7 +109,7 @@ final class OverviewViewModel {
         loadClinVarSyncedAt: @escaping ClinVarStatusLoader = OverviewViewModel.defaultLoadClinVarSyncedAt,
         runGenomeScan: @escaping GenomeScanLoader = OverviewViewModel.defaultRunGenomeScan,
         reconcileStagnationAlerts: @escaping StagnationAlertReconciler = OverviewViewModel.defaultReconcileStagnationAlerts,
-        saveScanRecord: @escaping ScanRecordSaver = { await DataStore.shared.saveGenomeScanRecord($0, removalMarker: $1) }
+        saveScanRecord: @escaping ScanRecordSaver = { await DataStore.shared.saveGenomeScanRecord($0, removalMarker: $1, replacing: $2) }
     ) {
         self.loadClinVarSyncedAt = loadClinVarSyncedAt
         self.runGenomeScan = runGenomeScan
@@ -463,7 +463,7 @@ final class OverviewViewModel {
                 scannedAt: record.scannedAt,
                 clinvarSyncedAt: result.clinvarSyncedAt
             )
-            if record.rulesRevision != GenomeScanRecord.currentRulesRevision {
+            if (record.rulesRevision ?? 0) < GenomeScanRecord.currentRulesRevision {
                 await self.replaceOutdatedScanRecord(record, with: result.summary, removalMarker: removalMarker)
             }
         }
@@ -478,7 +478,7 @@ final class OverviewViewModel {
         removalMarker: Int?
     ) async {
         let fresh = GenomeScanRecord.from(summary)
-        guard await saveScanRecord(fresh, removalMarker),
+        guard await saveScanRecord(fresh, removalMarker, outdated),
               data.genomeScanRecord?.scannedAt == outdated.scannedAt else { return }
         data.genomeScanRecord = fresh
         lastScannedAt = fresh.scannedAt
