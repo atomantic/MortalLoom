@@ -77,9 +77,11 @@ struct WeeklyReviewSheet: View {
             .navigationTitle("Weekly Review")
             .inlineNavigationTitle()
             .macSheetFrame()
+            .interactiveDismissDisabled(isSaving)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Skip") { dismiss() }
+                        .disabled(isSaving)
                 }
             }
             .onAppear {

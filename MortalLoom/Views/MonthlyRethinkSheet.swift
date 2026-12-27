@@ -79,9 +79,11 @@ struct MonthlyRethinkSheet: View {
             .navigationTitle("Monthly Rethink")
             .inlineNavigationTitle()
             .macSheetFrame()
+            .interactiveDismissDisabled(isSaving)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Skip") { dismiss() }
+                        .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Finish") { finish() }
