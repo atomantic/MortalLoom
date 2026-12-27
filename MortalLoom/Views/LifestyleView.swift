@@ -899,7 +899,7 @@ struct LifestyleView: View {
     }
 
     private static func displayBMI(_ profile: HealthProfile) -> String {
-        profile.lifestyle.bmi.map { DecimalInput.format(($0 * 10).rounded() / 10) } ?? ""
+        profile.lifestyle.bmi.map { String(format: "%.1f", locale: .current, $0) } ?? ""
     }
 
     private var hasDraft: Bool {

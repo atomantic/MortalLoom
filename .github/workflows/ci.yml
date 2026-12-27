@@ -44,6 +44,7 @@ jobs:
           key: derived-data-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('project.yml', '**/Package.resolved') }}
 
       - name: Run iOS unit tests
+        id: unit-tests
         run: |
           udid="$(xcrun simctl list devices available -j | jq -er '
             [.devices | to_entries[] |
@@ -61,12 +62,12 @@ jobs:
             CODE_SIGNING_ALLOWED=NO -quiet
 
       - name: Print failing test details
-        if: failure()
+        if: failure() && steps.unit-tests.outcome == 'failure'
         run: |
           bundle="$RUNNER_TEMP/tests.xcresult"
-          # The bundle is absent when the build failed before tests started; nothing to print then.
+          # The bundle can be absent, for example after a build failure; nothing to print then.
           if [ ! -d "$bundle" ]; then
-            echo "No test result bundle was produced; the failure happened before tests ran."
+            echo "No test result bundle was produced."
             exit 0
           fi
           xcrun xcresulttool get test-results summary --path "$bundle" --compact \

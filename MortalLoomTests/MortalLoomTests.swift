@@ -858,7 +858,10 @@ final class DateFormattingTests: XCTestCase {
 
         let now = Date()
         let localDay = Calendar.current.startOfDay(for: now)
-        XCTAssertEqual(DateFormatting.todayString(), DateFormatting.dateString(localDay))
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
+        let expected = String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+        XCTAssertEqual(DateFormatting.todayString(), expected)
+        XCTAssertEqual(DateFormatting.dateString(localDay), expected)
         XCTAssertEqual(DateFormatting.dateFromString(DateFormatting.dateString(localDay)), localDay)
     }
 
