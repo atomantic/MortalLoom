@@ -4229,6 +4229,11 @@ final class DeepLinkRouterTests: XCTestCase {
             XCTAssertNil(NavigationFocus.pendingTarget)
         }
 
+        // A page-only link drops a sheet queued for that same page.
+        NavigationFocus.queue(.goalReflect(goalId))
+        DeepLinkRoute.page(.goals).applySideEffects(center: NotificationCenter())
+        XCTAssertNil(NavigationFocus.pendingTarget)
+
         // A newer link replaces an unconsumed one; a mismatched id is left queued.
         NavigationFocus.queue(.weeklyReview)
         NavigationFocus.queue(.goalReflect(goalId))

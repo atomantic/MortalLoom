@@ -67,7 +67,8 @@ enum DeepLinkRoute: Equatable, Sendable {
             // Legacy mortalloom://substances alias — land on the alcohol tab.
             UserDefaults.standard.set(HabitTab.alcohol.rawValue, forKey: HabitTab.selectedKey)
         case .page:
-            break
+            // The newest link wins, even over a sheet queued for the same page.
+            NavigationFocus.clear()
         }
     }
 }
