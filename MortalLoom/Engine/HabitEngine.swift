@@ -227,7 +227,7 @@ enum HabitEngine {
             // A week joined partway through is not a full missed week.
             let partial = habit.cadence.period == .weekly
                 && !calendar.isDate(start, inSameDayAs: startOfWeek(start, calendar: calendar))
-            if tracked <= consecutiveMisses + (partial ? 1 : 0) { return false }
+            if tracked - (partial ? 1 : 0) <= consecutiveMisses { return false }
         }
 
         let counts = PeriodCounts(habit, now: now, calendar: calendar)
