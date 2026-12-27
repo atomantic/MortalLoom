@@ -101,6 +101,8 @@ final class HealthKitSync {
     nonisolated static let historyRepairedFromKey = "healthKitPartialDayRepairedFrom"
     /// When a saved repair first fell short of the oldest stored day.
     nonisolated static let historyRepairShortSinceKey = "healthKitPartialDayRepairShortSince"
+    /// The oldest stored day that timer is waiting on.
+    nonisolated static let historyRepairShortForKey = "healthKitPartialDayRepairShortFor"
     /// How long to wait for Health to supply older days (a new phone may still
     /// be downloading them) before accepting that it no longer has them.
     nonisolated static let historyRepairGrace: TimeInterval = 14 * 24 * 60 * 60
@@ -434,13 +436,18 @@ final class HealthKitSync {
 
         if let outcome, outcome.windowCovers, let oldestFetched,
            needsHistoryRepair(earliestStored: windowStart, defaults: defaults) {
-            let shortSince = defaults.object(forKey: historyRepairShortSinceKey) as? Date ?? now
+            // Older history that arrives mid-wait gets a grace period of its own.
+            let waitingFor = defaults.object(forKey: historyRepairShortForKey) as? Date
+            let sameWait = outcome.oldestStored.flatMap { oldest in waitingFor.map { oldest >= $0 } } ?? false
+            let shortSince = (sameWait ? defaults.object(forKey: historyRepairShortSinceKey) as? Date : nil) ?? now
             if outcome.oldestStored.map({ oldestFetched <= $0 }) ?? true
                 || now.timeIntervalSince(shortSince) >= historyRepairGrace {
                 defaults.set(windowStart, forKey: historyRepairedFromKey)
                 defaults.removeObject(forKey: historyRepairShortSinceKey)
+                defaults.removeObject(forKey: historyRepairShortForKey)
             } else {
                 defaults.set(shortSince, forKey: historyRepairShortSinceKey)
+                defaults.set(outcome.oldestStored, forKey: historyRepairShortForKey)
             }
         }
         return outcome?.changed

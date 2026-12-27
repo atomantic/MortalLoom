@@ -197,6 +197,14 @@ extension HealthKitSyncThrottleTests {
         XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
         _ = await run([recent], from: start, into: store, daysLater: 15)
         XCTAssertEqual(defaults.object(forKey: HealthKitSync.historyRepairedFromKey) as? Date, start)
+
+        // A wait already under way doesn't cut short the one for older history.
+        defaults.removePersistentDomain(forName: suite)
+        _ = await run([recent], from: start, into: store)
+        let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -30, to: start))
+        await store.upsertHealthMetrics([HealthMetricEntry(date: DateFormatting.dateString(older), steps: 5)])
+        _ = await run([recent], from: older, into: store, daysLater: 20)
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
     }
 
     private func losAngeles() throws -> Calendar {

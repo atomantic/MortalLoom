@@ -326,6 +326,12 @@ final class NotificationService {
             return
         }
 
+        // Cancel stagnation notifications whose signals no longer fire.
+        let stale = existingStagnationIds.filter { !activeIds.contains($0) }
+        if !stale.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+        }
+
         // Don't record the set as reconciled if nothing can be delivered.
         let authorized = await isAuthorized()
         guard generation == reconciliationGeneration else { return }
@@ -335,12 +341,6 @@ final class NotificationService {
             return
         }
         undeliveredSignals = nil
-
-        // Cancel stagnation notifications whose signals no longer fire.
-        let stale = existingStagnationIds.filter { !activeIds.contains($0) }
-        if !stale.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: stale)
-        }
 
         // Schedule any new ones that don't already have a pending request.
         let existingSet = Set(existingStagnationIds)
