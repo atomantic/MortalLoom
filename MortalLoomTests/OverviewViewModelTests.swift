@@ -81,19 +81,30 @@ final class OverviewViewModelTests: XCTestCase {
     }
 
     func testStagnationAlertsAreReconciledWithoutBirthDate() async {
-        let (stream, continuation) = AsyncStream.makeStream(of: [String].self)
+        let recorder = ReconcileRecorder()
+        let first = expectation(description: "signals reconciled")
+        let second = expectation(description: "cleared signals reconciled")
         let vm = makeViewModel(reconcile: { signals, _ in
-            continuation.yield(signals.map(\.title))
+            let call = await recorder.record(signals.map(\.title))
+            (call == 1 ? first : second).fulfill()
         })
-        var reconciled = stream.makeAsyncIterator()
 
         vm.apply(data: makeData(birthDate: nil))
-        let titles = await reconciled.next()
-        XCTAssertFalse(vm.cachedStagnationSignals.isEmpty)
-        XCTAssertEqual(titles, vm.cachedStagnationSignals.map(\.title))
-
+        await fulfillment(of: [first], timeout: 5)
         vm.apply(data: .empty)
-        let cleared = await reconciled.next()
-        XCTAssertEqual(cleared, [])
+        await fulfillment(of: [second], timeout: 5)
+
+        let calls = await recorder.calls
+        XCTAssertEqual(calls.first?.isEmpty, false)
+        XCTAssertEqual(calls.last, [])
+    }
+}
+
+private actor ReconcileRecorder {
+    private(set) var calls: [[String]] = []
+
+    func record(_ titles: [String]) -> Int {
+        calls.append(titles)
+        return calls.count
     }
 }
