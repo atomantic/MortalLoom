@@ -317,7 +317,8 @@ enum ReflectionPrompts {
     /// currently-displayed prompt (for the "rotate" button). Centralises the
     /// rotation pattern repeated across CheckInSheet and WeeklyReviewSheet.
     /// When `current` is in the pool, the search starts after it and wraps
-    /// around so repeated taps walk through the whole pool.
+    /// around, skipping recently answered prompts. If every other prompt was
+    /// answered recently, it returns the next prompt in pool order.
     static func nextPrompt(
         for goal: Goal?,
         excluding current: String? = nil,
