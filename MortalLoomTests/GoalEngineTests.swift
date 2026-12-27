@@ -232,6 +232,29 @@ final class GoalEngineViewModelTests: XCTestCase {
         XCTAssertTrue(withoutHabit.effectiveNeedsCheckInIds.contains(goalId))
     }
 
+    func testViewModelSnoozedStaleGoalIsNotFlaggedForAttention() {
+        // A goal snoozed to a future date must not nag: no check-in flag and
+        // no attention count, even though its check-in interval has lapsed.
+        var g = goal(title: "Snoozed")
+        g.createdDate = DateFormatting.dateString(daysAgo: 30)
+        g.checkInIntervalDays = 7
+        g.deferredUntil = DateFormatting.dateString(daysAgo: -5)
+        let vm = GoalEngine.buildGoalsViewModel(from: appData(goals: [g]))
+        XCTAssertFalse(vm.effectiveNeedsCheckInIds.contains(g.id))
+        XCTAssertEqual(vm.attentionCount, 0)
+    }
+
+    func testViewModelExpiredSnoozeGoalIsFlaggedForAttentionAgain() {
+        // Once the snooze date has passed, the stale goal counts again.
+        var g = goal(title: "Snooze expired")
+        g.createdDate = DateFormatting.dateString(daysAgo: 30)
+        g.checkInIntervalDays = 7
+        g.deferredUntil = DateFormatting.dateString(daysAgo: 1)
+        let vm = GoalEngine.buildGoalsViewModel(from: appData(goals: [g]))
+        XCTAssertTrue(vm.effectiveNeedsCheckInIds.contains(g.id))
+        XCTAssertEqual(vm.attentionCount, 1)
+    }
+
     // MARK: - alignmentScore
 
     /// A daily habit linked to `parent`, completed today so it has a non-zero

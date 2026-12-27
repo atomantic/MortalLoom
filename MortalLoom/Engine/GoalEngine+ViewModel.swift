@@ -157,7 +157,7 @@ extension GoalEngine {
         vm.completedCount = done.count { $0.status == .completed }
 
         var needsIds = Set<UUID>()
-        for g in data.goals where g.status == .active {
+        for g in data.goals where g.status == .active && !g.isDeferred(now: now) {
             let days = DateFormatting.daysSince(effectiveLatestDates[g.id] ?? g.createdDate)
             if days >= g.checkInIntervalDays { needsIds.insert(g.id) }
         }
