@@ -147,10 +147,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Screens cache day-based values (today's habit counts, streaks, check-in
 /// markers), so a date change has to trigger the same reload a sync does.
 enum DayChangeRefresh {
-    /// Posts nothing until the store is ready, so startup and recovery are left alone.
-    static func run(isReady: Bool, notifications: NotificationCenter = .default) {
-        guard isReady else { return }
+    /// Posts nothing until the store is ready, so startup and recovery are left
+    /// alone, or if `today` was already refreshed.
+    static func run(lastDay: String, today: String, isReady: Bool,
+                    notifications: NotificationCenter = .default) -> Bool {
+        guard isReady, lastDay != today else { return false }
         notifications.post(name: .dataDidSync, object: nil)
+        return true
     }
 }
 
@@ -182,6 +185,7 @@ struct ContentView: View {
     @State private var canUseCurrentCloud = false
     @State private var showCurrentCloudConfirmation = false
     @State private var showSyncRecoveryCopies = false
+    @State private var refreshedDay = DateFormatting.todayString()
 
     private var waitingForCloud: Bool {
         startupScreen == .waiting || (startupScreen == .ready && localSession != nil)
@@ -204,12 +208,12 @@ struct ContentView: View {
     }
 
     private func handleDayChange() {
-        let isReady = startupScreen == .ready
-        DayChangeRefresh.run(isReady: isReady)
+        let today = DateFormatting.todayString()
+        guard DayChangeRefresh.run(lastDay: refreshedDay, today: today,
+                                   isReady: startupScreen == .ready) else { return }
+        refreshedDay = today
         #if os(iOS)
-        if isReady {
-            Task { await DataStore.shared.publishWidgetSnapshot() }
-        }
+        Task { await DataStore.shared.publishWidgetSnapshot() }
         #endif
     }
 
@@ -368,6 +372,8 @@ struct ContentView: View {
         }
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
+            // A suspended app can miss the day-change notification.
+            if phase == .active { handleDayChange() }
             // Recompute day-dependent widget fields (overdue, check-ins) at least once per session.
             if phase == .background && startupScreen == .ready {
                 Task { await DataStore.shared.publishWidgetSnapshot() }

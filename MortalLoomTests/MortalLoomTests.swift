@@ -4455,19 +4455,23 @@ final class SheetScrollProgressTests: XCTestCase {
 
 /// Issue #224: screens reload when the calendar day changes.
 final class DayChangeRefreshTests: XCTestCase {
-    func testPostsDataDidSyncOnceWhenReady() {
+    func testPostsDataDidSyncOnceForANewDayWhenReady() {
         let center = NotificationCenter()
         let posted = XCTNSNotificationExpectation(name: .dataDidSync, object: nil, notificationCenter: center)
         posted.assertForOverFulfill = true
-        DayChangeRefresh.run(isReady: true, notifications: center)
+        XCTAssertTrue(DayChangeRefresh.run(lastDay: "2026-03-01", today: "2026-03-02",
+                                           isReady: true, notifications: center))
         wait(for: [posted], timeout: 1)
     }
 
-    func testPostsNothingBeforeStoreIsReady() {
+    func testPostsNothingForSameDayOrBeforeStoreIsReady() {
         let center = NotificationCenter()
         let posted = XCTNSNotificationExpectation(name: .dataDidSync, object: nil, notificationCenter: center)
         posted.isInverted = true
-        DayChangeRefresh.run(isReady: false, notifications: center)
+        XCTAssertFalse(DayChangeRefresh.run(lastDay: "2026-03-02", today: "2026-03-02",
+                                            isReady: true, notifications: center))
+        XCTAssertFalse(DayChangeRefresh.run(lastDay: "2026-03-01", today: "2026-03-02",
+                                            isReady: false, notifications: center))
         wait(for: [posted], timeout: 0.1)
     }
 }
