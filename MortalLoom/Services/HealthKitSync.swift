@@ -95,9 +95,10 @@ final class HealthKitSync {
         }
     }
 
-    /// Set once a saved import has replaced the partial first days that earlier
-    /// versions wrote over complete history (#231).
-    nonisolated static let historyRepairKey = "healthKitPartialDayRepairDone"
+    /// How far back a saved import has replaced the partial first days that
+    /// earlier versions wrote over complete history (#231). A date rather than a
+    /// flag, so older days that iCloud delivers later are repaired too.
+    nonisolated static let historyRepairedFromKey = "healthKitPartialDayRepairedFrom"
     /// When a saved repair first fell short of the oldest stored day.
     nonisolated static let historyRepairShortSinceKey = "healthKitPartialDayRepairShortSince"
     /// How long to wait for Health to supply older days (a new phone may still
@@ -117,6 +118,10 @@ final class HealthKitSync {
 
     nonisolated static func earliestMetricDate(_ metrics: [HealthMetricEntry]) -> Date? {
         metrics.compactMap { DateFormatting.dateFromString($0.date) }.min()
+    }
+
+    nonisolated static func needsHistoryRepair(earliestStored: Date, defaults: UserDefaults) -> Bool {
+        (defaults.object(forKey: historyRepairedFromKey) as? Date).map { earliestStored < $0 } ?? true
     }
 
     /// Pull historical weight data for the last 90 days.
@@ -194,14 +199,15 @@ final class HealthKitSync {
     }
 
     /// Pull 90 days of daily health metrics (HRV, heart rate, steps, etc.) into AppData,
-    /// or all stored history until the one-time repair has been saved.
+    /// or further back to cover stored history that hasn't been repaired yet.
     /// These persist to iCloud so macOS can render correlation charts without HealthKit.
     private func syncHealthMetrics() async -> Bool? {
         guard hk.isAvailable, hk.authorizationRequestCompleted else { return nil }
 
-        let repairFrom = UserDefaults.standard.bool(forKey: Self.historyRepairKey)
-            ? nil
-            : Self.earliestMetricDate(await DataStore.shared.getData().healthMetrics)
+        let earliestStored = Self.earliestMetricDate(await DataStore.shared.getData().healthMetrics)
+        let repairFrom = earliestStored.flatMap {
+            Self.needsHistoryRepair(earliestStored: $0, defaults: .standard) ? $0 : nil
+        }
         let (from, to) = Self.importWindow(now: Date(), repairingFrom: repairFrom)
         // Sleep is grouped by the day it ends, so the first day needs the
         // samples that began the evening before.
@@ -404,13 +410,11 @@ final class HealthKitSync {
     ) async -> Bool? {
         guard !newMetrics.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
 
-        // Once repaired, neither history needs to be dated again. A nil fetched
-        // date means access was denied or the device locked: nothing was repaired.
-        let repaired = defaults.bool(forKey: historyRepairKey)
-        let oldestFetched = repaired ? nil : earliestMetricDate(newMetrics)
+        // Nil when access is denied or the device locked: nothing was repaired.
+        let oldestFetched = earliestMetricDate(newMetrics)
         let outcome = await store.mutate { data -> (persist: Bool, result: (changed: Bool, windowCovers: Bool, oldestStored: Date?)) in
             // Read here: iCloud may have delivered older days during the fetch.
-            let oldestStored = repaired ? nil : earliestMetricDate(data.healthMetrics)
+            let oldestStored = earliestMetricDate(data.healthMetrics)
             let windowCovers = oldestStored.map { $0 >= windowStart } ?? true
             let metricsChanged = data.upsertHealthMetrics(newMetrics)
 
@@ -428,11 +432,13 @@ final class HealthKitSync {
             return (persist: changed, result: (changed, windowCovers, oldestStored))
         }
 
-        if let outcome, outcome.windowCovers, let oldestFetched {
+        if let outcome, outcome.windowCovers, let oldestFetched,
+           needsHistoryRepair(earliestStored: windowStart, defaults: defaults) {
             let shortSince = defaults.object(forKey: historyRepairShortSinceKey) as? Date ?? now
             if outcome.oldestStored.map({ oldestFetched <= $0 }) ?? true
                 || now.timeIntervalSince(shortSince) >= historyRepairGrace {
-                defaults.set(true, forKey: historyRepairKey)
+                defaults.set(windowStart, forKey: historyRepairedFromKey)
+                defaults.removeObject(forKey: historyRepairShortSinceKey)
             } else {
                 defaults.set(shortSince, forKey: historyRepairShortSinceKey)
             }

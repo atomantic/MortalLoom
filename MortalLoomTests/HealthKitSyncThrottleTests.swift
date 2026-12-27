@@ -165,30 +165,38 @@ extension HealthKitSyncThrottleTests {
         }
         var result = await run([full], from: start, into: refusing)
         XCTAssertNil(result)
-        XCTAssertFalse(defaults.bool(forKey: HealthKitSync.historyRepairKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
 
         // Nothing fetched, only recent data fetched, then a window that misses a stored day.
         let recent = HealthMetricEntry(date: DateFormatting.dateString(later))
         _ = await run([], from: start, into: store)
         _ = await run([recent], from: start, into: store)
         _ = await run([recent], from: later, into: store)
-        XCTAssertFalse(defaults.bool(forKey: HealthKitSync.historyRepairKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
 
         result = await run([full], from: start, into: store)
         XCTAssertEqual(result, true)
-        XCTAssertTrue(defaults.bool(forKey: HealthKitSync.historyRepairKey))
+        XCTAssertEqual(defaults.object(forKey: HealthKitSync.historyRepairedFromKey) as? Date, start)
         let repaired = await store.getData().healthMetrics.first { $0.date == stored.date }
         XCTAssertEqual(repaired?.steps, 9_000)
+
+        // An import into an empty store must not settle history that arrives later.
+        defaults.removePersistentDomain(forName: suite)
+        let empty = DataStore(fixtureURLs: (dir.appendingPathComponent("empty.json"), nil))
+        _ = await empty.ensureLoaded()
+        _ = await run([recent], from: later, into: empty)
+        XCTAssertTrue(HealthKitSync.needsHistoryRepair(earliestStored: start, defaults: defaults))
+        XCTAssertFalse(HealthKitSync.needsHistoryRepair(earliestStored: later, defaults: defaults))
 
         // Health never supplies the oldest day: give up only after the grace period.
         defaults.removePersistentDomain(forName: suite)
         _ = await run([recent], from: start, into: store)
         _ = await run([recent], from: start, into: store, daysLater: 13)
-        XCTAssertFalse(defaults.bool(forKey: HealthKitSync.historyRepairKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
         _ = await run([recent], from: start, into: refusing, daysLater: 15)
-        XCTAssertFalse(defaults.bool(forKey: HealthKitSync.historyRepairKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
         _ = await run([recent], from: start, into: store, daysLater: 15)
-        XCTAssertTrue(defaults.bool(forKey: HealthKitSync.historyRepairKey))
+        XCTAssertEqual(defaults.object(forKey: HealthKitSync.historyRepairedFromKey) as? Date, start)
     }
 
     private func losAngeles() throws -> Calendar {
