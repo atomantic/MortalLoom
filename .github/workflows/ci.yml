@@ -57,7 +57,20 @@ jobs:
             -only-testing:MortalLoomTests_iOS \
             -destination "platform=iOS Simulator,id=$udid" \
             -derivedDataPath build/ci \
+            -resultBundlePath "$RUNNER_TEMP/tests.xcresult" \
             CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Print failing test details
+        if: failure()
+        run: |
+          bundle="$RUNNER_TEMP/tests.xcresult"
+          # The bundle is absent when the build failed before tests started; nothing to print then.
+          if [ ! -d "$bundle" ]; then
+            echo "No test result bundle was produced; the failure happened before tests ran."
+            exit 0
+          fi
+          xcrun xcresulttool get test-results summary --path "$bundle" --compact \
+            | jq -r '.testFailures[]? | "\(.testIdentifierString): \(.failureText)"'
 
       - name: Build macOS app
         run: |
