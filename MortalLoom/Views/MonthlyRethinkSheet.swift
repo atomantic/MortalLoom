@@ -72,6 +72,8 @@ struct MonthlyRethinkSheet: View {
                 }
                 .padding()
             }
+            // Edits made while a save is pending would be dropped on dismiss.
+            .disabled(isSaving)
             .saveRefusedNotice(saveRefused)
             .background(Color.bg)
             .navigationTitle("Monthly Rethink")

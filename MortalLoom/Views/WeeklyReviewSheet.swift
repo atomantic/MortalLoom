@@ -70,6 +70,8 @@ struct WeeklyReviewSheet: View {
                 Divider()
                 navigationFooter
             }
+            // Edits made while a save is pending would be dropped on dismiss.
+            .disabled(isSaving)
             .saveRefusedNotice(saveRefused)
             .background(Color.bg)
             .navigationTitle("Weekly Review")
@@ -353,7 +355,7 @@ struct WeeklyReviewSheet: View {
                 .cornerRadius(10)
             }
             .buttonStyle(.plain)
-            .disabled(nextDisabled || isSaving)
+            .disabled(nextDisabled)
         }
         .padding()
     }
