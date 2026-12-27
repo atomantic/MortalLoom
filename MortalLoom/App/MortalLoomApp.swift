@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
@@ -143,6 +144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 #endif
 
+/// Screens cache day-based values (today's habit counts, streaks, check-in
+/// markers), so a date change has to trigger the same reload a sync does.
+enum DayChangeRefresh {
+    /// Posts nothing until the store is ready, so startup and recovery are left alone.
+    static func run(isReady: Bool, notifications: NotificationCenter = .default) {
+        guard isReady else { return }
+        notifications.post(name: .dataDidSync, object: nil)
+    }
+}
+
 struct ContentView: View {
     @State private var appearance = AppearanceManager.shared
     @State private var store = StoreManager.shared
@@ -183,6 +194,23 @@ struct ContentView: View {
             get: { selectedPage.rawValue },
             set: { selectedPage = AppPage.from(tabIndex: $0) }
         )
+    }
+
+    // Both kept out of `body`, which is at the type checker's limit on iOS.
+    /// Delivered after wake/resume too if the day changed while suspended.
+    /// The system posts it off the main thread.
+    private static var dayChanged: some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
+    }
+
+    private func handleDayChange() {
+        let isReady = startupScreen == .ready
+        DayChangeRefresh.run(isReady: isReady)
+        #if os(iOS)
+        if isReady {
+            Task { await DataStore.shared.publishWidgetSnapshot() }
+        }
+        #endif
     }
 
     var body: some View {
@@ -372,6 +400,7 @@ struct ContentView: View {
             guard waitingForCloud else { return }
             Task { await openDataStore() }
         }
+        .onReceive(Self.dayChanged) { _ in handleDayChange() }
         .onReceive(NotificationCenter.default.publisher(for: .showOnboarding)) { _ in
             guard startupScreen == .ready else { return }
             if localSession == nil {
