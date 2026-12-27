@@ -193,9 +193,13 @@ enum GoalEngine {
 
         let daysBetween = max(1, Calendar.current.dateComponents([.day], from: firstDate, to: lastDate).day ?? 1)
 
+        // A flat or lower latest value (honest "no change", corrected estimate)
+        // says nothing about pace, so fall back to progress since creation.
+        let gained = (sorted.last?.progressPct ?? 0) - (sorted.first?.progressPct ?? 0)
+
         let effectiveDays: Int
         let effectiveProgress: Double
-        if sorted.count == 1 {
+        if sorted.count == 1 || gained <= 0 {
             guard let created = DateFormatting.dateFromString(goal.createdDate) else {
                 return noProjection(goal: goal, now: now)
             }
@@ -203,7 +207,7 @@ enum GoalEngine {
             effectiveProgress = progress
         } else {
             effectiveDays = daysBetween
-            effectiveProgress = (sorted.last?.progressPct ?? 0) - (sorted.first?.progressPct ?? 0)
+            effectiveProgress = gained
         }
 
         // Missed check-ins extend the effective timeline. Callers that know
