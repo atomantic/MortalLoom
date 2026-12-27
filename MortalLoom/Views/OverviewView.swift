@@ -122,24 +122,19 @@ struct OverviewView: View {
                 allGoals: vm.data.goals,
                 habits: vm.data.habits
             ) { updated in
-                Task {
-                    guard let originalApex else { return }
-                    await DataStore.shared.updateGoal(updated, replacing: originalApex)
-                    await loadData()
-                }
+                guard let originalApex else { return false }
+                let saved = await DataStore.shared.updateGoal(updated, replacing: originalApex)
+                // Reload after the sheet has stamped the review date, so the CTA clears.
+                if saved { Task { await loadData() } }
+                return saved
             }
         }
         .sheet(isPresented: $showMonthlyRethink) {
-            let originalGoals = vm.data.goals
             MonthlyRethinkSheet(
-                allGoals: originalGoals,
+                allGoals: vm.data.goals,
                 habits: vm.data.habits,
-                onSaveGoal: { updated in
-                    Task {
-                        guard let original = originalGoals.first(where: { $0.id == updated.id }) else { return }
-                        await DataStore.shared.updateGoal(updated, replacing: original)
-                        await loadData()
-                    }
+                onSaveGoals: { goals, originals in
+                    await DataStore.shared.updateGoals(goals, replacing: originals)
                 },
                 onComplete: {
                     Task { await loadData() }
