@@ -61,7 +61,7 @@ MortalLoom/
 - Longevity clock countdown with life expectancy calculation
 - Epigenetic age tracking
 - Alcohol & nicotine substance tracking with NIAAA risk levels
-- Blood test results with 50+ reference ranges
+- Blood test results with 40+ reference ranges
 - Body composition & eye prescription tracking
 - Genome analysis with ClinVar cross-reference
 - Apple Health integration

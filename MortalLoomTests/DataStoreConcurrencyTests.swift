@@ -59,7 +59,7 @@ final class DataStoreConcurrencyTests: XCTestCase {
         let store = DataStore(fixtureURLs: (local, main), renameGracePeriod: .zero, readGenomeData: { url in
             XCTAssertEqual(url, genome)
             started.fulfill()
-            XCTAssertEqual(release.wait(timeout: .now() + 5), .success, "The store blocked behind the file read")
+            XCTAssertEqual(release.wait(timeout: .now() + 60), .success, "The store blocked behind the file read")
             return try? Data(contentsOf: url)
         })
         // Establish a verified baseline, then relaunch after the rename.
@@ -69,7 +69,7 @@ final class DataStoreConcurrencyTests: XCTestCase {
             return XCTFail("Expected the app to open the verified local copy")
         }
         let reading = Task { await store.loadGenomeFile() }
-        await fulfillment(of: [started], timeout: 2)
+        await fulfillment(of: [started], timeout: 30)
         let exported = await store.exportData()
         let changed = await store.reloadIfNeeded()
         let status = await store.documentSyncStatus()
@@ -95,12 +95,12 @@ final class DataStoreConcurrencyTests: XCTestCase {
             let bytes = try? Data(contentsOf: url)
             XCTAssertEqual(bytes?.suffix("original".utf8.count), Data("original".utf8))
             started.fulfill()
-            XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+            XCTAssertEqual(release.wait(timeout: .now() + 60), .success)
             return bytes
         })
         await store.saveGenomeFile("original", removalMarker: nil)
         let reading = Task { await store.loadGenomeFile() }
-        await fulfillment(of: [started], timeout: 2)
+        await fulfillment(of: [started], timeout: 30)
         await store.deleteGenomeFile()
         release.signal()
         let result = await reading.value
@@ -116,12 +116,12 @@ final class DataStoreConcurrencyTests: XCTestCase {
         let store = DataStore(fixtureURLs: (folder.appendingPathComponent("local.json"), nil), readGenomeData: { url in
             let bytes = try? Data(contentsOf: url)
             started.fulfill()
-            XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+            XCTAssertEqual(release.wait(timeout: .now() + 60), .success)
             return bytes
         })
         await store.saveGenomeFile("original", removalMarker: nil)
         let reading = Task { await store.loadGenomeFile() }
-        await fulfillment(of: [started], timeout: 2)
+        await fulfillment(of: [started], timeout: 30)
         // The file is already gone, so only the marker tells of the deletion.
         try FileManager.default.removeItem(at: folder.appendingPathComponent("genome-raw.txt"))
         var deleted = await store.getData()

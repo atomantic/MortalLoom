@@ -268,7 +268,7 @@ struct GoalEditSheet: View {
                     }
 
                     Section {
-                        Picker("Remind every", selection: $checkInInterval) {
+                        Picker("Check in every", selection: $checkInInterval) {
                             Text("2 days").tag(2)
                             Text("3 days").tag(3)
                             Text("5 days").tag(5)
@@ -290,19 +290,19 @@ struct GoalEditSheet: View {
                                 .font(.caption)
                         }
                         Button {
-                            // Clear the per-goal override: snap back to the
-                            // global check-in cadence set in Settings →
-                            // Reflection Cadence.
+                            // Copy the current default from Settings →
+                            // Reflection Cadence. Later changes to that
+                            // default do not reach this goal.
                             checkInInterval = NotificationService.defaultCheckInInterval
                         } label: {
-                            Label("Follow my global cadence",
+                            Label("Use my default interval",
                                   systemImage: "globe")
                                 .font(.caption)
                         }
                     } header: {
                         Text("Check-in Frequency")
                     } footer: {
-                        Text("Shorter goals deserve shorter cadence. A 7-day goal should probably be checked in every 2 days, not every 2 weeks.")
+                        Text("Shorter goals deserve shorter cadence. A 7-day goal should probably be checked in every 2 days, not every 2 weeks. Goals past this interval are marked as due. Turn on Stagnation alerts in Settings to be notified.")
                             .font(.caption2)
                     }
                 }

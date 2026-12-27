@@ -474,8 +474,8 @@ struct SettingsView: View {
 
             Divider()
 
-            // Global goal check-in default — the cadence a goal falls back to
-            // when you tap "Follow my global cadence" in the goal editor.
+            // Global goal check-in default — copied into new goals, and into a
+            // goal when you tap "Use my default interval" in the goal editor.
             HStack {
                 Text("Goal check-in default")
                     .font(.subheadline)
@@ -491,7 +491,7 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
                 .labelsHidden()
             }
-            Text("The fallback cadence for goal reminders. Tap \u{201C}Follow my global cadence\u{201D} on a goal to snap it back to this.")
+            Text("The check-in interval for new goals. Tap \u{201C}Use my default interval\u{201D} on an existing goal to apply it there.")
                 .font(.caption2)
                 .foregroundColor(.textMuted)
         }
@@ -767,7 +767,7 @@ struct SettingsView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundColor(.success)
                         .font(.title3)
-                        .accessibilityLabel("Apple Health connected")
+                        .accessibilityLabel("Apple Health access requested")
                 }
             }
 

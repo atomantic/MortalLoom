@@ -329,7 +329,7 @@ struct OnboardingView: View {
         stepContainer {
             stepIcon("iphone.and.arrow.forward")
             stepTitle("Apple Health lives on iPhone")
-            stepDescription("HealthKit is only available on iPhone and iPad. Install MortalLoom there to pull in steps, heart rate, sleep, and blood markers — it'll sync to this Mac automatically via iCloud.")
+            stepDescription("HealthKit is only available on iPhone and iPad. Install MortalLoom there to pull in steps, heart rate, sleep, and weight — it'll sync to this Mac automatically via iCloud.")
 
             Spacer(minLength: 20)
 
@@ -376,7 +376,7 @@ struct OnboardingView: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 48))
                                 .foregroundColor(.warning)
-                            Text("Health permission request failed. You can try again via Settings > Privacy > Health.")
+                            Text("Health permission request failed. You can try again in MortalLoom under Settings → Data → Apple Health → Connect.")
                                 .font(.subheadline)
                                 .foregroundColor(.textSecondary)
                                 .multilineTextAlignment(.center)
@@ -384,9 +384,10 @@ struct OnboardingView: View {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 48))
                                 .foregroundColor(.green)
-                            Text("Health access granted")
+                            Text("Request sent. If no Health data appears, check MortalLoom's access in the Health app.")
                                 .font(.subheadline)
                                 .foregroundColor(.textSecondary)
+                                .multilineTextAlignment(.center)
                         }
                     }
                 } else {
