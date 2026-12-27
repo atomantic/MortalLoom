@@ -404,11 +404,13 @@ final class HealthKitSync {
     ) async -> Bool? {
         guard !newMetrics.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
 
-        // Nil when access is denied or the device locked: nothing was repaired.
-        let oldestFetched = earliestMetricDate(newMetrics)
+        // Once repaired, neither history needs to be dated again. A nil fetched
+        // date means access was denied or the device locked: nothing was repaired.
+        let repaired = defaults.bool(forKey: historyRepairKey)
+        let oldestFetched = repaired ? nil : earliestMetricDate(newMetrics)
         let outcome = await store.mutate { data -> (persist: Bool, result: (changed: Bool, windowCovers: Bool, oldestStored: Date?)) in
             // Read here: iCloud may have delivered older days during the fetch.
-            let oldestStored = earliestMetricDate(data.healthMetrics)
+            let oldestStored = repaired ? nil : earliestMetricDate(data.healthMetrics)
             let windowCovers = oldestStored.map { $0 >= windowStart } ?? true
             let metricsChanged = data.upsertHealthMetrics(newMetrics)
 

@@ -12,7 +12,7 @@ final class ScreenshotTests: XCTestCase {
             .path
     }()
 
-    private static let launchArgs = ["-sample-data", "-hasCompletedOnboarding", "1", "-force-pro"]
+    static let launchArgs = ["-sample-data", "-hasCompletedOnboarding", "1", "-force-pro"]
 
     private lazy var cachedConfig: [String: String] = {
         for path in ["\(Self.projectDir)/.screenshot_config.json",

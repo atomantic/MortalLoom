@@ -13,7 +13,7 @@ final class DeepLinkSheetTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-sample-data", "-hasCompletedOnboarding", "1", "-force-pro"]
+        app.launchArguments = ScreenshotTests.launchArgs
     }
 
     func testReflectLinkOpensSheetFromOverview() throws {
