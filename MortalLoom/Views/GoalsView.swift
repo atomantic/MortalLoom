@@ -88,7 +88,7 @@ struct GoalsView: View {
                     await saveAndReloadResult { await DataStore.shared.addGoal(newGoal) }
                 },
                 onAddChild: { newChild in
-                    saveAndReload { await DataStore.shared.addGoal(newChild) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newChild) }
                 }
             )
         }
@@ -104,7 +104,7 @@ struct GoalsView: View {
                     saveAndReload { await DataStore.shared.removeGoal(id: goal.id) }
                 },
                 onAddChild: { newChild in
-                    saveAndReload { await DataStore.shared.addGoal(newChild) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newChild) }
                 }
             )
         }
@@ -163,7 +163,7 @@ struct GoalsView: View {
                     await saveAndReloadResult { await DataStore.shared.addGoal(newGoal) }
                 },
                 onAddChild: { newChild in
-                    saveAndReload { await DataStore.shared.addGoal(newChild) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newChild) }
                 }
             )
         }
