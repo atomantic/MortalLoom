@@ -725,8 +725,8 @@ struct SettingsView: View {
     }
 
     private func commitLEVAge() {
-        let parsed = Double(levTargetAgeText.trimmingCharacters(in: .whitespaces)) ?? levTargetAge
-        setLEVAge(parsed.isFinite ? min(max(parsed.rounded(), 100), 500) : levTargetAge)
+        let parsed = DecimalInput.parse(levTargetAgeText) ?? levTargetAge
+        setLEVAge(min(max(parsed.rounded(), 100), 500))
     }
 
     // MARK: - Apple Health

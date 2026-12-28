@@ -412,7 +412,7 @@ struct NicotineView: View {
     }
 
     private func addCustomNicotine() async {
-        guard let mg = Double(nicoMgPerUnit),
+        guard let mg = DecimalInput.parse(nicoMgPerUnit),
               let count = Int(nicoCount) else { return }
         let entry = NicotineEntry(
             product: nicoProduct,
@@ -446,7 +446,7 @@ private struct NicotinePresetFields: View {
             .keyboardType(.decimalPad)
             #endif
         Button("Add") {
-            guard let mg = Double(newMg), !newName.isEmpty else { return }
+            guard let mg = DecimalInput.parse(newMg), !newName.isEmpty else { return }
             onAdd(NicotinePreset(name: newName, mgPerUnit: mg))
             newName = ""
             newMg = ""
@@ -478,7 +478,7 @@ private struct NicotineEditSheet: View {
         self.onSave = onSave
         self.onDelete = onDelete
         _editNicoProduct = State(initialValue: entry.product)
-        _editNicoMg = State(initialValue: String(format: "%.1f", entry.mgPerUnit))
+        _editNicoMg = State(initialValue: DecimalInput.format(entry.mgPerUnit))
         _editNicoCount = State(initialValue: "\(entry.count)")
         _editNicoDate = State(initialValue: DateFormatting.dateFromString(entry.date) ?? Date())
     }
@@ -525,7 +525,7 @@ private struct NicotineEditSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        guard let mg = Double(editNicoMg),
+                        guard let mg = DecimalInput.parse(editNicoMg),
                               let count = Int(editNicoCount) else { return }
                         let updated = NicotineEntry(
                             id: entry.id,

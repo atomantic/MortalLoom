@@ -806,10 +806,7 @@ struct LifestyleView: View {
     // MARK: - Helpers
 
     private var parsedBMI: Double? {
-        let trimmed = bmiText.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        guard let value = Double(trimmed), value.isFinite else { return nil }
-        return value
+        DecimalInput.parse(bmiText)
     }
 
     private var exerciseColor: Color {
@@ -902,7 +899,7 @@ struct LifestyleView: View {
     }
 
     private static func displayBMI(_ profile: HealthProfile) -> String {
-        profile.lifestyle.bmi.map { String(format: "%.1f", $0) } ?? ""
+        profile.lifestyle.bmi.map { String(format: "%.1f", locale: .current, $0) } ?? ""
     }
 
     private var hasDraft: Bool {
