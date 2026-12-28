@@ -104,9 +104,9 @@ struct ClinVarHit: Sendable {
     let rsid: String
     let genotype: String       // "A/G", or "A" where the file gives a single letter
     let entry: ClinVarEntry
-    /// Not the first variant the index lists at this rsid, so its finding key names the letter.
+    /// The index lists another letter at this rsid, so the finding key names this one.
     /// Taken from the index, so the key does not depend on what else the user carries.
-    var isLaterAllele = false
+    var sharesRsid = false
 
     /// How many of the user's letters are the classified one.
     var copies: Int { genotype.count { String($0) == entry.alt } }
@@ -370,12 +370,12 @@ enum GenomeEngine {
             guard let rawGenotype = lookup[rsid], let letters = readBases(rawGenotype) else { continue }
             let genotype = letters.map(String.init).joined(separator: "/")
 
-            for (position, entry) in entries.enumerated() where letters.contains(where: { String($0) == entry.alt }) {
+            for entry in entries where letters.contains(where: { String($0) == entry.alt }) {
                 hits.append(ClinVarHit(
                     rsid: rsid,
                     genotype: genotype,
                     entry: entry,
-                    isLaterAllele: position > 0
+                    sharesRsid: entries.count > 1
                 ))
             }
         }

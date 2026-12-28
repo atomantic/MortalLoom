@@ -29,14 +29,14 @@ enum PriorityFindingSource: Sendable, Hashable, Identifiable {
         hasher.combine(findingKey)
     }
 
-    /// rsid or "<rsid>:<condition>" used to look up `GenomeActionState`s. A later
-    /// ClinVar variant at the same rsid adds "#<letter>" to stay distinct.
+    /// rsid or "<rsid>:<condition>" used to look up `GenomeActionState`s. ClinVar
+    /// variants that share an rsid add "#<letter>", so one never takes another's state.
     var findingKey: String {
         switch self {
         case .marker(let r): r.marker.rsid
         case .clinvar(let h):
             (h.entry.conditions.first.flatMap { $0.isEmpty ? nil : "\(h.rsid):\($0.lowercased())" } ?? h.rsid)
-                + (h.isLaterAllele ? "#\(h.entry.alt)" : "")
+                + (h.sharesRsid ? "#\(h.entry.alt)" : "")
         case .apoe: "apoe"
         }
     }

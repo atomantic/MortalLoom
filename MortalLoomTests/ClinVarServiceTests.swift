@@ -299,6 +299,9 @@ final class ClinVarServiceTests: XCTestCase {
         let one = try scan(rows, genotypes: ["rs5": "GT"])
         XCTAssertEqual(one.map(summary), [["T", "drug_response", "1", "Beta"]])
         XCTAssertEqual(one.map { PriorityFindingSource.clinvar($0).findingKey }, ["rs5:beta#T"])
+        // A letter alone at its rsid keeps the plain key
+        let alone = try scan(cysticFibrosisRows, genotypes: ["rs75527207": "AG"])
+        XCTAssertEqual(alone.map { PriorityFindingSource.clinvar($0).findingKey }, ["rs75527207:cystic fibrosis"])
 
         let both = try scan(rows, genotypes: ["rs5": "AT"])
         XCTAssertEqual(both.map(summary), [["A", "pathogenic", "3", "Alpha"], ["T", "drug_response", "1", "Beta"]])
@@ -306,9 +309,9 @@ final class ClinVarServiceTests: XCTestCase {
         // The same condition for both letters must still give two distinct finding keys
         let sameCondition = try scan(rows, genotypes: ["rs6": "AT"])
         XCTAssertEqual(sameCondition.map { PriorityFindingSource.clinvar($0).findingKey }.sorted(),
-                       ["rs6:same", "rs6:same#T"])
+                       ["rs6:same#A", "rs6:same#T"])
         // Each letter keeps its key whatever the other copy is, so saved dismissals do not move
-        for (genotype, key) in [("GA", "rs6:same"), ("GT", "rs6:same#T")] {
+        for (genotype, key) in [("GA", "rs6:same#A"), ("GT", "rs6:same#T")] {
             let hits = try scan(rows, genotypes: ["rs6": genotype])
             XCTAssertEqual(hits.map { PriorityFindingSource.clinvar($0).findingKey }, [key])
         }
