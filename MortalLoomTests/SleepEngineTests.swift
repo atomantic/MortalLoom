@@ -745,4 +745,10 @@ final class SleepEngineTests: XCTestCase {
         XCTAssertEqual(result.nights, [])
         XCTAssertEqual(result.vacatedDates, [])
     }
+
+    func testBackToBackStagesAcrossTheCutoffStayTogether() {
+        let result = nights(samples(from: date(5, 2, 17), to: date(5, 2, 18, 30)))
+        XCTAssertEqual(result.nights.map(\.date), [date(5, 3)])
+        XCTAssertEqual(result.nights.first?.totalHours, 1.5)
+    }
 }

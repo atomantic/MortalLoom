@@ -176,12 +176,12 @@ final class HealthKitService {
         guard let sleepType = HKCategoryType.categoryType(forIdentifier: .sleepAnalysis), from <= to else { return .init() }
 
         let calendar = Calendar.current
-        // The first night began the evening before.
-        let dayBefore = calendar.date(byAdding: .day, value: -1, to: from) ?? from
-        let queryStart = calendar.date(bySettingHour: SleepEngine.nightCutoffHour, minute: 0, second: 0, of: dayBefore) ?? dayBefore
+        // The first night began the evening before. Take that whole day, so a
+        // session already running at the cutoff is assembled from its start.
+        let queryStart = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -1, to: from) ?? from)
 
         return await withCheckedContinuation { continuation in
-            // Not strict: a sample that starts before the cutoff can end after it.
+            // Not strict: a sample that starts before the window can end inside it.
             let predicate = HKQuery.predicateForSamples(withStart: queryStart, end: to)
             let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
                 guard let samples = samples as? [HKCategorySample] else {

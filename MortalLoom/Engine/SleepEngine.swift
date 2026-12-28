@@ -37,6 +37,8 @@ enum SleepEngine {
         /// samples belong to isn't imported yet, and another device may have
         /// saved that day's sleep from data this one hasn't received.
         var vacatedDates: [Date] = []
+        /// What that grouping stored on each of them: every sample's length.
+        var vacatedHours: [Date: Double] = [:]
     }
 
     /// Sleep ending at or after this hour belongs to the next date.
@@ -60,12 +62,13 @@ enum SleepEngine {
         let asleep = samples.filter { $0.end > $0.start }
         let endDays = Set(asleep.map { calendar.startOfDay(for: $0.end) })
         var byNight: [Date: [Sample]] = [:]
-        // Overlapping samples, from any source, stay together on the night the
-        // last of them ends, so the cutoff can't count shared time on two dates.
+        // Overlapping or back-to-back samples, from any source, stay together on
+        // the night the last of them ends, so the cutoff can't split a session
+        // or count shared time on two dates.
         var run: [Sample] = []
         var runEnd = Date.distantPast
         for sample in asleep.sorted(by: { $0.start < $1.start }) {
-            if sample.start >= runEnd, !run.isEmpty {
+            if sample.start > runEnd, !run.isEmpty {
                 byNight[night(endingAt: runEnd), default: []] += run
                 run = []
             }
@@ -93,9 +96,18 @@ enum SleepEngine {
             return Night(date: date, totalHours: deep + rem + core,
                          deepHours: deep, remHours: rem, coreHours: core)
         }
+        let vacated = endDays.filter { isInRange($0) && $0 < lastDay && byNight[$0] == nil }
+        var vacatedHours: [Date: Double] = [:]
+        for sample in asleep {
+            let endDay = calendar.startOfDay(for: sample.end)
+            if vacated.contains(endDay) {
+                vacatedHours[endDay, default: 0] += sample.end.timeIntervalSince(sample.start) / 3600
+            }
+        }
         return Nights(
             nights: nights.sorted { $0.date < $1.date },
-            vacatedDates: endDays.filter { isInRange($0) && $0 < lastDay && byNight[$0] == nil }.sorted()
+            vacatedDates: vacated.sorted(),
+            vacatedHours: vacatedHours
         )
     }
 

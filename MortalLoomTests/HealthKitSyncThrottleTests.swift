@@ -243,12 +243,17 @@ extension HealthKitSyncThrottleTests {
             HealthMetricEntry(date: "2025-03-04", steps: 100, sleepHours: 1.5, sleepDeepHours: 1),
             HealthMetricEntry(date: "2025-03-05", sleepHours: 6.5),
         ])
+
+        // A value the samples can't account for came from somewhere else.
+        var other = await store.getData()
+        XCTAssertFalse(other.clearSleep(matching: ["2025-03-04": 7]))
+        XCTAssertEqual(other.healthMetrics.first { $0.date == "2025-03-04" }?.sleepHours, 1.5)
         let start = try XCTUnwrap(DateFormatting.dateFromString("2025-03-04"))
         let sleepRepair = HealthKitSync.HistoryRepair.sleepNights
 
         func run(into target: DataStore) async -> Bool? {
             await HealthKitSync.saveImport(
-                [HealthMetricEntry(date: "2025-03-05", sleepHours: 8)], vacatedSleepDates: ["2025-03-04"],
+                [HealthMetricEntry(date: "2025-03-05", sleepHours: 8)], vacatedSleep: ["2025-03-04": 1.5],
                 avgSleep: nil, weeklyMinutes: nil, windowStart: start.addingTimeInterval(200 * 86_400),
                 sleepWindowStart: start, store: target, defaults: defaults, now: t0)
         }

@@ -117,11 +117,15 @@ struct AppData: Codable, Sendable {
         return changed
     }
 
-    /// Remove stored sleep from days that turned out to have none. A merge
-    /// can't do this: it keeps the old value when the new one is missing.
-    mutating func clearSleep(on dates: Set<String>) -> Bool {
+    /// Remove stored sleep from days that turned out to have none, but only
+    /// where it equals what those days' samples used to add up to: anything
+    /// else came from data this device can't see. A merge can't do this, since
+    /// it keeps the old value when the new one is missing.
+    mutating func clearSleep(matching legacyHours: [String: Double]) -> Bool {
         var changed = false
-        for index in healthMetrics.indices where dates.contains(healthMetrics[index].date) {
+        for index in healthMetrics.indices {
+            guard let hours = legacyHours[healthMetrics[index].date],
+                  let stored = healthMetrics[index].sleepHours, abs(stored - hours) < 0.01 else { continue }
             let previous = healthMetrics[index]
             healthMetrics[index].sleepHours = nil
             healthMetrics[index].sleepDeepHours = nil

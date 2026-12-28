@@ -441,7 +441,9 @@ final class HealthKitSync {
 
         let weeklyMinutes = Self.weeklyExerciseMinutes(byDate, through: to)
 
-        return await Self.saveImport(newMetrics, vacatedSleepDates: Set(sleep.vacatedDates.map(DateFormatting.dateString)),
+        let vacatedSleep = Dictionary(uniqueKeysWithValues: sleep.vacatedHours.map { (DateFormatting.dateString($0.key), $0.value) })
+
+        return await Self.saveImport(newMetrics, vacatedSleep: vacatedSleep,
                                      avgSleep: avgSleep, weeklyMinutes: weeklyMinutes,
                                      windowStart: from, sleepWindowStart: sleepFrom,
                                      store: .shared, defaults: .standard)
@@ -451,25 +453,25 @@ final class HealthKitSync {
     /// history repair is recorded only when the save was not refused and its
     /// window reached every stored day.
     static func saveImport(
-        _ newMetrics: [HealthMetricEntry], vacatedSleepDates: Set<String> = [],
+        _ newMetrics: [HealthMetricEntry], vacatedSleep: [String: Double] = [:],
         avgSleep: Double?, weeklyMinutes: Int?,
         windowStart: Date, sleepWindowStart: Date? = nil,
         store: DataStore, defaults: UserDefaults, now: Date = Date()
     ) async -> Bool? {
-        guard !newMetrics.isEmpty || !vacatedSleepDates.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
+        guard !newMetrics.isEmpty || !vacatedSleep.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
         let sleepStart = sleepWindowStart ?? windowStart
 
         let oldestFetched = earliestMetricDate(newMetrics)
         let oldestFetchedSleep = [
             earliestMetricDate(newMetrics.filter { $0.sleepHours != nil }),
-            vacatedSleepDates.compactMap { DateFormatting.dateFromString($0) }.min(),
+            vacatedSleep.keys.compactMap { DateFormatting.dateFromString($0) }.min(),
         ].compactMap { $0 }.min()
 
         let outcome = await store.mutate { data -> (persist: Bool, result: (changed: Bool, oldestStored: Date?, oldestSleep: Date?)) in
             // Read here: iCloud may have delivered older days during the fetch.
             let oldestStored = earliestMetricDate(data.healthMetrics)
             let oldestSleep = earliestMetricDate(data.healthMetrics.filter { $0.sleepHours != nil })
-            let sleepCleared = data.clearSleep(on: vacatedSleepDates)
+            let sleepCleared = data.clearSleep(matching: vacatedSleep)
             let metricsChanged = data.upsertHealthMetrics(newMetrics)
 
             var profileChanged = false
