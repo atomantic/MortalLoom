@@ -71,6 +71,13 @@ final class GenomeViewModel {
     /// Handle to the in-flight ClinVar `Task.detached`, cancelled for the same
     /// reason as `markerScanTask` (#30).
     private var clinvarScanTask: Task<Void, Never>?
+    /// What `clinvarHits` came from, set only by a completed scan.
+    private var matchedIndexKey: ClinVarService.IndexKey?
+    /// What the running ClinVar scan is reading.
+    private var scanningIndexKey: ClinVarService.IndexKey?
+    var isScanningClinVar: Bool { scanningIndexKey != nil }
+    /// Bumped to discard the result of an older status check.
+    private var clinvarCheckGeneration = 0
 
     // MARK: - Sex filter
     private(set) var sexFilter: SexFilter = .all
@@ -84,9 +91,17 @@ final class GenomeViewModel {
     var isSyncingClinVar: Bool { clinvarSync.isSyncing }
     var clinvarProgress: String { clinvarSync.progress }
     var clinvarError: String? {
-        clinvarDeleteFailed ? "Couldn’t remove all ClinVar files. Please try again." : clinvarSync.error
+        if clinvarDeleteFailed { return "Couldn’t remove all ClinVar files. Please try again." }
+        if clinvarLoadFailed {
+            return "Couldn’t read the ClinVar database. Any matches shown may be out of date. Reopen this tab to retry."
+        }
+        return clinvarSync.error
     }
+    /// The last scan couldn't read the index, so an empty result means nothing.
+    private(set) var clinvarLoadFailed = false
     var clinvarDeleteFailed = false
+    /// False until the first status check lands.
+    private(set) var hasCheckedClinVar = false
     var hasClinVarFiles = false
     var minimumStars: Int = 4
     var themeDisplayLimits: [ClinVarTheme: Int] = [:]
@@ -242,7 +257,8 @@ final class GenomeViewModel {
     /// public reference data and stays.
     private func clearGenomeState() {
         genomeGeneration += 1
-        cancelScans()
+        cancelScanTasks()
+        matchedIndexKey = nil
         allGenomeVariants = []
         genomeVariants = []
         totalVariantCount = 0
@@ -710,7 +726,8 @@ final class GenomeViewModel {
         // (scanSummary / GenomeScanRecord / clinvarHits) for the previous
         // variants once the new import's data arrives (#30).
         markerScanTask?.cancel()
-        clinvarScanTask?.cancel()
+        cancelClinVarScan()
+        matchedIndexKey = nil
 
         isScanning = true
         scanSummary = nil
@@ -735,26 +752,47 @@ final class GenomeViewModel {
                 }
                 self.recomputePriorities()
                 self.tryResolvePendingFinding()
-                self.runClinVarScan()
+                self.loadClinVarStatus()
             }
         }
     }
 
     // MARK: - ClinVar Logic
 
+    /// Refresh the ClinVar status off the main thread (resolving the iCloud container is slow),
+    /// and match again only if the index differs from the one behind the current matches.
     func loadClinVarStatus() {
-        clinvarStatus = ClinVarService.getStatus()
-        hasClinVarFiles = ClinVarService.hasAnyFiles()
-        if clinvarStatus.synced {
-            runClinVarScan()
-        } else {
-            clearClinVarResults()
+        clinvarCheckGeneration += 1
+        let generation = clinvarCheckGeneration
+        Task {
+            let (status, hasFiles, key) = await Task.detached(priority: .userInitiated) {
+                let local = DataStore.localDocumentsDirectory
+                let cloud = DataStore.iCloudDocumentsDirectory
+                let status = ClinVarService.getStatus(local: local, cloud: cloud)
+                let key = status.synced
+                    ? ClinVarService.indexKey(syncedAt: status.syncedAt, local: local, cloud: cloud)
+                    : nil
+                return (status, ClinVarService.hasAnyFiles(), key)
+            }.value
+            // A newer check or a removal supersedes this one.
+            guard generation == clinvarCheckGeneration else { return }
+            clinvarStatus = status
+            hasClinVarFiles = hasFiles
+            hasCheckedClinVar = true
+            guard let key else {
+                clearClinVarResults()
+                return
+            }
+            if ClinVarService.needsScan(current: key, matched: matchedIndexKey, scanning: scanningIndexKey) {
+                runClinVarScan(key: key)
+            }
         }
     }
 
     private func clearClinVarResults() {
-        clinvarScanTask?.cancel()
-        clinvarScanTask = nil
+        cancelClinVarScan()
+        matchedIndexKey = nil
+        clinvarLoadFailed = false
         let hadState = !clinvarHits.isEmpty || !themeDisplayLimits.isEmpty || !expandedThemes.isEmpty || {
             if case .clinvar = selectedFinding { return true }
             return false
@@ -770,25 +808,40 @@ final class GenomeViewModel {
         }
     }
 
-    private func runClinVarScan() {
+    private func runClinVarScan(key: ClinVarService.IndexKey) {
         guard !allGenomeVariants.isEmpty else { return }
 
         // Supersede any in-flight ClinVar scan so a rapid re-import doesn't race
         // two tasks to set clinvarHits from different variant sets (#30).
-        clinvarScanTask?.cancel()
+        cancelClinVarScan()
+        scanningIndexKey = key
+        clinvarLoadFailed = false
 
         let variants = allGenomeVariants
         clinvarScanTask = Task.detached(priority: .userInitiated) {
             // Load + decode the 5–10 MB ClinVar index off the main actor. This is a
             // @MainActor method, so doing the read here would freeze the UI when the
             // genome page first opens with an existing index (issue #29).
-            guard let index = ClinVarService.loadIndex() else { return }
-            let hits = GenomeEngine.scanClinVar(variants: variants, index: index)
+            let hits = ClinVarService.loadIndex().map { GenomeEngine.scanClinVar(variants: variants, index: $0) }
+            // iCloud may swap the file between the status check and the read.
+            let isUnchanged = ClinVarService.indexKey(syncedAt: key.syncedAt) == key
             await MainActor.run {
                 guard !Task.isCancelled else { return }
+                self.scanningIndexKey = nil
+                // Never publish matches from a replaced index; match the new one instead.
+                guard isUnchanged else {
+                    self.loadClinVarStatus()
+                    return
+                }
+                // A failed load records nothing, so the next visit retries.
+                guard let hits else {
+                    self.clinvarLoadFailed = true
+                    self.matchedIndexKey = nil
+                    return
+                }
+                self.matchedIndexKey = key
                 withAnimation {
                     self.clinvarHits = hits
-                    self.clinvarStatus = ClinVarService.getStatus()
                 }
                 self.recomputePriorities()
                 self.tryResolvePendingFinding()
@@ -796,16 +849,28 @@ final class GenomeViewModel {
         }
     }
 
-    /// Cancel any in-flight marker/ClinVar scans. Called from the view's
-    /// `.onDisappear` so leaving the Genome screen mid-scan doesn't leave a
-    /// detached task running (and racing) in the background (#30).
-    func cancelScans() {
-        markerScanTask?.cancel()
+    private func cancelClinVarScan() {
         clinvarScanTask?.cancel()
+        clinvarScanTask = nil
+        scanningIndexKey = nil
+    }
+
+    private func cancelScanTasks() {
+        markerScanTask?.cancel()
+        cancelClinVarScan()
         // A cancelled scan is no longer in progress — clear the flag so the
         // view never strands on a permanent "scanning" spinner if this model
         // outlives the teardown (#30). load() re-runs the scan on return.
         isScanning = false
+    }
+
+    /// Cancel any in-flight marker/ClinVar scans. Called from the view's
+    /// `.onDisappear` so leaving the Genome screen mid-scan doesn't leave a
+    /// detached task running (and racing) in the background (#30).
+    func cancelScans() {
+        // A pending status check must not start a scan after the page is left.
+        clinvarCheckGeneration += 1
+        cancelScanTasks()
     }
 
     func syncClinVar() {
@@ -815,8 +880,8 @@ final class GenomeViewModel {
 
     func deleteClinVar() {
         guard !isSyncingClinVar else { return }
-        clinvarScanTask?.cancel()
-        clinvarScanTask = nil
+        clinvarCheckGeneration += 1
+        cancelClinVarScan()
         let removed = ClinVarService.deleteClinVar()
         let actualStatus = ClinVarService.getStatus()
         clinvarStatus = actualStatus
@@ -826,7 +891,7 @@ final class GenomeViewModel {
         clinvarDeleteFailed = !removed || actualStatus.synced || hasClinVarFiles
         if clinvarDeleteFailed {
             if actualStatus.synced {
-                runClinVarScan()
+                loadClinVarStatus()
             }
         }
         NotificationCenter.default.post(name: .clinvarDidChange, object: nil)

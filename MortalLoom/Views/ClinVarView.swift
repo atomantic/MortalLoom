@@ -71,14 +71,22 @@ struct ClinVarView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if !vm.clinvarStatus.synced {
+                if !vm.hasCheckedClinVar {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                } else if !vm.clinvarStatus.synced {
                     clinvarDownloadPrompt
                 } else if vm.isSyncingClinVar {
                     clinvarSyncingView
                 } else if vm.allGenomeVariants.isEmpty {
                     clinvarMissingGenomeView
                 } else if vm.clinvarHits.isEmpty {
-                    clinvarNoHitsView
+                    if vm.isScanningClinVar {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                    } else if !vm.clinvarLoadFailed {
+                        clinvarNoHitsView
+                    }
                 } else {
                     clinvarSummaryBar(grouped: grouped)
                 }

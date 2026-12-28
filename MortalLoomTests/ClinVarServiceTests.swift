@@ -519,4 +519,36 @@ final class ClinVarServiceTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         }
     }
+
+    // MARK: - Change detection
+
+    func testNeedsScanOnlyWhenTheIndexIsNeitherMatchedNorBeingRead() {
+        let old = ClinVarService.IndexKey(syncedAt: "a", path: "/i", modifiedAt: nil, size: 1)
+        var new = old
+        new.size = 2
+
+        XCTAssertTrue(ClinVarService.needsScan(current: old, matched: nil, scanning: nil))
+        XCTAssertFalse(ClinVarService.needsScan(current: old, matched: old, scanning: nil))
+        XCTAssertFalse(ClinVarService.needsScan(current: old, matched: nil, scanning: old))
+        XCTAssertTrue(ClinVarService.needsScan(current: new, matched: old, scanning: nil))
+        // The running scan will replace the matches, even if they are current now.
+        XCTAssertTrue(ClinVarService.needsScan(current: old, matched: old, scanning: new))
+    }
+
+    func testIndexKeyChangesWhenOnlyTheIndexFileChanges() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("clinvar-index-v3.json")
+        func key() -> ClinVarService.IndexKey {
+            ClinVarService.indexKey(syncedAt: "same", local: directory, cloud: nil)
+        }
+
+        try Data("{}".utf8).write(to: file)
+        let first = key()
+        XCTAssertEqual(key(), first)
+
+        try Data("{ }".utf8).write(to: file)
+        XCTAssertNotEqual(key(), first)
+    }
 }

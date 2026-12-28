@@ -97,6 +97,34 @@ enum ClinVarService {
         return status
     }
 
+    // MARK: - Change Detection
+
+    /// Identifies what matches were computed from. The index file is included because iCloud
+    /// can deliver it after the metadata, leaving `syncedAt` unchanged.
+    struct IndexKey: Equatable, Sendable {
+        var syncedAt: String?
+        var path: String
+        var modifiedAt: Date?
+        var size: Int?
+    }
+
+    static func indexKey(
+        syncedAt: String?,
+        local: URL = DataStore.localDocumentsDirectory,
+        cloud: URL? = DataStore.iCloudDocumentsDirectory
+    ) -> IndexKey {
+        let url = newestFileURL(indexFileName, local: local, cloud: cloud)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return IndexKey(syncedAt: syncedAt, path: url.path,
+                        modifiedAt: attributes?[.modificationDate] as? Date,
+                        size: attributes?[.size] as? Int)
+    }
+
+    /// No scan is needed if the matches already come from `current`, or one is reading it now.
+    static func needsScan(current: IndexKey, matched: IndexKey?, scanning: IndexKey?) -> Bool {
+        current != (scanning ?? matched)
+    }
+
     // MARK: - Load Index
 
     static func loadIndex(
