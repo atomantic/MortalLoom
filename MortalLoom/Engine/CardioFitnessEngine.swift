@@ -237,7 +237,6 @@ enum CardioFitnessEngine {
         }
     }
 
-    /// AHA/ACC 2017 hypertension guidelines.
     struct BloodPressurePoint: Identifiable, Equatable {
         let id: UUID
         let date: Date
@@ -273,6 +272,7 @@ enum CardioFitnessEngine {
             .map(\.element)
     }
 
+    /// AHA/ACC 2017 hypertension guidelines.
     static func classifyBP(systolic: Double, diastolic: Double) -> BPCategory {
         if systolic > 180 || diastolic > 120 { return .crisis }
         if systolic >= 140 || diastolic >= 90 { return .highStage2 }

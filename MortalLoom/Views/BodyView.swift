@@ -791,7 +791,7 @@ struct BodyView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { reading in
-            Text("Delete the \(Int(reading.systolic))/\(Int(reading.diastolic)) reading from \(Self.readingWhen(reading))?")
+            Text("Delete the \(Self.readingValue(reading)) reading from \(Self.readingWhen(reading))?")
         }
     }
 
@@ -821,8 +821,7 @@ struct BodyView: View {
     }
 
     private func bpReadingRow(_ reading: BloodPressureReading) -> some View {
-        // A file from elsewhere can hold values that do not fit in an Int.
-        let value = String(format: "%.0f/%.0f mmHg", reading.systolic, reading.diastolic)
+        let value = Self.readingValue(reading)
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(Self.readingWhen(reading))
@@ -847,6 +846,11 @@ struct BodyView: View {
             .accessibilityLabel("Delete reading \(value) from \(Self.readingWhen(reading))")
         }
         .padding(.vertical, 6)
+    }
+
+    // A file from elsewhere can hold values that do not fit in an Int.
+    private static func readingValue(_ reading: BloodPressureReading) -> String {
+        String(format: "%.0f/%.0f mmHg", reading.systolic, reading.diastolic)
     }
 
     private static func readingWhen(_ reading: BloodPressureReading) -> String {
