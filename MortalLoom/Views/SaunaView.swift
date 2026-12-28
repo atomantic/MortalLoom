@@ -296,7 +296,7 @@ struct SaunaView: View {
                     }
                 }
 
-                DatePicker("Date", selection: $saunaDate, displayedComponents: .date)
+                DatePicker("Date", selection: $saunaDate, in: ...Date(), displayedComponents: .date)
                     .font(.subheadline)
 
                 Button {

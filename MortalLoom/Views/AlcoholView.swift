@@ -444,7 +444,7 @@ struct AlcoholView: View {
                 }
             }
 
-            DatePicker("Date", selection: $alcoDate, displayedComponents: .date)
+            DatePicker("Date", selection: $alcoDate, in: ...Date(), displayedComponents: .date)
                 .foregroundColor(.textPrimary)
 
             Button {

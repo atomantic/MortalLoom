@@ -12,10 +12,8 @@ enum SubstanceEngine {
 
     // MARK: - Generic helpers
 
-    /// Average per-day value across the entire history of a collection of items.
-    /// Each item must expose a `"yyyy-MM-dd"` date string and a numeric value.
-    /// Returns 0 for an empty collection. Used by alcohol/nicotine/sauna stats
-    /// to share the date-bucket arithmetic that previously appeared three times.
+    /// Average per calendar day from the first entry through today, inclusive.
+    /// Ignore future entries and count days without entries as zero.
     static func allTimeAverage<T>(
         items: [T],
         date: KeyPath<T, String>,
@@ -23,22 +21,28 @@ enum SubstanceEngine {
         now: Date = Date()
     ) -> Double {
         guard !items.isEmpty else { return 0 }
-        var earliest = items[0][keyPath: date]
+        let today = DateFormatting.dateString(now)
+        var earliest = today
         var total = 0.0
         for item in items {
+            let day = item[keyPath: date]
+            guard day <= today else { continue }
+            earliest = min(earliest, day)
             total += value(item)
-            let d = item[keyPath: date]
-            if d < earliest { earliest = d }
         }
-        guard let firstDate = DateFormatting.dateFromString(earliest) else { return 0 }
-        let dayCount = max(1, Calendar.current.dateComponents([.day], from: firstDate, to: now).day ?? 1)
-        return total / Double(dayCount)
+        // Count local dates even where a daylight saving change skips midnight.
+        let calendar = Calendar(identifier: .gregorian)
+        guard let firstDate = DateFormatting.dateFromString(earliest),
+              let firstDay = calendar.ordinality(of: .day, in: .era, for: firstDate),
+              let lastDay = calendar.ordinality(of: .day, in: .era, for: now),
+              firstDay <= lastDay else { return 0 }
+        return total / Double(lastDay - firstDay + 1)
     }
 
     /// The `days` calendar dates that end today. Today counts, so a 7-day window
-    /// reaches back six days; future-dated entries are outside it.
+    /// reaches back six days. The minimum window is today alone.
     static func window(days: Int, now: Date = Date()) -> ClosedRange<String> {
-        DateFormatting.dateString(daysAgo: days - 1, from: now)...DateFormatting.dateString(daysAgo: 0, from: now)
+        DateFormatting.dateString(daysAgo: max(1, days) - 1, from: now)...DateFormatting.dateString(now)
     }
 
     /// Average per-day value over the trailing `days` window. Each item exposes a

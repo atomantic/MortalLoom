@@ -280,7 +280,7 @@ struct NicotineView: View {
     private var nicotineDateField: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Date").font(.caption).foregroundColor(.textMuted)
-            DatePicker("", selection: $nicoDate, displayedComponents: .date)
+            DatePicker("", selection: $nicoDate, in: ...Date(), displayedComponents: .date)
                 .labelsHidden()
         }
     }
