@@ -369,7 +369,13 @@ enum ClinVarService {
         return field.dropFirst(leading).dropLast(width(of: scalars.reversed()))
     }
 
+    /// Bytes match like characters only in ASCII: a combining mark joins the character before it.
+    private static func isASCII(_ bytes: some Sequence<UInt8>) -> Bool {
+        bytes.allSatisfy { $0 < 0x80 }
+    }
+
     private static func contains(_ field: Field, _ text: String) -> Bool {
+        guard isASCII(field) else { return String(decoding: field, as: UTF8.self).contains(text) }
         let needle = text.utf8
         guard field.count >= needle.count else { return false }
         return (field.startIndex...(field.endIndex - needle.count)).contains { field[$0...].starts(with: needle) }
@@ -436,9 +442,12 @@ enum ClinVarService {
         let stars = reviewStars[reviewStatus] ?? 0
 
         // Clean conditions
-        let phenotypes = field(.phenotypes)?.split { $0 == UInt8(ascii: ";") || $0 == UInt8(ascii: "|") } ?? []
+        let phenotype = string(field(.phenotypes))
+        let phenotypes = isASCII(phenotype.utf8)
+            ? phenotype.utf8.split { $0 == UInt8(ascii: ";") || $0 == UInt8(ascii: "|") }.map { Substring($0) }
+            : phenotype.split { $0 == ";" || $0 == "|" }
         let conditions = Array(Set(
-            phenotypes.map { string(trimmed($0)) }
+            phenotypes.map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty && $0 != "not specified" && $0 != "not provided" }
         ).prefix(5))
 

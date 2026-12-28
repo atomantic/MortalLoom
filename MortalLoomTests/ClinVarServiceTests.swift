@@ -144,6 +144,7 @@ final class ClinVarServiceTests: XCTestCase {
             fullRow("15", assembly: "grch38"),
             fullRow("16", origin: "somatic"),
             fullRow("17", origin: "\u{A0}somatic"),
+            fullRow("18", origin: "germline\u{301}"),
             "1\tsingle nucleotide variant\tname\tGENE\tPathogenic",
             ""
         ]
@@ -156,6 +157,13 @@ final class ClinVarServiceTests: XCTestCase {
         XCTAssertEqual(result["rs8"]?.severity, "protective")
         XCTAssertEqual(result["rs8"]?.conditions, [])
         XCTAssertEqual(result["rs8"]?.reviewStars, 0)
+    }
+
+    func testDelimiterWithACombiningMarkDoesNotSplitConditions() throws {
+        let row = fullRow("1", phenotypes: "Alpha|\u{301}Beta;Gamma")
+        let result = try index(gzip(fullHeader + "\n" + row))
+
+        XCTAssertEqual(result["rs1"]?.conditions.sorted(), ["Alpha|\u{301}Beta", "Gamma"])
     }
 
     func testMergesDuplicateRsids() throws {
