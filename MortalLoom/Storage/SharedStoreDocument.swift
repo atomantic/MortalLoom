@@ -134,8 +134,15 @@ enum SharedStoreDocument: Codable, Equatable {
     /// and PortOS drop the sync marker on every edit, so a list that is present
     /// was maintained by each writer since it began.
     private static func ancestors(of bytes: Data) -> [String] {
-        (try? parse(bytes))?.fields?[replacementKey]?.fields?[ancestorsKey]?.string?
+        (try? JSONDecoder().decode(LineageOnly.self, from: bytes))?.sync?.ancestors?
             .split(separator: " ").map(String.init) ?? []
+    }
+
+    /// Reads the marker without building the whole document, which every save would pay for.
+    private struct LineageOnly: Decodable {
+        struct Marker: Decodable { let ancestors: String? }
+        let sync: Marker?
+        enum CodingKeys: String, CodingKey { case sync = "_mortalLoomSync" }
     }
 
     /// Record the exact revisions that a new document replaces or combines, so

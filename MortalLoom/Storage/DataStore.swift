@@ -1292,10 +1292,13 @@ actor DataStore {
                     before.healthMetrics = []
                     after.healthMetrics = []
                 }
-                encoded = try SharedStoreDocument.applyingNativeChange(from: encode(before), to: encode(after), over: rawDocument)
+                let (from, to) = (try encode(before), try encode(after))
+                encoded = try SharedStoreDocument.applyingNativeChange(from: from, to: to, over: rawDocument)
                 // An edit that changes nothing, or undoes a queued one, isn't a
-                // new revision.
-                if case .present(let base) = cloudBaseline, try SharedStoreDocument.sameContent(encoded, base) {
+                // new revision. Comparing parses both documents, so skip it for
+                // a real change to the synced copy, which can't match.
+                if case .present(let base) = cloudBaseline, from == to || rawDocument != base,
+                   try SharedStoreDocument.sameContent(encoded, base) {
                     encoded = base
                 }
             } else {
