@@ -305,32 +305,48 @@ enum SharedStoreDocument: Codable, Equatable {
         func stored(_ field: ImportedField, _ side: [String: Self]) -> Self? {
             side[field.value] == .null ? nil : side[field.value]
         }
-        func isImported(_ field: ImportedField, _ side: [String: Self]) -> Bool {
+        func matchesRecord(_ field: ImportedField, _ side: [String: Self]) -> Bool {
             let value = stored(field, side)
             guard let key = field.record else { return value == nil || value?.number != nil }
             guard let value, value.number != nil, let record = side[key] else { return false }
             return record == .boolean(true) || record == value
         }
+        // A record that was already out of date in the base proves nothing: a
+        // writer that doesn't know about records may have typed that old value.
+        func isImported(_ field: ImportedField, _ side: [String: Self]) -> Bool {
+            guard matchesRecord(field, side) else { return false }
+            guard let key = field.record, !matchesRecord(field, base) else { return true }
+            return side[key] != base[key]
+        }
         // Typing the imported value again removes its record, so it is an edit.
         func isUnchanged(_ field: ImportedField, _ side: [String: Self]) -> Bool {
             stored(field, side) == stored(field, base) && (isImported(field, side) || !isImported(field, base))
         }
-        var importsDiffer = false
+        var importsDiffer = false, usesLocal = false, usesRemote = false
         let sources = try reading.map { field in
             if stored(field, local) == stored(field, remote) {
                 return isImported(field, remote) && !isImported(field, local) ? local : remote
             }
-            if isUnchanged(field, local) { return remote }
-            if isUnchanged(field, remote) { return local }
+            if isUnchanged(field, local) {
+                usesRemote = true
+                return remote
+            }
+            if isUnchanged(field, remote) {
+                usesLocal = true
+                return local
+            }
             guard isImported(field, local), isImported(field, remote) else { throw Conflict() }
             importsDiffer = true
             return remote
         }
-        guard importsDiffer else { return sources }
-        guard reading.allSatisfy({
+        guard importsDiffer || (usesLocal && usesRemote) else { return sources }
+        let keepsEveryEdit = reading.allSatisfy {
             isUnchanged($0, local) || isImported($0, local) || stored($0, local) == stored($0, remote)
-        }) else { throw Conflict() }
-        return reading.map { _ in remote }
+        }
+        if keepsEveryEdit { return reading.map { _ in remote } }
+        // Edits to different values still combine.
+        guard !importsDiffer else { throw Conflict() }
+        return sources
     }
 
     private static func isTopLevelHealthMetricRow(_ path: [String]) -> Bool {

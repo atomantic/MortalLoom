@@ -199,10 +199,15 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
         if let v = source.leanBodyMass { leanBodyMass = v }
         if let v = source.physicalEffort { physicalEffort = v }
         if let v = source.breathingDisturbances { breathingDisturbances = v }
-        if let v = source.bloodPressureSystolic { bloodPressureSystolic = v }
-        if let v = source.bloodPressureDiastolic { bloodPressureDiastolic = v }
-        if let v = source.systolicFromHealthKit { systolicFromHealthKit = v }
-        if let v = source.diastolicFromHealthKit { diastolicFromHealthKit = v }
+        // A pressure that already matches keeps its origin: it may be typed.
+        if let v = source.bloodPressureSystolic, v != bloodPressureSystolic {
+            bloodPressureSystolic = v
+            systolicFromHealthKit = source.systolicFromHealthKit
+        }
+        if let v = source.bloodPressureDiastolic, v != bloodPressureDiastolic {
+            bloodPressureDiastolic = v
+            diastolicFromHealthKit = source.diastolicFromHealthKit
+        }
         if let v = source.bloodGlucose { bloodGlucose = v }
         if let v = source.bodyTemperature { bodyTemperature = v }
         if let v = source.wristTemperature { wristTemperature = v }

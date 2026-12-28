@@ -340,12 +340,56 @@ final class AppDataMergeTests: XCTestCase {
         let cloud = day(120, 75, sleep: 7, deep: 1)
         XCTAssertEqual(try merge(base: base, local: local, cloud: cloud).healthMetrics, cloud.healthMetrics)
 
+        // The same applies if each device changed a different value.
+        let ours = day(130, 80, sleep: 4, deep: 1)
+        let theirs = day(120, 85, sleep: 6, deep: 5)
+        XCTAssertEqual(try merge(base: base, local: ours, cloud: theirs).healthMetrics, theirs.healthMetrics)
+        // A reading the cloud didn't change comes from here, whole.
+        XCTAssertEqual(try merge(base: base, local: ours, cloud: base).healthMetrics, ours.healthMetrics)
+
         // Keeping the cloud's reading must not drop the half typed here.
         var typed = local
         typed.healthMetrics[0].bloodPressureSystolic = 142
         assertConflict(base: base, local: typed, cloud: cloud, "systolic typed here")
         typed.healthMetrics[0].bloodPressureSystolic = nil
         assertConflict(base: base, local: typed, cloud: cloud, "systolic cleared here")
+        typed = base
+        typed.healthMetrics[0].bloodPressureSystolic = 142
+        let combined = try merge(base: base, local: typed, cloud: cloud).healthMetrics[0]
+        XCTAssertEqual(combined.bloodPressureSystolic, 142)
+        XCTAssertEqual(combined.bloodPressureDiastolic, 75)
+    }
+
+    func testAnOutdatedRecordInTheBaseDoesNotProveAnImport() throws {
+        // PortOS typed 6 over an imported 4 and kept the record of the 4.
+        let base = withSharedValues(6, imported: false, over: withSharedValues(4, imported: true, over: importBase))
+        var typed = base
+        typed.profile.lifestyle.sleepHoursPerNight = 4
+        typed.healthMetrics[0].bloodPressureSystolic = 4
+        let imported = withSharedValues(8, imported: true, over: base)
+        for keepsSleep in [true, false] {
+            var edited = typed
+            if keepsSleep {
+                edited.healthMetrics = base.healthMetrics
+            } else {
+                edited.profile = base.profile
+            }
+            assertConflict(base: base, local: edited, cloud: imported, "typed here")
+            assertConflict(base: base, local: imported, cloud: edited, "typed on the other device")
+        }
+    }
+
+    func testImportingAnEqualPressureKeepsATypedReadingTyped() {
+        let typed = HealthMetricEntry(date: "2026-12-27", bloodPressureSystolic: 130, bloodPressureDiastolic: 85)
+        var sample = HealthMetricEntry(date: "2026-12-27", bloodPressureSystolic: 130, bloodPressureDiastolic: 80)
+        sample.recordImportedBloodPressure()
+        var data = AppData.empty
+        data.healthMetrics = [typed]
+        XCTAssertTrue(data.upsertHealthMetrics([sample]))
+        XCTAssertNil(data.healthMetrics[0].systolicFromHealthKit)
+        XCTAssertEqual(data.healthMetrics[0].bloodPressureDiastolic, 80)
+        XCTAssertEqual(data.healthMetrics[0].diastolicFromHealthKit, 80)
+        XCTAssertFalse(data.upsertHealthMetrics([sample]))
     }
 
     func testClearingATypedOrImportedBloodPressureIsNotAnImport() {
