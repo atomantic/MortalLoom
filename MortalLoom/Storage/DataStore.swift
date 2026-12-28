@@ -1576,6 +1576,22 @@ actor DataStore {
         updateRecord(\.goals, goal, replacing: original)
     }
 
+    /// `updateGoal(_:replacing:)` for several goals in one write. Each draft is
+    /// merged against the entry in `originals` with its id; if any goal can't
+    /// be merged, none are saved.
+    @discardableResult
+    func updateGoals(_ goals: [Goal], replacing originals: [Goal]) -> Bool {
+        var d = load()
+        for goal in goals {
+            guard let original = originals.first(where: { $0.id == goal.id }),
+                  Self.applyDraft(goal, replacing: original, to: &d[keyPath: \.goals]) else {
+                noteICloudDeferred()
+                return false
+            }
+        }
+        return save(d)
+    }
+
     /// Shared three-way record update for edit forms. `original` is the value
     /// the form was opened with. A record deleted remotely is not resurrected,
     /// and fields/child rows changed remotely since `original` survive the save.
@@ -1586,17 +1602,25 @@ actor DataStore {
         replacing original: T
     ) -> Bool where T.ID == UUID {
         var d = load()
-        guard original.id == draft.id,
-              let idx = d[keyPath: keyPath].firstIndex(where: { $0.id == draft.id }) else {
+        guard Self.applyDraft(draft, replacing: original, to: &d[keyPath: keyPath]) else {
             noteICloudDeferred()
             return false
         }
-        guard let merged = Self.mergeDraft(draft, original: original, current: d[keyPath: keyPath][idx]) else {
-            noteICloudDeferred()
-            return false
-        }
-        d[keyPath: keyPath][idx] = merged
         return save(d)
+    }
+
+    /// Three-way merge of `draft` into `records`. Leaves `records` untouched and
+    /// returns `false` when the record is gone or the edits diverge.
+    private static func applyDraft<T: Codable & Equatable & Identifiable>(
+        _ draft: T,
+        replacing original: T,
+        to records: inout [T]
+    ) -> Bool where T.ID == UUID {
+        guard original.id == draft.id,
+              let idx = records.firstIndex(where: { $0.id == draft.id }),
+              let merged = mergeDraft(draft, original: original, current: records[idx]) else { return false }
+        records[idx] = merged
+        return true
     }
 
     /// `removalMarker` is `genomeDataRemovedAt` as it was when the scanned

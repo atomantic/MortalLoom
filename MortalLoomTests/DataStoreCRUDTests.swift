@@ -481,6 +481,47 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: local), try Data(contentsOf: cloud))
     }
 
+    func testUpdateGoalsSavesAllOrNoneAndRetriesOnceAfterCloudRefusal() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let waiting = dir.appendingPathComponent("waiting")
+        let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: {
+            FileManager.default.fileExists(atPath: waiting.path) ? .notDownloaded : .current
+        })
+        var seeded = AppData.empty
+        seeded.goals = [Goal(title: "North Star"), Goal(title: "Pillar")]
+        let initial = try JSONEncoder().encode(seeded)
+        try initial.write(to: cloud)
+        let originals = await store.getData().goals
+        var drafts = originals
+        drafts[0].checkIns.append(GoalCheckIn(progressPct: 0, note: "Monthly rethink"))
+        drafts[1].status = .abandoned
+
+        try Data().write(to: waiting)
+        let refused = await store.updateGoals(drafts, replacing: originals)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(try Data(contentsOf: local), initial)
+        XCTAssertEqual(try Data(contentsOf: cloud), initial)
+
+        try FileManager.default.removeItem(at: waiting)
+        let saved = await store.updateGoals(drafts, replacing: originals)
+        XCTAssertTrue(saved)
+        let persisted = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: cloud))
+        XCTAssertEqual(persisted.goals, drafts)
+
+        // One goal that can't be merged holds back the others.
+        var next = drafts
+        next[0].title = "Renamed"
+        let missing = Goal(title: "Deleted elsewhere")
+        let partial = await store.updateGoals(next + [missing], replacing: drafts + [missing])
+        XCTAssertFalse(partial)
+        let after = await store.getData()
+        XCTAssertEqual(after.goals, drafts)
+    }
+
     func testSaveProfileAndCountdownMode() async {
         let profile = HealthProfile(birthDate: "1990-05-01", biologicalSex: .male, lifestyle: .default)
         let original = await DataStore.shared.getData().profile

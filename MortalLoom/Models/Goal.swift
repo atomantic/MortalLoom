@@ -321,6 +321,9 @@ enum ReflectionPrompts {
     /// answered in their last 5 check-ins on that goal, plus an optional
     /// currently-displayed prompt (for the "rotate" button). Centralises the
     /// rotation pattern repeated across CheckInSheet and WeeklyReviewSheet.
+    /// When `current` is in the pool, the search starts after it and wraps
+    /// around, skipping recently answered prompts. If every other prompt was
+    /// answered recently, it returns the next prompt in pool order.
     static func nextPrompt(
         for goal: Goal?,
         excluding current: String? = nil,
@@ -328,7 +331,11 @@ enum ReflectionPrompts {
     ) -> String {
         var recent = Set((goal?.checkIns ?? []).suffix(5).compactMap { $0.promptAnswered })
         if let current { recent.insert(current) }
-        return pick(from: pool, excludingRecent: recent)
+        guard let current, let currentIndex = pool.firstIndex(of: current), !pool.isEmpty else {
+            return pick(from: pool, excludingRecent: recent)
+        }
+        let ordered = (1...pool.count).map { pool[(currentIndex + $0) % pool.count] }
+        return ordered.first { !recent.contains($0) } ?? ordered[0]
     }
 }
 
