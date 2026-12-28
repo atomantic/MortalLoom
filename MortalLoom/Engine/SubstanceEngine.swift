@@ -35,10 +35,10 @@ enum SubstanceEngine {
         return total / Double(dayCount)
     }
 
-    /// First date of the `days` calendar dates that end today. Today counts, so a
-    /// 7-day window reaches back six days.
-    static func windowStart(days: Int, now: Date = Date()) -> String {
-        DateFormatting.dateString(daysAgo: days - 1, from: now)
+    /// The `days` calendar dates that end today. Today counts, so a 7-day window
+    /// reaches back six days; future-dated entries are outside it.
+    static func window(days: Int, now: Date = Date()) -> ClosedRange<String> {
+        DateFormatting.dateString(daysAgo: days - 1, from: now)...DateFormatting.dateString(daysAgo: 0, from: now)
     }
 
     /// Average per-day value over the trailing `days` window. Each item exposes a
@@ -52,8 +52,8 @@ enum SubstanceEngine {
         value: (T) -> Double,
         now: Date = Date()
     ) -> Double {
-        let cutoff = windowStart(days: days, now: now)
-        let total = items.filter { $0[keyPath: date] >= cutoff }.reduce(0.0) { $0 + value($1) }
+        let dates = window(days: days, now: now)
+        let total = items.filter { dates.contains($0[keyPath: date]) }.reduce(0.0) { $0 + value($1) }
         return total / Double(max(1, days))
     }
 
@@ -64,8 +64,8 @@ enum SubstanceEngine {
     }
 
     static func weeklyTotalStandardDrinks(drinks: [AlcoholDrink], now: Date = Date()) -> Double {
-        let cutoff = windowStart(days: 7, now: now)
-        return drinks.filter { $0.date >= cutoff }.reduce(0.0) { $0 + $1.standardDrinks }
+        let dates = window(days: 7, now: now)
+        return drinks.filter { dates.contains($0.date) }.reduce(0.0) { $0 + $1.standardDrinks }
     }
 
     static func allTimeAverageGrams(drinks: [AlcoholDrink], now: Date = Date()) -> Double {
@@ -73,8 +73,8 @@ enum SubstanceEngine {
     }
 
     static func alcoholRisk(drinks: [AlcoholDrink], sex: BiologicalSex?, now: Date = Date()) -> AlcoholRisk {
-        let cutoff = windowStart(days: 7, now: now)
-        let recentDrinks = drinks.filter { $0.date >= cutoff }
+        let dates = window(days: 7, now: now)
+        let recentDrinks = drinks.filter { dates.contains($0.date) }
 
         // Round away binary floating-point noise so a total of exactly N standard
         // drinks doesn't compare as just over or under N.
@@ -109,8 +109,8 @@ enum SubstanceEngine {
     }
 
     static func weeklyTotalMg(entries: [NicotineEntry], now: Date = Date()) -> Double {
-        let cutoff = windowStart(days: 7, now: now)
-        return entries.filter { $0.date >= cutoff }.reduce(0.0) { $0 + $1.totalMg }
+        let dates = window(days: 7, now: now)
+        return entries.filter { dates.contains($0.date) }.reduce(0.0) { $0 + $1.totalMg }
     }
 
     static func allTimeAverageMg(entries: [NicotineEntry], now: Date = Date()) -> Double {
@@ -124,12 +124,12 @@ enum SubstanceEngine {
     }
 
     static func weeklyTotalMinutes(sessions: [SaunaSession], now: Date = Date()) -> Int {
-        let cutoff = windowStart(days: 7, now: now)
-        return sessions.filter { $0.date >= cutoff }.reduce(0) { $0 + $1.durationMinutes }
+        let dates = window(days: 7, now: now)
+        return sessions.filter { dates.contains($0.date) }.reduce(0) { $0 + $1.durationMinutes }
     }
 
     static func weeklySessionCount(sessions: [SaunaSession], now: Date = Date()) -> Int {
-        let cutoff = windowStart(days: 7, now: now)
-        return sessions.filter { $0.date >= cutoff }.count
+        let dates = window(days: 7, now: now)
+        return sessions.filter { dates.contains($0.date) }.count
     }
 }

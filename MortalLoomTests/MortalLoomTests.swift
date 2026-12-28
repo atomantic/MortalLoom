@@ -1737,12 +1737,21 @@ final class SubstanceEngineTests: XCTestCase {
     }
 
     func testWeeklyWindowIsSevenCalendarDates() {
+        let now = DateFormatting.dateFromString("2024-01-10")!
         // One drink on each of eight dates is seven drinks in the last week.
         let drinks = (0...7).map {
-            AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: DateFormatting.dateString(daysAgo: $0))
+            AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: DateFormatting.dateString(daysAgo: $0, from: now))
         }
-        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .moderate)
-        XCTAssertEqual(SubstanceEngine.weeklyTotalStandardDrinks(drinks: drinks), 7.0, accuracy: 0.01)
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female, now: now), .moderate)
+        XCTAssertEqual(SubstanceEngine.weeklyTotalStandardDrinks(drinks: drinks, now: now), 7.0, accuracy: 0.01)
+    }
+
+    func testWeeklyWindowExcludesFutureDates() {
+        let now = DateFormatting.dateFromString("2024-01-10")!
+        let drinks = [AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 4, date: "2024-01-11")]
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female, now: now), .low)
+        XCTAssertEqual(SubstanceEngine.weeklyTotalStandardDrinks(drinks: drinks, now: now), 0)
+        XCTAssertEqual(SubstanceEngine.rollingAverageGrams(drinks: drinks, days: 7, now: now), 0)
     }
 
     func testAlcoholRiskExactHeavyLimitSurvivesFloatingPointError() {

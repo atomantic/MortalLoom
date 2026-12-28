@@ -44,7 +44,7 @@ final class OverviewViewModel {
     // Date strings, refreshed on each recalculate so a day boundary crossed
     // while the app was backgrounded is reflected on the next data load.
     private(set) var todayStr: String = DateFormatting.todayString()
-    private(set) var weekAgoStr: String = SubstanceEngine.windowStart(days: 7)
+    private(set) var weekAgoStr: String = SubstanceEngine.window(days: 7).lowerBound
 
     // Pre-sorted arrays to avoid sorting in the render path.
     private(set) var sortedBloodTests: [BloodTest] = []
@@ -215,7 +215,7 @@ final class OverviewViewModel {
 
     private func recalculate() {
         todayStr = DateFormatting.todayString()
-        weekAgoStr = SubstanceEngine.windowStart(days: 7)
+        weekAgoStr = SubstanceEngine.window(days: 7).lowerBound
 
         // Only the longevity clock needs a birth date; goals, habits, genome
         // and notifications are refreshed either way.
