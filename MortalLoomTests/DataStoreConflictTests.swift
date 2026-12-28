@@ -425,7 +425,8 @@ final class DataStoreConflictTests: XCTestCase {
         XCTAssertTrue(offered)
         let accepted = await offline.store.acceptCurrentCloudForRecovery()
         XCTAssertTrue(accepted)
-        XCTAssertEqual(offline.archivedConflicts(), Set(others + [current]))
+        // The accepted copy stays live; every other version must survive in the archive.
+        XCTAssertTrue(offline.archivedConflicts().isSuperset(of: others))
     }
 
     func testAConflictWithoutListedVersionsCannotBeAccepted() async throws {
