@@ -373,6 +373,11 @@ final class AppDataMergeTests: XCTestCase {
         var retyped = day(120, 85, sleep: 6, deep: 1)
         retyped.healthMetrics[0].systolicFromHealthKit = nil
         assertConflict(base: base, local: retyped, cloud: cloud, "systolic marked as typed here")
+
+        // Both imports read the same new systolic, so their readings still differ.
+        let oursNew = day(130, 85, sleep: 6, deep: 1)
+        let theirsNew = day(130, 80, sleep: 6, deep: 1)
+        XCTAssertEqual(try merge(base: base, local: oursNew, cloud: theirsNew).healthMetrics, theirsNew.healthMetrics)
     }
 
     func testAnOutdatedRecordInTheBaseDoesNotProveAnImport() throws {
@@ -392,6 +397,26 @@ final class AppDataMergeTests: XCTestCase {
             assertConflict(base: base, local: edited, cloud: imported, "typed here")
             assertConflict(base: base, local: imported, cloud: edited, "typed on the other device")
         }
+    }
+
+    func testAMergeDoesNotKeepARecordThatATypedValueHappensToMatch() throws {
+        // Another writer typed 6 over an imported 4, then typed 4 again.
+        let base = withSharedValues(6, imported: false, over: withSharedValues(4, imported: true, over: importBase))
+        var local = base
+        local.healthMetrics[0].bloodPressureSystolic = 4
+        var cloud = base
+        cloud.healthMetrics[0].hrv = 40
+
+        let result = try merge(base: base, local: local, cloud: cloud)
+        XCTAssertEqual(result.healthMetrics[0].bloodPressureSystolic, 4)
+        XCTAssertNil(result.healthMetrics[0].systolicFromHealthKit)
+        // As the next base, it must still protect the typed value.
+        var later = result
+        later.healthMetrics[0].bloodPressureSystolic = 8
+        later.healthMetrics[0].recordImportedBloodPressure()
+        var here = result
+        here.healthMetrics[0].bloodPressureSystolic = 9
+        assertConflict(base: result, local: here, cloud: later, "typed here")
     }
 
     func testImportingAnEqualPressureKeepsATypedReadingTyped() {

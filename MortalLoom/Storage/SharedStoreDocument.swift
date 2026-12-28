@@ -295,13 +295,13 @@ enum SharedStoreDocument: Codable, Equatable {
         ]
     ]
 
-    /// The side to take each value and its record from. Two imports that differ
+    /// The merged values of one reading, with their records. Two imports that differ
     /// aren't a conflict, since both read Apple Health and nobody typed either
     /// value: keep the cloud's whole reading. A value typed or cleared by the
     /// user on either side needs review.
-    private static func readingSources(
+    private static func mergedReading(
         _ reading: [ImportedField], base: [String: Self], local: [String: Self], remote: [String: Self]
-    ) throws -> [[String: Self]] {
+    ) throws -> [String: Self] {
         func stored(_ field: ImportedField, _ side: [String: Self]) -> Self? {
             side[field.value] == .null ? nil : side[field.value]
         }
@@ -322,6 +322,29 @@ enum SharedStoreDocument: Codable, Equatable {
         func isUnchanged(_ field: ImportedField, _ side: [String: Self]) -> Bool {
             stored(field, side) == stored(field, base) && (isImported(field, side) || !isImported(field, base))
         }
+        func holdsNoTypedEdit(_ field: ImportedField, _ side: [String: Self]) -> Bool {
+            isUnchanged(field, side) || isImported(field, side)
+        }
+        // A record the side's value only happens to match would pass for an
+        // import in the next merge, so it isn't kept.
+        func merged(_ sources: [[String: Self]]) -> [String: Self] {
+            var result: [String: Self] = [:]
+            for (field, side) in zip(reading, sources) {
+                result[field.value] = side[field.value]
+                if let key = field.record, isImported(field, side) || !matchesRecord(field, side) {
+                    result[key] = side[key]
+                }
+            }
+            return result
+        }
+        let cloudReading = reading.map { _ in remote }
+        // Two imports of the reading: take one whole, even where they agree on
+        // the value that changed.
+        let bothImported = [local, remote].allSatisfy { side in
+            reading.allSatisfy { holdsNoTypedEdit($0, side) }
+                && reading.contains { !isUnchanged($0, side) }
+        }
+        if bothImported { return merged(cloudReading) }
         var importsDiffer = false, usesLocal = false, usesRemote = false
         let sources = try reading.map { field in
             if stored(field, local) == stored(field, remote) {
@@ -339,10 +362,7 @@ enum SharedStoreDocument: Codable, Equatable {
             importsDiffer = true
             return remote
         }
-        guard importsDiffer || (usesLocal && usesRemote) else { return sources }
-        func holdsNoTypedEdit(_ field: ImportedField, _ side: [String: Self]) -> Bool {
-            isUnchanged(field, side) || isImported(field, side)
-        }
+        guard importsDiffer || (usesLocal && usesRemote) else { return merged(sources) }
         // The cloud's whole reading must not drop an edit made here, not even
         // one that only marks an equal value as typed. Without two differing
         // imports, a value typed there combines instead, as it would if the
@@ -351,10 +371,10 @@ enum SharedStoreDocument: Codable, Equatable {
             holdsNoTypedEdit($0, local)
                 || (stored($0, local) == stored($0, remote) && !isImported($0, remote))
         } && (importsDiffer || reading.allSatisfy { holdsNoTypedEdit($0, remote) })
-        if takesCloud { return reading.map { _ in remote } }
+        if takesCloud { return merged(cloudReading) }
         // Edits to different values still combine.
         guard !importsDiffer else { throw Conflict() }
-        return sources
+        return merged(sources)
     }
 
     private static func isTopLevelHealthMetricRow(_ path: [String]) -> Bool {
@@ -567,13 +587,9 @@ enum SharedStoreDocument: Codable, Equatable {
             var merged: [String: Self] = [:]
             var settled: Set<String> = []
             for reading in importedReadings[path] ?? [] {
-                let sources = try readingSources(reading, base: previous, local: left, remote: right)
-                for (field, source) in zip(reading, sources) {
-                    for key in [field.value, field.record].compactMap({ $0 }) {
-                        merged[key] = source[key]
-                        settled.insert(key)
-                    }
-                }
+                let values = try mergedReading(reading, base: previous, local: left, remote: right)
+                merged.merge(values) { _, new in new }
+                settled.formUnion(reading.flatMap { [$0.value, $0.record].compactMap { $0 } })
             }
             for field in Set(previous.keys).union(left.keys).union(right.keys).subtracting(settled) {
                 merged[field] = try mergeValue(previous[field], left[field], right[field], path: path + [field])
