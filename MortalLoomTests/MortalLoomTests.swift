@@ -841,6 +841,7 @@ final class DateFormattingTests: XCTestCase {
         XCTAssertNil(DateFormatting.dateFromString(""))
         XCTAssertNil(DateFormatting.dateFromString("2026-02-30"))
         XCTAssertNil(DateFormatting.dateFromString("2026-13-45"))
+        XCTAssertNil(DateFormatting.dateFromString("2026-+3-01"))
     }
 
     func testDatesSkippedByMidnightClockChangeParseAndRoundTrip() {

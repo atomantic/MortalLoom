@@ -99,7 +99,9 @@ enum DateFormatting {
     /// back as the same year, month and day (rejects 2026-02-30 and similar).
     private static func dateSkippedByMidnightChange(_ str: String) -> Date? {
         let parts = str.split(separator: "-", omittingEmptySubsequences: false)
+        let isDigits = { (part: Substring) in part.allSatisfy { $0.isASCII && $0.isNumber } }
         guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              parts.allSatisfy(isDigits),
               let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .autoupdatingCurrent
