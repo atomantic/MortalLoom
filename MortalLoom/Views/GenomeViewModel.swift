@@ -11,6 +11,9 @@ final class GenomeImportState {
     fileprivate var error: String?
     /// Bumped for each saved import, so other models drop the older genome.
     fileprivate var savedCount = 0
+    /// `savedCount` as of the last import whose scan record was saved. Kept
+    /// here so a cancelled import scan is still recorded by the next one.
+    fileprivate var recordedCount = 0
 }
 
 /// Owns the Genome screen's data loading, scan orchestration, ClinVar sync,
@@ -713,11 +716,18 @@ final class GenomeViewModel {
         let variants = allGenomeVariants
         let markers = GenomeEngine.allCuratedMarkers
         let marker = removalMarker
+        // A new import is always saved, dated now, even if its totals match.
+        let importCount = imports.savedCount
+        let followsImport = importCount != imports.recordedCount
         markerScanTask = Task.detached(priority: .userInitiated) {
             let summary = GenomeEngine.fullScan(variants: variants, markers: markers)
             if Task.isCancelled { return }
             let record = GenomeScanRecord.from(summary)
-            await DataStore.shared.saveGenomeScanRecord(record, removalMarker: marker)
+            let saved = await DataStore.shared.saveGenomeScanRecord(
+                record, removalMarker: marker, onlyIfResultsChanged: !followsImport)
+            if saved, followsImport {
+                await MainActor.run { self.imports.recordedCount = max(self.imports.recordedCount, importCount) }
+            }
             // Deleted mid-scan: don't show results; the sync reload clears up.
             guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
             await MainActor.run {

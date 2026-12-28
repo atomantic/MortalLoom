@@ -1721,6 +1721,35 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(current?.scannedAt, record(at: 20).scannedAt)
     }
 
+    func testRescanWithUnchangedResultsDoesNotRewriteTheDataFile() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        func record(at time: TimeInterval, haplotype: String? = "e3/e4",
+                    revision: Int? = nil) -> GenomeScanRecord {
+            GenomeScanRecord(scannedAt: Date(timeIntervalSince1970: time), apoeHaplotype: haplotype,
+                             apoeStatus: nil, categoryRisks: [:], rulesRevision: revision)
+        }
+        let marker = await f.store.getData().genomeDataRemovedAt
+        _ = await f.store.saveGenomeScanRecord(record(at: 20), removalMarker: marker)
+        let before = try Data(contentsOf: f.cloud)
+
+        let skipped = await f.store.saveGenomeScanRecord(record(at: 30), removalMarker: marker,
+                                                         onlyIfResultsChanged: true)
+        XCTAssertTrue(skipped)
+        XCTAssertEqual(try Data(contentsOf: f.cloud), before)
+
+        _ = await f.store.saveGenomeScanRecord(record(at: 35, revision: 1), removalMarker: marker,
+                                               onlyIfResultsChanged: true)
+        let recounted = await f.store.getData().genomeScanRecord
+        XCTAssertEqual(recounted?.rulesRevision, 1)
+        XCTAssertEqual(recounted?.scannedAt, Date(timeIntervalSince1970: 20))
+
+        _ = await f.store.saveGenomeScanRecord(record(at: 40, haplotype: "e3/e3"), removalMarker: marker,
+                                               onlyIfResultsChanged: true)
+        let changed = await f.store.getData().genomeScanRecord
+        XCTAssertEqual(changed?.scannedAt, Date(timeIntervalSince1970: 40))
+    }
+
     func testImportingAnOlderExportKeepsTheDeletion() async throws {
         let f = try await makeGenomeFixture()
         defer { try? FileManager.default.removeItem(at: f.dir) }

@@ -1722,14 +1722,23 @@ actor DataStore {
     /// `removalMarker` is `genomeDataRemovedAt` as it was when the scanned
     /// genome was read. A scan outliving a deletion is refused: task
     /// cancellation alone cannot stop a save that is already queued.
+    /// `onlyIfResultsChanged` is for rescans of an already imported genome:
+    /// nothing is written (and `true` returned) when the findings match. Matching
+    /// findings from newer rules save the revision but keep the scan's date.
     @discardableResult
     func saveGenomeScanRecord(_ record: GenomeScanRecord, removalMarker: Int?,
-                              replacing expected: GenomeScanRecord? = nil) -> Bool {
+                              replacing expected: GenomeScanRecord? = nil,
+                              onlyIfResultsChanged: Bool = false) -> Bool {
         var d = load()
         guard d.genomeDataRemovedAt == removalMarker else { return false }
         // A recount must not overwrite a scan saved since it started.
         if let expected, d.genomeScanRecord?.scannedAt != expected.scannedAt
             || d.genomeScanRecord?.rulesRevision != expected.rulesRevision { return false }
+        var record = record
+        if onlyIfResultsChanged, let saved = d.genomeScanRecord, saved.hasSameResults(as: record) {
+            if (saved.rulesRevision ?? 0) >= (record.rulesRevision ?? 0) { return true }
+            record.scannedAt = saved.scannedAt
+        }
         d.genomeScanRecord = record
         return save(d)
     }
