@@ -372,9 +372,12 @@ final class ClinVarServiceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        for name in ["clinvar-index-v2.json", "clinvar-meta-v2.json"] {
-            try Data(#"{"synced":true}"#.utf8).write(to: directory.appendingPathComponent(name))
-        }
+        // A well-formed index, so only its file name can keep it from loading
+        let index = try JSONEncoder().encode(fullIndex([fullRow("1", allele: 1)]))
+        XCTAssertNotNil(GenomeEngine.parseClinVarIndex(data: index))
+        try index.write(to: directory.appendingPathComponent("clinvar-index-v2.json"))
+        try Data(#"{"synced":true,"variantCount":1}"#.utf8)
+            .write(to: directory.appendingPathComponent("clinvar-meta-v2.json"))
 
         XCTAssertEqual(ClinVarService.getStatus(local: directory, cloud: nil).outdated, true)
         XCTAssertNil(ClinVarService.loadIndex(local: directory, cloud: nil))
