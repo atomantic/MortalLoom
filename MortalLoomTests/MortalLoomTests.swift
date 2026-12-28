@@ -851,16 +851,18 @@ final class DateFormattingTests: XCTestCase {
             NSTimeZone.resetSystemTimeZone()
         }
 
-        let cases: [(zone: String, day: String)] = [
-            ("America/Santiago", "2026-09-06"),
-            ("Africa/Cairo", "2026-04-24"),
-            ("America/Sao_Paulo", "1987-10-25"),
+        // Expected value is the first instant that exists on that local day (the end of the skipped 00:00).
+        let cases: [(zone: String, day: String, firstInstantUTC: String)] = [
+            ("America/Santiago", "2026-09-06", "2026-09-06T04:00:00Z"),
+            ("Africa/Cairo", "2026-04-24", "2026-04-23T22:00:00Z"),
+            ("America/Sao_Paulo", "1987-10-25", "1987-10-25T03:00:00Z"),
         ]
-        for (zone, day) in cases {
+        let utc = ISO8601DateFormatter()
+        for (zone, day, instant) in cases {
             setenv("TZ", zone, 1)
             NSTimeZone.resetSystemTimeZone()
             let date = DateFormatting.dateFromString(day)
-            XCTAssertNotNil(date, "\(day) in \(zone) should parse")
+            XCTAssertEqual(date, utc.date(from: instant), "\(day) in \(zone) should resolve to its first valid instant")
             if let date {
                 XCTAssertEqual(DateFormatting.dateString(date), day, "\(day) in \(zone) should round trip")
             }
