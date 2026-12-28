@@ -726,7 +726,7 @@ final class GenomeViewModel {
             let saved = await DataStore.shared.saveGenomeScanRecord(
                 record, removalMarker: marker, onlyIfResultsChanged: !followsImport)
             if saved, followsImport {
-                await MainActor.run { self.imports.recordedCount = importCount }
+                await MainActor.run { self.imports.recordedCount = max(self.imports.recordedCount, importCount) }
             }
             // Deleted mid-scan: don't show results; the sync reload clears up.
             guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
