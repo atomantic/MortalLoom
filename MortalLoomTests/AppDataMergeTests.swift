@@ -728,4 +728,16 @@ final class AppDataMergeTests: XCTestCase {
         XCTAssertEqual(rows.count, 2)
         XCTAssertEqual(Set(rows.compactMap { $0["id"] as? String }), Set([id1, id2]))
     }
+
+    func testRawDocumentParsingKeepsEveryJSONValueKind() throws {
+        let bytes = Data(#"{"yes":true,"no":false,"one":1,"zero":0,"fraction":-2.5,"big":18446744073709551615,"text":"1","word":"true","blank":"","none":null,"object":{},"array":[],"nested":[[0,false,null,"0"]]}"#.utf8)
+        let expected: SharedStoreDocument = .object([
+            "yes": .boolean(true), "no": .boolean(false), "one": .number(1), "zero": .number(0),
+            "fraction": .number(Decimal(-5) / 2), "big": .number(Decimal(UInt64.max)),
+            "text": .string("1"), "word": .string("true"), "blank": .string(""), "none": .null,
+            "object": .object([:]), "array": .array([]),
+            "nested": .array([.array([.number(0), .boolean(false), .null, .string("0")])])
+        ])
+        XCTAssertEqual(try SharedStoreDocument.parse(bytes), expected)
+    }
 }
