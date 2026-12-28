@@ -114,11 +114,16 @@ struct Goal: Codable, Identifiable, Sendable, Equatable {
         checkIns.last?.progressPct ?? 0
     }
 
-    var isOverdue: Bool {
+    var isOverdue: Bool { isOverdue(now: Date()) }
+
+    /// Evaluates overdue status as of an explicit `now`; `isOverdue` uses the current date.
+    func isOverdue(now: Date) -> Bool {
         guard let target = targetDate,
               let targetD = DateFormatting.dateFromString(target),
-              status == .active, !isDeferred() else { return false }
-        return Date() > targetD
+              status == .active, !isDeferred(now: now) else { return false }
+        // targetD is local midnight at the start of the due day; a goal is only
+        // overdue once that day has passed, not as soon as it begins.
+        return Calendar.current.startOfDay(for: now) > targetD
     }
 
     var daysSinceLastCheckIn: Int {
@@ -316,6 +321,9 @@ enum ReflectionPrompts {
     /// answered in their last 5 check-ins on that goal, plus an optional
     /// currently-displayed prompt (for the "rotate" button). Centralises the
     /// rotation pattern repeated across CheckInSheet and WeeklyReviewSheet.
+    /// When `current` is in the pool, the search starts after it and wraps
+    /// around, skipping recently answered prompts. If every other prompt was
+    /// answered recently, it returns the next prompt in pool order.
     static func nextPrompt(
         for goal: Goal?,
         excluding current: String? = nil,
@@ -323,7 +331,11 @@ enum ReflectionPrompts {
     ) -> String {
         var recent = Set((goal?.checkIns ?? []).suffix(5).compactMap { $0.promptAnswered })
         if let current { recent.insert(current) }
-        return pick(from: pool, excludingRecent: recent)
+        guard let current, let currentIndex = pool.firstIndex(of: current), !pool.isEmpty else {
+            return pick(from: pool, excludingRecent: recent)
+        }
+        let ordered = (1...pool.count).map { pool[(currentIndex + $0) % pool.count] }
+        return ordered.first { !recent.contains($0) } ?? ordered[0]
     }
 }
 

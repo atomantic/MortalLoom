@@ -31,7 +31,7 @@
 
 - **Longevity Clock**: Life expectancy adjusted for genetics, biomarkers, lifestyle, and Apple Health
 - **Epigenetic Age**: Track biological vs chronological age
-- **Blood Tests**: 50+ lab markers with reference ranges and trend tracking
+- **Blood Tests**: 40+ lab markers with reference ranges and trend tracking
 - **Body Composition**: Weight, body fat, and eye prescription history
 - **Substance Tracking**: Alcohol and nicotine logging with NIAAA risk levels
 - **Genome Analysis**: Upload 23andMe/AncestryDNA data, cross-reference ClinVar
@@ -71,6 +71,34 @@ xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
   -destination 'platform=iOS Simulator,name=iPhone 17' \
   -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
 ```
+
+### Local tests
+
+```sh
+# Existing complete iOS unit-test gate.
+./scripts/test-native.sh
+# Optional native macOS unit suite or both suites.
+./scripts/test-native.sh --macos
+./scripts/test-native.sh --all
+# Focused iteration; run the complete applicable gate before shipping.
+./scripts/test-native.sh --ios --only-testing MortalLoomTests_iOS/SomeTestSuite
+```
+
+Regenerate the tracked Xcode project with `xcodegen generate` after changing
+`project.yml` (or pass `--regenerate-project`). The script uses checkout-local,
+platform-specific DerivedData, limits Xcode jobs, and disables parallel
+XCTest workers. When the optional slashdo native lane is installed, the script
+shares its host-wide queue and simulator ownership/cleanup with other
+projects; it detects standard Codex, Claude and OpenCode installations, or
+use `SLASHDO_NATIVE_XCODE=/path/to/native-xcode.sh`. An invalid explicit
+helper path fails instead of bypassing the queue. Without slashdo, direct
+Xcode fallback remains available, warns that no host-wide lock is held,
+and never explicitly boots, shuts down or erases devices. Xcode may leave a
+simulator booted; avoid concurrent fallback native jobs.
+Select an explicit available iPhone simulator with `--simulator-id YOUR_UDID`
+or `MORTALLOOM_TEST_SIMULATOR_ID=YOUR_UDID` for the local deploy test gate.
+The deploy gate still runs the complete iOS unit suite for every release
+platform unless its existing explicit skip flag is supplied.
 
 ### Deploy to TestFlight
 

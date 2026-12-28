@@ -52,16 +52,23 @@ struct ClinVarView: View {
                         }
 
                         Button(role: .destructive, action: { showDeleteConfirmation = true }) {
-                            Label(!vm.clinvarStatus.synced ? "Retry Remove" : "Remove", systemImage: "trash")
+                            Label(isRetryingRemoval ? "Retry Remove" : "Remove", systemImage: "trash")
                                 .font(.caption)
                                 .fontWeight(.medium)
                                 .foregroundColor(.danger)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(!vm.clinvarStatus.synced ? "Retry removing ClinVar database" : "Remove ClinVar database")
+                        .accessibilityLabel(isRetryingRemoval ? "Retry removing ClinVar database" : "Remove ClinVar database")
 
                         Spacer()
                     }
+                }
+
+                if vm.clinvarStatus.outdated == true && !vm.isSyncingClinVar {
+                    Text("Your saved ClinVar database is out of date and may show wrong results. Download it again to see your matches.")
+                        .font(.caption)
+                        .foregroundColor(.warning)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if !vm.clinvarStatus.synced {
@@ -105,6 +112,11 @@ struct ClinVarView: View {
                 }
             }
         }
+    }
+
+    /// Files left without a usable database mean a removal failed, unless they are an old-format one.
+    private var isRetryingRemoval: Bool {
+        !vm.clinvarStatus.synced && (vm.clinvarDeleteFailed || vm.clinvarStatus.outdated != true)
     }
 
     private func clinvarSummaryBar(grouped: [(theme: ClinVarTheme, hits: [ClinVarHit])]) -> some View {
@@ -243,11 +255,12 @@ struct ClinVarView: View {
 
     private var clinvarNoHitsView: some View {
         HStack(spacing: 8) {
-            Image(systemName: "checkmark.shield.fill")
-                .foregroundColor(.success)
-            Text("No pathogenic variants found in your genome data.")
+            Image(systemName: "info.circle")
+                .foregroundColor(.textMuted)
+            Text("No ClinVar matches in this file. Consumer DNA tests check only some variants, so this does not rule out a genetic condition.")
                 .font(.caption)
                 .foregroundColor(.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -412,8 +425,11 @@ struct ClinVarView: View {
                         .font(.caption2)
                         .fontWeight(.medium)
                         .foregroundColor(clinvarSeverityColor(hit.entry.severity))
-                    if hit.entry.submissions > 1 {
-                        Text("\(hit.entry.submissions) submissions")
+                    Text(hit.copiesLabel)
+                        .font(.caption2)
+                        .foregroundColor(.textSecondary)
+                    if let submissions = hit.entry.submissions, submissions > 1 {
+                        Text("\(submissions) submitters")
                             .font(.caption2)
                             .foregroundColor(.textMuted)
                     }

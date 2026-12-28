@@ -273,7 +273,7 @@ struct LifestyleView: View {
                 Image(systemName: "info.circle")
                     .font(.caption)
                     .foregroundColor(.textMuted)
-                Text("Country LE is based on WHO 2022 data relative to the US SSA baseline. Air quality reflects long-term PM2.5 exposure impact.")
+                Text("Country LE is based on WHO 2022 data relative to the US SSA baseline. Air quality reflects long-term PM2.5 exposure impact. Auto-detect uses today's reading. Choose the level that matches your usual air.")
                     .font(.system(size: 10))
                     .foregroundColor(.textMuted)
                 CitationBadge(
@@ -806,10 +806,7 @@ struct LifestyleView: View {
     // MARK: - Helpers
 
     private var parsedBMI: Double? {
-        let trimmed = bmiText.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-        guard let value = Double(trimmed), value.isFinite else { return nil }
-        return value
+        DecimalInput.parse(bmiText)
     }
 
     private var exerciseColor: Color {
@@ -902,7 +899,7 @@ struct LifestyleView: View {
     }
 
     private static func displayBMI(_ profile: HealthProfile) -> String {
-        profile.lifestyle.bmi.map { String(format: "%.1f", $0) } ?? ""
+        profile.lifestyle.bmi.map { String(format: "%.1f", locale: .current, $0) } ?? ""
     }
 
     private var hasDraft: Bool {

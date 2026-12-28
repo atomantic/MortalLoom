@@ -232,6 +232,29 @@ final class GoalEngineViewModelTests: XCTestCase {
         XCTAssertTrue(withoutHabit.effectiveNeedsCheckInIds.contains(goalId))
     }
 
+    func testViewModelSnoozedStaleGoalIsNotFlaggedForAttention() {
+        // A goal snoozed to a future date must not nag: no check-in flag and
+        // no attention count, even though its check-in interval has lapsed.
+        var g = goal(title: "Snoozed")
+        g.createdDate = DateFormatting.dateString(daysAgo: 30)
+        g.checkInIntervalDays = 7
+        g.deferredUntil = DateFormatting.dateString(daysAgo: -5)
+        let vm = GoalEngine.buildGoalsViewModel(from: appData(goals: [g]))
+        XCTAssertFalse(vm.effectiveNeedsCheckInIds.contains(g.id))
+        XCTAssertEqual(vm.attentionCount, 0)
+    }
+
+    func testViewModelExpiredSnoozeGoalIsFlaggedForAttentionAgain() {
+        // Once the snooze date has passed, the stale goal counts again.
+        var g = goal(title: "Snooze expired")
+        g.createdDate = DateFormatting.dateString(daysAgo: 30)
+        g.checkInIntervalDays = 7
+        g.deferredUntil = DateFormatting.dateString(daysAgo: 1)
+        let vm = GoalEngine.buildGoalsViewModel(from: appData(goals: [g]))
+        XCTAssertTrue(vm.effectiveNeedsCheckInIds.contains(g.id))
+        XCTAssertEqual(vm.attentionCount, 1)
+    }
+
     // MARK: - alignmentScore
 
     /// A daily habit linked to `parent`, completed today so it has a non-zero
@@ -299,6 +322,28 @@ final class GoalEngineViewModelTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(score), 80 * 0.4 + contribution * 0.6, accuracy: 0.0001)
     }
 
+    func testAlignmentScoreLeavesOutUnmetHabitInFirstPeriod() throws {
+        let rootId = UUID()
+        let root = goalWithId(rootId, title: "Pillar", type: .subApex)
+        let goals = [root, goal(title: "A", parent: rootId, progress: 80)]
+        let today = "2026-06-10"
+        let now = try XCTUnwrap(DateFormatting.dateFromString(today))
+        func score(_ goals: [Goal], _ habit: Habit) -> Double? {
+            GoalEngine.alignmentScore(for: root, in: goals, habits: [habit], now: now)
+        }
+        for period in [HabitCadencePeriod.daily, .weekly] {
+            var habit = Habit(name: "New", cadence: HabitCadence(period: period, target: 1),
+                              parentGoalId: rootId, createdDate: today)
+            XCTAssertEqual(score(goals, habit), 80)
+            XCTAssertNil(score([root], habit))
+
+            habit.completions = [HabitCompletion(date: today)]
+            XCTAssertEqual(
+                try XCTUnwrap(score(goals, habit)),
+                80 * 0.7 + 100 * 0.3, accuracy: 0.0001)
+        }
+    }
+
     func testAlignmentScoreIgnoresArchivedHabit() {
         let rootId = UUID()
         let root = goalWithId(rootId, title: "Pillar", type: .subApex)
@@ -308,5 +353,91 @@ final class GoalEngineViewModelTests: XCTestCase {
         // An inactive habit doesn't count, so the score stays the goal-only average.
         let score = GoalEngine.alignmentScore(for: root, in: goals, habits: [archived])
         XCTAssertEqual(try XCTUnwrap(score), 80, accuracy: 0.0001)
+    }
+
+    // MARK: - milestoneProgressChanged
+
+    private let milestones = [
+        GoalMilestone(title: "5k", completed: true, completedDate: "2026-01-01"),
+        GoalMilestone(title: "10k"),
+    ]
+
+    func testMilestoneProgressUnchangedWhenNothingEdited() {
+        XCTAssertFalse(GoalEngine.milestoneProgressChanged(from: milestones, to: milestones))
+        XCTAssertFalse(GoalEngine.milestoneProgressChanged(from: [], to: []))
+    }
+
+    func testMilestoneProgressUnchangedByRenameOrReorder() {
+        var edited = Array(milestones.reversed())
+        edited[0].title = "Ten kilometres"
+        XCTAssertFalse(GoalEngine.milestoneProgressChanged(from: milestones, to: edited))
+    }
+
+    func testMilestoneProgressChangedByCompleting() {
+        var edited = milestones
+        edited[1].completed = true
+        XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: edited))
+    }
+
+    func testMilestoneProgressChangedByReopening() {
+        var edited = milestones
+        edited[0].completed = false
+        XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: edited))
+    }
+
+    func testMilestoneProgressChangedByAddingOrRemoving() {
+        let added = milestones + [GoalMilestone(title: "Half")]
+        XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: added))
+        XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: [milestones[0]]))
+    }
+}
+
+// MARK: - Reflection prompt rotation
+
+final class ReflectionPromptRotationTests: XCTestCase {
+
+    private let pool = ["p0", "p1", "p2", "p3"]
+
+    func testRepeatedTapsCycleThroughEveryPromptBeforeRepeating() {
+        var current = ReflectionPrompts.pick(from: pool)
+        var seen = [current]
+        for _ in 0..<(pool.count - 1) {
+            current = ReflectionPrompts.nextPrompt(for: nil, excluding: current, pool: pool)
+            seen.append(current)
+        }
+        XCTAssertEqual(Set(seen), Set(pool))
+        XCTAssertEqual(seen, ["p0", "p1", "p2", "p3"])
+    }
+
+    func testWrapsAroundToTheStartOfThePool() {
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: nil, excluding: "p3", pool: pool), "p0")
+    }
+
+    func testSkipsRecentlyAnsweredPrompts() {
+        let goal = Goal(
+            title: "G",
+            checkIns: [GoalCheckIn(date: "2026-12-01", promptAnswered: "p1")]
+        )
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: goal, excluding: "p0", pool: pool), "p2")
+    }
+
+    func testFallsBackToNextInOrderWhenEveryOtherPromptWasRecent() {
+        let goal = Goal(
+            title: "G",
+            checkIns: pool.dropFirst().map { GoalCheckIn(date: "2026-12-01", promptAnswered: $0) }
+        )
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: goal, excluding: "p0", pool: pool), "p1")
+    }
+
+    func testOnePromptPoolReturnsThatPrompt() {
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: nil, excluding: "only", pool: ["only"]), "only")
+        XCTAssertEqual(ReflectionPrompts.nextPrompt(for: nil, excluding: nil, pool: ["only"]), "only")
+    }
+
+    func testSameInputGivesSameOutput() {
+        XCTAssertEqual(
+            ReflectionPrompts.nextPrompt(for: nil, excluding: "p1", pool: pool),
+            ReflectionPrompts.nextPrompt(for: nil, excluding: "p1", pool: pool)
+        )
     }
 }

@@ -63,26 +63,22 @@ if [ ! -f ~/.private_keys/"$KEY_FILENAME" ]; then
     echo "🔑 Symlinked API key to ~/.private_keys/"
 fi
 
-# Strip alpha from app icons (App Store rejects icons with alpha/transparency).
-# MortalLoom's design pipeline occasionally produces RGBA PNGs; this is a
-# safety net, not a substitute for correct asset export.
-python3 -c "
-from PIL import Image
-from pathlib import Path
-fixed = False
-for p in Path('MortalLoom/App/Assets.xcassets/AppIcon.appiconset').glob('AppIcon-*.png'):
-    img = Image.open(p)
-    if img.mode == 'RGBA':
-        bg = Image.new('RGB', img.size, (0, 0, 0))
-        bg.paste(img, mask=img.split()[3])
-        bg.save(p)
-        fixed = True
-    elif img.mode != 'RGB':
-        img.convert('RGB').save(p)
-        fixed = True
-if fixed:
-    print('🎨 Stripped alpha from app icons')
-"
+# App Store Connect rejects app icons with transparency. Check only: fixing the
+# source images is left to whoever exports them. sips ships with macOS.
+ICON_DIR="MortalLoom/App/Assets.xcassets/AppIcon.appiconset"
+BAD_ICONS=false
+for icon in "$ICON_DIR"/AppIcon-*.png; do
+    ICON_ALPHA=$(sips -g hasAlpha "$icon" 2>&1 || true)
+    case "$ICON_ALPHA" in
+        *"hasAlpha: no"*)  ;;
+        *"hasAlpha: yes"*) echo "❌ App icon has transparency: $icon"; BAD_ICONS=true ;;
+        *)                 echo "❌ Could not read app icon: $icon"; BAD_ICONS=true ;;
+    esac
+done
+if $BAD_ICONS; then
+    echo "❌ App Store Connect rejects icons with transparency. Re-export the icons above as opaque PNGs."
+    exit 1
+fi
 
 PROJECT="MortalLoom.xcodeproj"
 BUILD_DIR="$SCRIPT_DIR/build"
@@ -91,8 +87,6 @@ BUILD_DIR="$SCRIPT_DIR/build"
 SCHEME_IOS="MortalLoom_iOS"
 SCHEME_MACOS="MortalLoom_macOS"
 SCHEME_WATCH="MortalLoom_watchOS"
-SCHEME_TEST="MortalLoom_iOS"
-TEST_BUNDLE="MortalLoomTests_iOS"
 APP_NAME="MortalLoom"
 
 AVAILABLE_SCHEMES=$(xcodebuild -project "$PROJECT" -list 2>/dev/null || true)
@@ -142,9 +136,16 @@ echo "📦 Build number: $CURRENT_BUILD → $NEW_BUILD"
 DEPLOY_SUCCESS=false
 rollback_build_bump() {
     if [ "$DEPLOY_SUCCESS" = "false" ]; then
-        echo "↩️  Rolling back build number bump (deploy did not complete)..."
-        cp "$ORIG_PROJECT_YML" project.yml 2>/dev/null || true
-        cp "$ORIG_PBXPROJ" "$PROJECT/project.pbxproj" 2>/dev/null || true
+        # UPLOADED_ONE is defined later in the script, so default it here.
+        if [ "${UPLOADED_ONE:-false}" = "true" ]; then
+            # App Store Connect already has this build number; keep the bump so the next deploy uses a new one.
+            echo "⚠️  Build $NEW_BUILD was already uploaded, so the build number bump is kept."
+            echo "   Commit project.yml and $PROJECT/project.pbxproj before the next deploy."
+        else
+            echo "↩️  Rolling back build number bump (deploy did not complete)..."
+            cp "$ORIG_PROJECT_YML" project.yml 2>/dev/null || true
+            cp "$ORIG_PBXPROJ" "$PROJECT/project.pbxproj" 2>/dev/null || true
+        fi
     fi
     rm -f "$ORIG_PROJECT_YML" "$ORIG_PBXPROJ"
 }
@@ -155,46 +156,8 @@ xcodegen generate
 
 if ! $SKIP_TESTS; then
     echo "🧪 Running tests..."
-    DESTINATION=$(
-        SIMINFO=$(xcrun simctl list devices available -j | python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-preferred = ['iPhone 17 Pro', 'iPhone 17', 'iPhone 16 Pro', 'iPhone 16', 'iPhone 15']
-for name in preferred:
-    for runtime, devices in data.get('devices', {}).items():
-        if 'iOS' not in runtime:
-            continue
-        parts = runtime.replace('com.apple.CoreSimulator.SimRuntime.iOS-', '').split('-')
-        os_ver = '.'.join(parts)
-        for d in devices:
-            if d.get('isAvailable') and d.get('name') == name:
-                print(f'{name},{os_ver}'); sys.exit(0)
-for runtime, devices in data.get('devices', {}).items():
-    if 'iOS' not in runtime:
-        continue
-    parts = runtime.replace('com.apple.CoreSimulator.SimRuntime.iOS-', '').split('-')
-    os_ver = '.'.join(parts)
-    for d in devices:
-        if d.get('isAvailable') and 'iPhone' in d.get('name', ''):
-            print(f\"{d['name']},{os_ver}\"); sys.exit(0)
-" 2>/dev/null)
-        SIM_NAME="${SIMINFO%%,*}"
-        SIM_OS="${SIMINFO##*,}"
-        if [ -n "$SIM_NAME" ] && [ -n "$SIM_OS" ]; then
-            echo "platform=iOS Simulator,name=$SIM_NAME,OS=$SIM_OS"
-        else
-            echo "platform=iOS Simulator,name=iPhone 16,OS=18.6"
-        fi
-    )
-    echo "📱 Test destination: $DESTINATION"
-    if ! xcodebuild test \
-        -project "$PROJECT" \
-        -scheme "$SCHEME_TEST" \
-        -only-testing:"$TEST_BUNDLE" \
-        -destination "$DESTINATION" \
-        -configuration Debug \
-        CODE_SIGNING_ALLOWED=NO \
-        -quiet; then
+    # Preserve the existing full iOS unit gate for every selected release platform.
+    if ! ./scripts/test-native.sh --ios --project-ready; then
         echo "❌ iOS unit tests failed — deployment stopped before archiving." >&2
         exit 1
     fi

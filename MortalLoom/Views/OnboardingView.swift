@@ -329,7 +329,7 @@ struct OnboardingView: View {
         stepContainer {
             stepIcon("iphone.and.arrow.forward")
             stepTitle("Apple Health lives on iPhone")
-            stepDescription("HealthKit is only available on iPhone and iPad. Install MortalLoom there to pull in steps, heart rate, sleep, and blood markers — it'll sync to this Mac automatically via iCloud.")
+            stepDescription("HealthKit is only available on iPhone and iPad. Install MortalLoom there to pull in steps, heart rate, sleep, and weight — it'll sync to this Mac automatically via iCloud.")
 
             Spacer(minLength: 20)
 
@@ -376,7 +376,7 @@ struct OnboardingView: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 48))
                                 .foregroundColor(.warning)
-                            Text("Health permission request failed. You can try again via Settings > Privacy > Health.")
+                            Text("Health permission request failed. You can try again in MortalLoom under Settings → Data → Apple Health → Connect.")
                                 .font(.subheadline)
                                 .foregroundColor(.textSecondary)
                                 .multilineTextAlignment(.center)
@@ -384,9 +384,10 @@ struct OnboardingView: View {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 48))
                                 .foregroundColor(.green)
-                            Text("Health access granted")
+                            Text("Request sent. If no Health data appears, check MortalLoom's access in the Health app.")
                                 .font(.subheadline)
                                 .foregroundColor(.textSecondary)
+                                .multilineTextAlignment(.center)
                         }
                     }
                 } else {
@@ -1229,11 +1230,14 @@ struct OnboardingView: View {
             case .saved:
                 break
             }
-            // Respect an explicit opt-out when the wizard is run again.
-            if UserDefaults.standard.object(forKey: NotificationService.weeklyReviewEnabledKey) == nil {
-                UserDefaults.standard.set(true, forKey: NotificationService.weeklyReviewEnabledKey)
-            }
             UserDefaults.standard.set(true, forKey: AppConstants.hasCompletedOnboardingKey)
+            // Asks for notification permission and schedules the reminder,
+            // unless the user opted out before running the wizard again.
+            // Not awaited: the macOS prompt is a banner that can sit unanswered,
+            // and the wizard shouldn't stay open waiting for it.
+            if NotificationService.shared.isWeeklyReviewEnabled {
+                Task { await NotificationService.shared.setWeeklyReviewEnabled(true) }
+            }
             NotificationCenter.default.post(name: .profileDidChange, object: nil)
             isPresented = false
         }

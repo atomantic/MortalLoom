@@ -7,8 +7,9 @@ import Foundation
 /// `DeepLinkRouter.parse(_:)`.
 ///
 /// Sheet-presenting routes (goal edit, goal reflect, weekly review, monthly
-/// rethink) navigate to the owning page AND post a request the destination
-/// view observes to open the target sheet — see `applySideEffects()`.
+/// rethink) navigate to the owning page AND queue + post a request the
+/// destination view consumes to open the target sheet — see
+/// `applySideEffects()`.
 enum DeepLinkRoute: Equatable, Sendable {
     /// Navigate to the given page without opening any sheet.
     case page(AppPage)
@@ -38,29 +39,36 @@ enum DeepLinkRoute: Equatable, Sendable {
         }
     }
 
-    /// Apply the non-navigation side effects a route implies — posting the
-    /// sheet-open requests the destination views observe (goal edit, goal
-    /// reflect, weekly review, monthly rethink) and pre-selecting the Habits
-    /// alcohol tab. Keeps the dispatch in one place so the iOS and macOS
-    /// `onOpenURL` handlers and the notification-tap handler stay identical:
+    /// Apply the non-navigation side effects a route implies — queueing and
+    /// posting the sheet-open requests the destination views consume (goal
+    /// edit, goal reflect, weekly review, monthly rethink) and pre-selecting
+    /// the Habits alcohol tab. The queued `NavigationFocus` target covers a
+    /// destination view that hasn't mounted yet; callers must navigate (and
+    /// clear superseded targets) first. Keeps the dispatch in one place so the
+    /// `onOpenURL` handler and the notification-tap handler stay identical:
     /// they navigate via `targetPage`, then call this. `parse(_:)` itself stays
     /// pure; the effects live here, at the call site.
     @MainActor
     func applySideEffects(center: NotificationCenter = .default) {
         switch self {
         case .goalEdit(let id):
+            NavigationFocus.queue(.goalEdit(id))
             center.post(name: .openGoalEdit, object: id)
         case .goalReflect(let id):
+            NavigationFocus.queue(.goalReflect(id))
             center.post(name: .openGoalReflect, object: id)
         case .weeklyReview:
+            NavigationFocus.queue(.weeklyReview)
             center.post(name: .openWeeklyReview, object: nil)
         case .monthlyRethink:
+            NavigationFocus.queue(.monthlyRethink)
             center.post(name: .openMonthlyRethink, object: nil)
         case .substancesAlias:
             // Legacy mortalloom://substances alias — land on the alcohol tab.
             UserDefaults.standard.set(HabitTab.alcohol.rawValue, forKey: HabitTab.selectedKey)
         case .page:
-            break
+            // The newest link wins, even over a sheet queued for the same page.
+            NavigationFocus.clear()
         }
     }
 }
@@ -131,7 +139,7 @@ extension Notification.Name {
     static let navigateToPage = Notification.Name("navigateToPage")
     /// Posted with a `UUID` object to request the edit sheet (or pillar
     /// dashboard, for a life-pillar sub-apex) for a specific goal. GoalsView
-    /// observes this and opens the target once data has loaded. Used by the
+    /// observes this and opens the queued target once data has loaded. Used by the
     /// `mortalloom://goal/<uuid>` deep link from notifications and widgets.
     static let openGoalEdit = Notification.Name("openGoalEdit")
     /// Posted with a `UUID` object to request the check-in / reflect sheet
@@ -176,12 +184,18 @@ enum NavigationFocus {
         case bloodMarker(String)
         case lifestyleField(LifestyleField)
         case habitTab(HabitTab)
+        case goalEdit(UUID)
+        case goalReflect(UUID)
+        case weeklyReview
+        case monthlyRethink
 
         var targetPage: AppPage {
             switch self {
             case .bloodMarker: .blood
             case .lifestyleField: .lifestyle
             case .habitTab: .habits
+            case .goalEdit, .goalReflect: .goals
+            case .weeklyReview, .monthlyRethink: .overview
             }
         }
     }
@@ -201,6 +215,10 @@ enum NavigationFocus {
     static var pendingHabitTab: HabitTab? {
         if case .habitTab(let tab) = pendingTarget { return tab }
         return nil
+    }
+
+    static func queue(_ target: PendingTarget) {
+        pendingTarget = target
     }
 
     static func clear() {
@@ -234,6 +252,28 @@ enum NavigationFocus {
         if let tab, pending != tab { return nil }
         pendingTarget = nil
         return pending
+    }
+
+    static func consumeGoalEdit(matching id: UUID) -> Bool {
+        consume(.goalEdit(id))
+    }
+
+    static func consumeGoalReflect(matching id: UUID) -> Bool {
+        consume(.goalReflect(id))
+    }
+
+    static func consumeWeeklyReview() -> Bool {
+        consume(.weeklyReview)
+    }
+
+    static func consumeMonthlyRethink() -> Bool {
+        consume(.monthlyRethink)
+    }
+
+    private static func consume(_ target: PendingTarget) -> Bool {
+        guard pendingTarget == target else { return false }
+        pendingTarget = nil
+        return true
     }
 
     /// Route a `.bloodMarkerKey` genome action bridge to Blood -> Tests and

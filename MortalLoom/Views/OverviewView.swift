@@ -18,6 +18,8 @@ struct OverviewView: View {
     @State private var editingGoal: Goal?
     @State private var showWeeklyReview = false
     @State private var showMonthlyRethink = false
+    /// Review sheets read the loaded goals, so queued links wait for this.
+    @State private var hasLoaded = false
     @State private var selectedChartYear: Int?
     @AppStorage(HabitTab.selectedKey) private var habitsTab: HabitTab = .myHabits
     @AppStorage(GenomeTab.selectedKey) private var genomeTab: GenomeTab = .bioAge
@@ -59,12 +61,12 @@ struct OverviewView: View {
         }
         // Deep links from the weekly-review / monthly-rethink reminder
         // notifications (mortalloom://review/weekly|monthly). Overview is the
-        // owning page for both sheets, so it opens them directly on request.
+        // owning page for both sheets.
         .onReceive(NotificationCenter.default.publisher(for: .openWeeklyReview)) { _ in
-            showWeeklyReview = true
+            presentPendingReview()
         }
         .onReceive(NotificationCenter.default.publisher(for: .openMonthlyRethink)) { _ in
-            showMonthlyRethink = true
+            presentPendingReview()
         }
         .sheet(isPresented: $showCitations) { CitationsView() }
         .sheet(isPresented: $showAddGoal) {
@@ -82,10 +84,9 @@ struct OverviewView: View {
                     return saved
                 },
                 onAddChild: { newChild in
-                    Task {
-                        await DataStore.shared.addGoal(newChild)
-                        await loadData()
-                    }
+                    let saved = await DataStore.shared.addGoal(newChild)
+                    await loadData()
+                    return saved
                 }
             )
         }
@@ -106,10 +107,9 @@ struct OverviewView: View {
                     }
                 },
                 onAddChild: { newChild in
-                    Task {
-                        await DataStore.shared.addGoal(newChild)
-                        await loadData()
-                    }
+                    let saved = await DataStore.shared.addGoal(newChild)
+                    await loadData()
+                    return saved
                 }
             )
         }
@@ -120,24 +120,19 @@ struct OverviewView: View {
                 allGoals: vm.data.goals,
                 habits: vm.data.habits
             ) { updated in
-                Task {
-                    guard let originalApex else { return }
-                    await DataStore.shared.updateGoal(updated, replacing: originalApex)
-                    await loadData()
-                }
+                guard let originalApex else { return false }
+                let saved = await DataStore.shared.updateGoal(updated, replacing: originalApex)
+                // Reload after the sheet has stamped the review date, so the CTA clears.
+                if saved { Task { await loadData() } }
+                return saved
             }
         }
         .sheet(isPresented: $showMonthlyRethink) {
-            let originalGoals = vm.data.goals
             MonthlyRethinkSheet(
-                allGoals: originalGoals,
+                allGoals: vm.data.goals,
                 habits: vm.data.habits,
-                onSaveGoal: { updated in
-                    Task {
-                        guard let original = originalGoals.first(where: { $0.id == updated.id }) else { return }
-                        await DataStore.shared.updateGoal(updated, replacing: original)
-                        await loadData()
-                    }
+                onSaveGoals: { goals, originals in
+                    await DataStore.shared.updateGoals(goals, replacing: originals)
                 },
                 onComplete: {
                     Task { await loadData() }
@@ -470,11 +465,24 @@ struct OverviewView: View {
 
     // MARK: - Data Loading
 
+    /// Opens the sheet for a queued review deep link, consuming it so it opens
+    /// only once. A reload can outlive this view, so a departed one leaves the
+    /// link queued.
+    private func presentPendingReview() {
+        guard hasLoaded, isVisible else { return }
+        if NavigationFocus.consumeWeeklyReview() {
+            showWeeklyReview = true
+        } else if NavigationFocus.consumeMonthlyRethink() {
+            showMonthlyRethink = true
+        }
+    }
+
     /// View-side load: delegates data + engine orchestration to the view-model,
     /// then applies the first-launch section collapse (a UI-only preference the
     /// view owns).
     private func loadData() async {
         await vm.load()
+        hasLoaded = true
         // First-launch section state: the sections default to collapsed so the
         // first frame doesn't flash tall empty "—" placeholders. Once data has
         // loaded, expand them a single time iff a profile with a birth date
@@ -516,6 +524,7 @@ struct OverviewView: View {
             // can still apply the expansion. Until then the collapsed defaults
             // stand, which is exactly the no-data first-launch screen we want.
         }
+        presentPendingReview()
     }
 
     // MARK: - Goal Prompt Card
@@ -606,7 +615,7 @@ struct OverviewView: View {
                         }
                     }
                     .frame(height: 8)
-                    Text("Average progress across your active supporting goals.")
+                    Text("Average progress across your supporting goals, plus 30% habit streak health when habits are linked.")
                         .font(.caption2)
                         .foregroundColor(.textMuted)
                 }

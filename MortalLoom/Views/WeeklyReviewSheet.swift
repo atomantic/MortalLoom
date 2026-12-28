@@ -20,7 +20,8 @@ struct WeeklyReviewSheet: View {
     let apex: Goal?
     let allGoals: [Goal]
     let habits: [Habit]
-    let onSave: (Goal) -> Void
+    /// Returns `false` when the write was refused, which keeps the sheet open.
+    let onSave: (Goal) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,6 +32,8 @@ struct WeeklyReviewSheet: View {
     // before they've even touched the slider.
     @State private var alignmentRating: Double = 5
     @State private var commitmentsText: String = ""
+    @State private var isSaving = false
+    @State private var saveRefused = false
 
     enum Step: Int, CaseIterable {
         case review, reflect, rate, commit
@@ -67,13 +70,18 @@ struct WeeklyReviewSheet: View {
                 Divider()
                 navigationFooter
             }
+            // Edits made while a save is pending would be dropped on dismiss.
+            .disabled(isSaving)
+            .saveRefusedNotice(saveRefused)
             .background(Color.bg)
             .navigationTitle("Weekly Review")
             .inlineNavigationTitle()
             .macSheetFrame()
+            .interactiveDismissDisabled(isSaving)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Skip") { dismiss() }
+                        .disabled(isSaving)
                 }
             }
             .onAppear {
@@ -394,9 +402,13 @@ struct WeeklyReviewSheet: View {
             commitments: commitmentsList,
             promptAnswered: selectedPrompt
         ))
-        UserDefaults.standard.set(DateFormatting.todayString(), forKey: WeeklyReview.lastDateKey)
-        onSave(updated)
-        dismiss()
+        commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) {
+            let saved = await onSave(updated)
+            if saved {
+                UserDefaults.standard.set(DateFormatting.todayString(), forKey: WeeklyReview.lastDateKey)
+            }
+            return saved
+        }
     }
 
     // MARK: Computed metrics

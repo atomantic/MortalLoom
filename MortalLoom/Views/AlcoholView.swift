@@ -542,25 +542,16 @@ struct AlcoholView: View {
     // MARK: - Actions
 
     private func quickAddAlcohol(_ preset: AlcoholPreset) async {
-        let saved: Bool
-        let today = substanceTodayString()
-        if let original = alcoholDrinks.first(where: { $0.name == preset.name && $0.oz == preset.oz && $0.abv == preset.abv && $0.date == today }) {
-            var existing = original
-            existing.count += 1
-            saved = await DataStore.shared.updateAlcoholDrink(existing, replacing: original)
-        } else {
-            let drink = AlcoholDrink(name: preset.name, oz: preset.oz, abv: preset.abv, count: 1, date: today)
-            saved = await DataStore.shared.addAlcoholDrink(drink)
-        }
+        let saved = await DataStore.shared.logAlcoholPreset(preset, date: substanceTodayString())
         await loadData()
         guard saved else { return }
         showToast($toastMessage, message: "\(preset.name) logged")
     }
 
     private func addCustomAlcohol() async {
-        guard let volume = Double(alcoVolume),
-              let abv = Double(alcoABV),
-              let count = Double(alcoCount) else { return }
+        guard let volume = DecimalInput.parse(alcoVolume),
+              let abv = DecimalInput.parse(alcoABV),
+              let count = DecimalInput.parse(alcoCount) else { return }
         let oz = volume * alcoVolumeUnit.toOz
         let drink = AlcoholDrink(
             name: alcoName,
@@ -601,7 +592,7 @@ private struct AlcoholPresetFields: View {
             .keyboardType(.decimalPad)
             #endif
         Button("Add") {
-            guard let oz = Double(newOz), let abv = Double(newABV), !newName.isEmpty else { return }
+            guard let oz = DecimalInput.parse(newOz), let abv = DecimalInput.parse(newABV), !newName.isEmpty else { return }
             onAdd(AlcoholPreset(name: newName, oz: oz, abv: abv))
             newName = ""
             newOz = ""
@@ -635,9 +626,9 @@ private struct AlcoholEditSheet: View {
         self.onSave = onSave
         self.onDelete = onDelete
         _editAlcoName = State(initialValue: drink.name)
-        _editAlcoOz = State(initialValue: String(format: "%.1f", drink.oz))
-        _editAlcoABV = State(initialValue: String(format: "%.1f", drink.abv))
-        _editAlcoCount = State(initialValue: String(format: "%g", drink.count))
+        _editAlcoOz = State(initialValue: DecimalInput.format(drink.oz))
+        _editAlcoABV = State(initialValue: DecimalInput.format(drink.abv))
+        _editAlcoCount = State(initialValue: DecimalInput.format(drink.count))
         _editAlcoDate = State(initialValue: DateFormatting.dateFromString(drink.date) ?? Date())
     }
 
@@ -687,9 +678,9 @@ private struct AlcoholEditSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        guard let oz = Double(editAlcoOz),
-                              let abv = Double(editAlcoABV),
-                              let count = Double(editAlcoCount) else { return }
+                        guard let oz = DecimalInput.parse(editAlcoOz),
+                              let abv = DecimalInput.parse(editAlcoABV),
+                              let count = DecimalInput.parse(editAlcoCount) else { return }
                         let updated = AlcoholDrink(
                             id: drink.id,
                             name: editAlcoName,

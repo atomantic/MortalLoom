@@ -105,12 +105,13 @@ enum RecommendationEngine {
         // Smoking — biggest single factor
         switch lifestyle.smokingStatus {
         case .current:
+            let gain = DeathClockEngine.smokingImpact(.former) - DeathClockEngine.smokingImpact(.current)
             recs.append(Recommendation(
                 id: "quit-smoking",
                 icon: "nosign",
                 title: "Quit Smoking",
-                detail: "Quitting could add up to 10 years. Even becoming a former smoker gains +8 years over current.",
-                yearsGained: 10.0,
+                detail: "Quitting adds about \(Int(gain.rounded())) years to your estimate.",
+                yearsGained: gain,
                 targetPage: 4, // lifestyle
                 citationIds: [
                     CitationLibrary.dollSmoking2004.id,
@@ -357,7 +358,8 @@ enum RecommendationEngine {
                 title: "Add epigenetic test",
                 detail: "Track your biological age vs chronological age with tests like TruDiagnostic or GrimAge.",
                 yearsGained: 0,
-                targetPage: 1, // body
+                targetPage: 6, // genome
+                targetGenomeTab: .bioAge,
                 citationIds: [
                     CitationLibrary.horvathClock2013.id,
                     CitationLibrary.dunedinPace2022.id,
@@ -370,7 +372,7 @@ enum RecommendationEngine {
                 id: "add-blood-test",
                 icon: "drop.fill",
                 title: "Log blood test results",
-                detail: "Track 50+ biomarkers to catch issues early and monitor your health trajectory.",
+                detail: "Track 40+ biomarkers to catch issues early and monitor your health trajectory.",
                 yearsGained: 0,
                 targetPage: 2, // blood
                 citationIds: [

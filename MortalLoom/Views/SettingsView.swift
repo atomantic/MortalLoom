@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import Combine
 import StoreKit
 #if canImport(UniformTypeIdentifiers)
@@ -76,6 +77,9 @@ struct SettingsView: View {
     private var defaultCheckInInterval: Int = 7
     @AppStorage(NotificationService.stagnationAlertsEnabledKey)
     private var stagnationAlertsEnabled: Bool = false
+    /// nil until first read, which keeps the permission notice hidden.
+    @State private var notificationStatus: UNAuthorizationStatus?
+    @Environment(\.openURL) private var openURL
 
     @AppStorage(HabitTab.showAlcoholKey) private var habitsShowAlcohol: Bool = true
     @AppStorage(HabitTab.showNicotineKey) private var habitsShowNicotine: Bool = true
@@ -85,6 +89,14 @@ struct SettingsView: View {
         settingsContent
             .background(Color.bg)
             .task { await loadCountdownMode() }
+            .task { await refreshNotificationStatus() }
+            // Permission can be changed in system settings while we're away.
+            .onReceive(NotificationCenter.default.publisher(for: Self.didBecomeActive)) { _ in
+                Task { await refreshNotificationStatus() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .notificationAuthorizationDidChange)) { _ in
+                Task { await refreshNotificationStatus() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .profileDidChange)) { _ in
                 Task { await loadCountdownMode() }
             }
@@ -361,6 +373,8 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundColor(.textSecondary)
 
+            notificationPermissionNotice
+
             // Daily nudge
             Toggle("Daily nudge", isOn: $dailyNudgeEnabled)
                 .onChange(of: dailyNudgeEnabled) { _, enabled in
@@ -460,8 +474,8 @@ struct SettingsView: View {
 
             Divider()
 
-            // Global goal check-in default — the cadence a goal falls back to
-            // when you tap "Follow my global cadence" in the goal editor.
+            // Global goal check-in default — copied into new goals, and into a
+            // goal when you tap "Use my default interval" in the goal editor.
             HStack {
                 Text("Goal check-in default")
                     .font(.subheadline)
@@ -477,13 +491,70 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
                 .labelsHidden()
             }
-            Text("The fallback cadence for goal reminders. Tap \u{201C}Follow my global cadence\u{201D} on a goal to snap it back to this.")
+            Text("The check-in interval for new goals. Tap \u{201C}Use my default interval\u{201D} on an existing goal to apply it there.")
                 .font(.caption2)
                 .foregroundColor(.textMuted)
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardStyle()
+    }
+
+    // MARK: - Notification permission
+
+    #if os(iOS)
+    private static let didBecomeActive = UIApplication.didBecomeActiveNotification
+    #else
+    private static let didBecomeActive = NSApplication.didBecomeActiveNotification
+    #endif
+
+    @ViewBuilder
+    private var notificationPermissionNotice: some View {
+        if let notificationStatus,
+           let notice = NotificationPermissionNotice.resolve(
+               anyReminderOn: dailyNudgeEnabled || weeklyReviewEnabled
+                   || monthlyRethinkEnabled || stagnationAlertsEnabled,
+               status: notificationStatus
+           ) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(
+                    notice == .request
+                        ? "Reminders are on, but MortalLoom doesn’t have permission to send notifications yet."
+                        : "Reminders are on, but notifications are turned off for MortalLoom.",
+                    systemImage: "bell.slash"
+                )
+                .font(.caption)
+                .foregroundColor(.warning)
+                .fixedSize(horizontal: false, vertical: true)
+
+                Button(notice == .request ? "Allow Notifications" : "Open System Settings") {
+                    switch notice {
+                    case .request:
+                        // Posts .notificationAuthorizationDidChange, which refreshes.
+                        Task { _ = await NotificationService.shared.requestAuthorization() }
+                    case .openSettings:
+                        openSystemNotificationSettings()
+                    }
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    /// Also (re)registers the reminders, so permission granted by any route takes
+    /// effect without a relaunch. `scheduleReflectionPlan` never prompts.
+    private func refreshNotificationStatus() async {
+        await NotificationService.shared.scheduleReflectionPlan()
+        notificationStatus = await NotificationService.shared.authorizationStatus()
+    }
+
+    private func openSystemNotificationSettings() {
+        #if os(iOS)
+        let link = UIApplication.openNotificationSettingsURLString
+        #else
+        let link = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")"
+        #endif
+        if let url = URL(string: link) { openURL(url) }
     }
 
     // MARK: - Notifications
@@ -654,8 +725,8 @@ struct SettingsView: View {
     }
 
     private func commitLEVAge() {
-        let parsed = Double(levTargetAgeText.trimmingCharacters(in: .whitespaces)) ?? levTargetAge
-        setLEVAge(parsed.isFinite ? min(max(parsed.rounded(), 100), 500) : levTargetAge)
+        let parsed = DecimalInput.parse(levTargetAgeText) ?? levTargetAge
+        setLEVAge(min(max(parsed.rounded(), 100), 500))
     }
 
     // MARK: - Apple Health
@@ -696,7 +767,7 @@ struct SettingsView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundColor(.success)
                         .font(.title3)
-                        .accessibilityLabel("Apple Health connected")
+                        .accessibilityLabel("Apple Health access requested")
                 }
             }
 

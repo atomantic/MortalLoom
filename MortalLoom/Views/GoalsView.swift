@@ -21,19 +21,13 @@ struct GoalsView: View {
     @State private var addHabitPillar: Goal?
     /// Habit tapped on a pillar dashboard, opened for editing.
     @State private var editingHabit: Habit?
+    /// Goal chosen from a card menu's Delete, awaiting confirmation.
+    @State private var confirmDelete: Goal?
 
     @State private var hierarchyItems: [GoalEngine.HierarchyItem] = []
     @State private var collapsedIds: Set<UUID> = []
-
-    /// Goal id requested via `.openGoalReflect` (widget tap-through / deep
-    /// link) before `vm.goals` finished loading. Resolved at the end of
-    /// `loadData()` so a cold-launch widget tap still opens the sheet.
-    @State private var pendingReflectGoalId: UUID?
-
-    /// Goal id requested via `.openGoalEdit` (notification / deep link) before
-    /// `vm.goals` finished loading. Resolved at the end of `loadData()` so a
-    /// cold-launch tap still opens the edit sheet (or pillar dashboard).
-    @State private var pendingEditGoalId: UUID?
+    /// A reload can outlive this view; a departed one must not consume a link.
+    @State private var isVisible = false
 
     private static let treeLineColor = Color.textMuted.opacity(0.4)
     private static let treeLineWidth: CGFloat = 1.5
@@ -94,7 +88,7 @@ struct GoalsView: View {
                     await saveAndReloadResult { await DataStore.shared.addGoal(newGoal) }
                 },
                 onAddChild: { newChild in
-                    saveAndReload { await DataStore.shared.addGoal(newChild) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newChild) }
                 }
             )
         }
@@ -110,7 +104,7 @@ struct GoalsView: View {
                     saveAndReload { await DataStore.shared.removeGoal(id: goal.id) }
                 },
                 onAddChild: { newChild in
-                    saveAndReload { await DataStore.shared.addGoal(newChild) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newChild) }
                 }
             )
         }
@@ -169,7 +163,7 @@ struct GoalsView: View {
                     await saveAndReloadResult { await DataStore.shared.addGoal(newGoal) }
                 },
                 onAddChild: { newChild in
-                    saveAndReload { await DataStore.shared.addGoal(newChild) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newChild) }
                 }
             )
         }
@@ -194,28 +188,52 @@ struct GoalsView: View {
                 }
             )
         }
+        .alert("Delete goal?", isPresented: Binding(
+            get: { confirmDelete != nil },
+            set: { if !$0 { confirmDelete = nil } }
+        )) {
+            Button("Delete", role: .destructive) {
+                if let g = confirmDelete {
+                    saveAndReload { await DataStore.shared.removeGoal(id: g.id) }
+                }
+                confirmDelete = nil
+            }
+            Button("Cancel", role: .cancel) { confirmDelete = nil }
+        } message: {
+            Text("This removes \u{201C}\(confirmDelete?.title ?? "this goal")\u{201D} and its check-ins, reflections and milestones.")
+        }
         .task { await loadData() }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
             Task { await loadData() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .profileDidChange)) { _ in
             Task { await loadData() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .openGoalReflect)) { notif in
-            guard let id = notif.object as? UUID else { return }
-            if let goal = vm.goals.first(where: { $0.id == id }) {
-                checkInGoal = goal
-            } else {
-                pendingReflectGoalId = id
-            }
+        .onReceive(NotificationCenter.default.publisher(for: .openGoalReflect)) { _ in
+            presentPendingGoalLink()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .openGoalEdit)) { notif in
-            guard let id = notif.object as? UUID else { return }
-            if let goal = vm.goals.first(where: { $0.id == id }) {
-                presentEdit(goal)
-            } else {
-                pendingEditGoalId = id
-            }
+        .onReceive(NotificationCenter.default.publisher(for: .openGoalEdit)) { _ in
+            presentPendingGoalLink()
+        }
+    }
+
+    /// Opens the sheet for a queued goal deep link. The target stays queued
+    /// until its goal has loaded, and is consumed so it opens only once.
+    private func presentPendingGoalLink() {
+        guard isVisible else { return }
+        switch NavigationFocus.pendingTarget {
+        case .goalEdit(let id):
+            guard let goal = vm.goals.first(where: { $0.id == id }),
+                  NavigationFocus.consumeGoalEdit(matching: id) else { return }
+            presentEdit(goal)
+        case .goalReflect(let id):
+            guard let goal = vm.goals.first(where: { $0.id == id }),
+                  NavigationFocus.consumeGoalReflect(matching: id) else { return }
+            checkInGoal = goal
+        default:
+            break
         }
     }
 
@@ -259,17 +277,7 @@ struct GoalsView: View {
             collapsedIds: collapsedIds
         )
 
-        if let pending = pendingReflectGoalId,
-           let goal = vm.goals.first(where: { $0.id == pending }) {
-            pendingReflectGoalId = nil
-            checkInGoal = goal
-        }
-
-        if let pending = pendingEditGoalId,
-           let goal = vm.goals.first(where: { $0.id == pending }) {
-            pendingEditGoalId = nil
-            presentEdit(goal)
-        }
+        presentPendingGoalLink()
     }
 
     // MARK: - Header
@@ -536,6 +544,7 @@ struct GoalsView: View {
             goal: goal, deathDate: vm.deathClock?.deathDate, healthyCognitiveDate: vm.cognitiveDeadline
         )
         let goalNeedsCheckIn = vm.effectiveNeedsCheckInIds.contains(goal.id)
+        let isSnoozed = goal.isDeferred()
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -606,7 +615,7 @@ struct GoalsView: View {
                         infoChip(icon: "clock", text: DateFormatting.formatDuration(days))
                     }
 
-                    if projection.slippageDays > 0 {
+                    if projection.slippageDays > 0 && !isSnoozed {
                         infoChip(icon: "exclamationmark.triangle", text: "+\(DateFormatting.formatDuration(projection.slippageDays))", color: .warning)
                     }
 
@@ -635,9 +644,9 @@ struct GoalsView: View {
                 Spacer()
             }
 
-            if !isLifelong && projection.exceedsLifespan {
+            if !isLifelong && !isSnoozed && projection.exceedsLifespan {
                 lifespanWarning("At your current pace, this goal extends beyond your expected lifespan. Prioritize it now or accept it may not happen.")
-            } else if !isLifelong && projection.exceedsCognitiveYears {
+            } else if !isLifelong && !isSnoozed && projection.exceedsCognitiveYears {
                 lifespanWarning("This goal's timeline extends past your estimated healthy cognitive years. Consider accelerating progress or breaking it into smaller achievable goals.")
             }
         }
@@ -722,7 +731,7 @@ struct GoalsView: View {
         }
         Divider()
         Button(role: .destructive) {
-            saveAndReload { await DataStore.shared.removeGoal(id: goal.id) }
+            confirmDelete = goal
         } label: {
             Label("Delete", systemImage: "trash")
         }

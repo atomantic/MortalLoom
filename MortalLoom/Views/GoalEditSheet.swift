@@ -12,7 +12,7 @@ struct GoalEditSheet: View {
     let allHabits: [Habit]
     let onSave: (Goal) async -> Bool
     let onDelete: (() -> Void)?
-    let onAddChild: ((Goal) -> Void)?
+    let onAddChild: ((Goal) async -> Bool)?
     /// Non-nil when this sheet was opened to accept a `GenomeAction` via the
     /// `.goalTemplate` bridge. The banner appears at the top, the evidence
     /// is attached on save, and the sheet treats this as a "new" form (no
@@ -62,7 +62,7 @@ struct GoalEditSheet: View {
         prefillEvidence: GeneticEvidence? = nil,
         onSave: @escaping (Goal) async -> Bool,
         onDelete: (() -> Void)? = nil,
-        onAddChild: ((Goal) -> Void)? = nil
+        onAddChild: ((Goal) async -> Bool)? = nil
     ) {
         self.goal = goal
         self.allGoals = allGoals
@@ -268,7 +268,7 @@ struct GoalEditSheet: View {
                     }
 
                     Section {
-                        Picker("Remind every", selection: $checkInInterval) {
+                        Picker("Check in every", selection: $checkInInterval) {
                             Text("2 days").tag(2)
                             Text("3 days").tag(3)
                             Text("5 days").tag(5)
@@ -290,19 +290,19 @@ struct GoalEditSheet: View {
                                 .font(.caption)
                         }
                         Button {
-                            // Clear the per-goal override: snap back to the
-                            // global check-in cadence set in Settings →
-                            // Reflection Cadence.
+                            // Copy the current default from Settings →
+                            // Reflection Cadence. Later changes to that
+                            // default do not reach this goal.
                             checkInInterval = NotificationService.defaultCheckInInterval
                         } label: {
-                            Label("Follow my global cadence",
+                            Label("Use my default interval",
                                   systemImage: "globe")
                                 .font(.caption)
                         }
                     } header: {
                         Text("Check-in Frequency")
                     } footer: {
-                        Text("Shorter goals deserve shorter cadence. A 7-day goal should probably be checked in every 2 days, not every 2 weeks.")
+                        Text("Shorter goals deserve shorter cadence. A 7-day goal should probably be checked in every 2 days, not every 2 weeks. Goals past this interval are marked as due. Turn on Stagnation alerts in Settings to be notified.")
                             .font(.caption2)
                     }
                 }
@@ -416,10 +416,7 @@ struct GoalEditSheet: View {
                         allHabits: allHabits,
                         defaultGoalType: childType,
                         defaultParentId: parent.id,
-                        onSave: { newChild in
-                            addChild(newChild)
-                            return true
-                        },
+                        onSave: addChild,
                         onAddChild: onAddChild
                     )
                 }
@@ -662,7 +659,8 @@ struct GoalEditSheet: View {
             result.milestones = milestones
             result.horizon = horizon
 
-            if !milestones.isEmpty, let lastCheckIn = result.checkIns.last {
+            if !milestones.isEmpty, let lastCheckIn = result.checkIns.last,
+               GoalEngine.milestoneProgressChanged(from: goal?.milestones ?? [], to: milestones) {
                 let milestonePct = Double(milestones.filter(\.completed).count) / Double(milestones.count) * 100
                 if milestonePct != lastCheckIn.progressPct {
                     result.checkIns.append(GoalCheckIn(progressPct: milestonePct, note: "Updated milestones"))

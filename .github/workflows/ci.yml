@@ -3,20 +3,25 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
+    paths-ignore: ['**/*.md', 'docs/**', '.quality.json']
   push:
     branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**', '.quality.json']
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   ci:
     name: CI
     runs-on: macos-26
+    # A closed pull request only cancels its own queued or running run; it runs no tests.
+    if: github.event.action != 'closed'
 
     steps:
       - uses: actions/checkout@v7
@@ -32,18 +37,8 @@ jobs:
           # XcodeGen versions can differ in the metadata they emit for shared schemes.
           git diff --exit-code -- MortalLoom.xcodeproj/project.pbxproj
 
-      - name: Identify Xcode version
-        id: xcode
-        run: |
-          version="$(xcodebuild -version | tr '\n' ' ' | xargs)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@v6
-        with:
-          path: build/ci
-          key: derived-data-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('project.yml', '**/Package.resolved') }}
-
       - name: Run iOS unit tests
+        id: unit-tests
         run: |
           udid="$(xcrun simctl list devices available -j | jq -er '
             [.devices | to_entries[] |
@@ -57,7 +52,20 @@ jobs:
             -only-testing:MortalLoomTests_iOS \
             -destination "platform=iOS Simulator,id=$udid" \
             -derivedDataPath build/ci \
+            -resultBundlePath "$RUNNER_TEMP/tests.xcresult" \
             CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Print failing test details
+        if: failure() && steps.unit-tests.outcome == 'failure'
+        run: |
+          bundle="$RUNNER_TEMP/tests.xcresult"
+          # The bundle can be absent, for example after a build failure; nothing to print then.
+          if [ ! -d "$bundle" ]; then
+            echo "No test result bundle was produced."
+            exit 0
+          fi
+          xcrun xcresulttool get test-results summary --path "$bundle" --compact \
+            | jq -r '.testFailures[]? | "\(.testIdentifierString): \(.failureText)"'
 
       - name: Build macOS app
         run: |

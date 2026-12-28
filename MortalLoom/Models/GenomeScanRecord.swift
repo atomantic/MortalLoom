@@ -4,10 +4,17 @@ import Foundation
 /// Captures per-category risk counts and APOE haplotype so the longevity engine
 /// can apply genome-based life expectancy adjustments without re-scanning.
 struct GenomeScanRecord: Codable, Sendable {
-    let scannedAt: Date
+    /// When the genome was scanned. A recount under newer rules keeps it.
+    var scannedAt: Date
     let apoeHaplotype: String?
     let apoeStatus: GenomeMarkerStatus?
     let categoryRisks: [String: CategoryRisk]
+    /// Revision of the curated marker rules that produced the counts; `nil`
+    /// for records saved before revisions were tracked.
+    var rulesRevision: Int?
+
+    /// Bump whenever curated marker rules change, so saved counts are redone.
+    static let currentRulesRevision = 2
 
     struct CategoryRisk: Codable, Sendable {
         let beneficial: Int
@@ -40,7 +47,8 @@ struct GenomeScanRecord: Codable, Sendable {
             scannedAt: summary.scannedAt,
             apoeHaplotype: summary.apoeResult?.haplotype,
             apoeStatus: summary.apoeResult?.status,
-            categoryRisks: risks
+            categoryRisks: risks,
+            rulesRevision: currentRulesRevision
         )
     }
 }

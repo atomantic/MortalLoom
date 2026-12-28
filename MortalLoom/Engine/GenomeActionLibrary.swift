@@ -118,14 +118,14 @@ enum GenomeActionLibrary {
             id: "mthfr-c677t-tt-doctor",
             kind: .doctorConsult,
             title: "Discuss elevated cardiovascular risk",
-            detail: "T/T homozygous reduces enzyme activity to ~30% and is associated with hyperhomocysteinemia and cardiovascular risk. Worth a focused conversation with your primary care.",
+            detail: "A/A (677TT) homozygous reduces enzyme activity to ~30% and is associated with hyperhomocysteinemia and cardiovascular risk. Worth a focused conversation with your primary care.",
             urgency: .soon,
             conditions: [
-                GenomeActionCondition(rsid: "rs1801133", genotypes: ["T/T"])
+                GenomeActionCondition(rsid: "rs1801133", genotypes: ["A/A"])
             ],
             bridge: nil,
             citationIds: [CitationLibrary.clinicalLabRanges.id],
-            doctorTalkingPoint: "I'm homozygous for MTHFR C677T (rs1801133, T/T) — ~30% enzyme activity. Could we discuss cardiovascular monitoring and methylation support?"
+            doctorTalkingPoint: "I'm homozygous for MTHFR C677T (rs1801133, A/A, known as 677TT) — ~30% enzyme activity. Could we discuss cardiovascular monitoring and methylation support?"
         ),
 
         // ─────────────────────────────────────────────────────────────

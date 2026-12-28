@@ -227,7 +227,7 @@ struct ReflectionsView: View {
                 }
             }
         } else {
-            VStack(spacing: 10) {
+            LazyVStack(spacing: 10) {
                 ForEach(filteredEntries) { entry in
                     reflectionCard(entry)
                 }

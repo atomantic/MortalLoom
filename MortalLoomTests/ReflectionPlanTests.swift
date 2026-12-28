@@ -66,4 +66,21 @@ final class ReflectionPlanTests: XCTestCase {
         XCTAssertEqual(ReflectionPlan.clampWeekday(3), 3)
         XCTAssertEqual(ReflectionPlan.weeklyComponents(weekday: 0, hour: 0).weekday, 1)
     }
+
+    // MARK: Permission notice
+
+    func testPermissionNoticeHiddenWhenNoReminderIsOn() {
+        XCTAssertNil(NotificationPermissionNotice.resolve(anyReminderOn: false, status: .notDetermined))
+        XCTAssertNil(NotificationPermissionNotice.resolve(anyReminderOn: false, status: .denied))
+    }
+
+    func testPermissionNoticeHiddenOnceDeliveryIsAllowed() {
+        XCTAssertNil(NotificationPermissionNotice.resolve(anyReminderOn: true, status: .authorized))
+        XCTAssertNil(NotificationPermissionNotice.resolve(anyReminderOn: true, status: .provisional))
+    }
+
+    func testPermissionNoticeOffersPromptOrSystemSettings() {
+        XCTAssertEqual(NotificationPermissionNotice.resolve(anyReminderOn: true, status: .notDetermined), .request)
+        XCTAssertEqual(NotificationPermissionNotice.resolve(anyReminderOn: true, status: .denied), .openSettings)
+    }
 }

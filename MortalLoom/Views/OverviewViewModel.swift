@@ -97,16 +97,28 @@ final class OverviewViewModel {
     )
     typealias ClinVarStatusLoader = @Sendable () async -> String?
     typealias GenomeScanLoader = @Sendable (GenomeScanSummary?, String?) async -> GenomeScanResult?
+    typealias StagnationAlertReconciler = @Sendable ([StagnationSignal], UInt64) async -> Void
+    typealias ScanRecordSaver = @Sendable (GenomeScanRecord, Int?, GenomeScanRecord) async -> Bool
 
     private let loadClinVarSyncedAt: ClinVarStatusLoader
     private let runGenomeScan: GenomeScanLoader
+    private let reconcileStagnationAlerts: StagnationAlertReconciler
+    private let saveScanRecord: ScanRecordSaver
 
     init(
         loadClinVarSyncedAt: @escaping ClinVarStatusLoader = OverviewViewModel.defaultLoadClinVarSyncedAt,
-        runGenomeScan: @escaping GenomeScanLoader = OverviewViewModel.defaultRunGenomeScan
+        runGenomeScan: @escaping GenomeScanLoader = OverviewViewModel.defaultRunGenomeScan,
+        reconcileStagnationAlerts: @escaping StagnationAlertReconciler = OverviewViewModel.defaultReconcileStagnationAlerts,
+        saveScanRecord: @escaping ScanRecordSaver = { await DataStore.shared.saveGenomeScanRecord($0, removalMarker: $1, replacing: $2) }
     ) {
         self.loadClinVarSyncedAt = loadClinVarSyncedAt
         self.runGenomeScan = runGenomeScan
+        self.reconcileStagnationAlerts = reconcileStagnationAlerts
+        self.saveScanRecord = saveScanRecord
+    }
+
+    private static let defaultReconcileStagnationAlerts: StagnationAlertReconciler = { signals, generation in
+        await NotificationService.shared.reconcileStagnationAlerts(signals, generation: generation)
     }
 
     private static let defaultLoadClinVarSyncedAt: ClinVarStatusLoader = {
@@ -194,28 +206,23 @@ final class OverviewViewModel {
         todayStr = DateFormatting.todayString()
         weekAgoStr = DateFormatting.dateString(daysAgo: 7)
 
-        guard let birthDate = data.profile.birthDate else {
-            deathClock = nil
-            levDeathClock = nil
-            lev = nil
-            return
-        }
+        // Only the longevity clock needs a birth date; goals, habits, genome
+        // and notifications are refreshed either way.
+        let birthDate = data.profile.birthDate
         countdownMode = data.profile.countdownMode
         let sleepStages = SleepEngine.stageBreakdown(metrics: data.healthMetrics)
-        deathClock = DeathClockEngine.calculate(
-            birthDateStr: birthDate,
-            sex: data.profile.biologicalSex,
-            lifestyle: data.profile.lifestyle,
-            genome: data.genomeScanRecord,
-            sleepStages: sleepStages,
-            locationProfile: data.profile.locationProfile,
-            socioeconomic: data.profile.socioeconomic,
-            healthMetrics: data.healthMetrics
-        )
-        cachedSleepImpact = SleepEngine.enhancedLongevityImpact(
-            averageHours: data.profile.lifestyle.sleepHoursPerNight,
-            stageBreakdown: sleepStages
-        )
+        deathClock = birthDate.flatMap {
+            DeathClockEngine.calculate(
+                birthDateStr: $0,
+                sex: data.profile.biologicalSex,
+                lifestyle: data.profile.lifestyle,
+                genome: data.genomeScanRecord,
+                sleepStages: sleepStages,
+                locationProfile: data.profile.locationProfile,
+                socioeconomic: data.profile.socioeconomic,
+                healthMetrics: data.healthMetrics
+            )
+        }
         cachedAlcoholRisk = DeathClockEngine.alcoholRisk(drinks: data.alcoholDrinks, sex: data.profile.biologicalSex)
         if let record = data.genomeScanRecord {
             if let summary = cachedScanSummary, lastScannedAt == record.scannedAt {
@@ -264,16 +271,28 @@ final class OverviewViewModel {
         // user isn't nagged about stagnation that no longer exists.
         let signalsSnapshot = cachedStagnationSignals
         let generation = dataGeneration
+        let reconcile = reconcileStagnationAlerts
         Task { @MainActor in
-            await NotificationService.shared.reconcileStagnationAlerts(signalsSnapshot, generation: generation)
+            await reconcile(signalsSnapshot, generation)
         }
-        if let dc = deathClock {
+        if let birthDate, let dc = deathClock {
+            cachedSleepImpact = SleepEngine.enhancedLongevityImpact(
+                averageHours: data.profile.lifestyle.sleepHoursPerNight,
+                stageBreakdown: sleepStages
+            )
             levDeathClock = DeathClockEngine.calculateLEVResult(standardResult: dc, birthDateStr: birthDate, levTargetAge: data.profile.levTargetAge)
             lev = DeathClockEngine.calculateLEV(
                 birthDateStr: birthDate,
                 lifeExpectancy: dc.lifeExpectancy.total
             )
             recomputeChartData(dc)
+        } else {
+            levDeathClock = nil
+            lev = nil
+            cachedSleepImpact = 0
+            cachedHealthScore = 0
+            cachedNormalPoints = []
+            cachedLevPoints = []
         }
     }
 
@@ -405,6 +424,7 @@ final class OverviewViewModel {
         let generation = genomeLoadGeneration
 
         let existingSummary = needsFullScan ? nil : cachedScanSummary
+        let removalMarker = data.genomeDataRemovedAt
         let scanRunner = runGenomeScan
         let loadTask = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
@@ -443,8 +463,29 @@ final class OverviewViewModel {
                 scannedAt: record.scannedAt,
                 clinvarSyncedAt: result.clinvarSyncedAt
             )
+            if (record.rulesRevision ?? 0) < GenomeScanRecord.currentRulesRevision {
+                await self.replaceOutdatedScanRecord(record, with: result.summary, removalMarker: removalMarker)
+            }
         }
         genomeLoadTask = loadTask
+    }
+
+    /// Redo the saved counts, which the longevity estimate reads, after the
+    /// marker rules changed. Without this they stay until the Genome tab opens.
+    private func replaceOutdatedScanRecord(
+        _ outdated: GenomeScanRecord,
+        with summary: GenomeScanSummary,
+        removalMarker: Int?
+    ) async {
+        var fresh = GenomeScanRecord.from(summary)
+        // Keep the scan's time so a recount never outranks a newer scan in a merge.
+        fresh.scannedAt = outdated.scannedAt
+        guard await saveScanRecord(fresh, removalMarker, outdated),
+              data.genomeDataRemovedAt == removalMarker,
+              data.genomeScanRecord?.scannedAt == outdated.scannedAt,
+              data.genomeScanRecord?.rulesRevision == outdated.rulesRevision else { return }
+        data.genomeScanRecord = fresh
+        recalculate()
     }
 
     /// Re-rank cached scan inputs against the latest action states, lifestyle,

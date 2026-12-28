@@ -568,7 +568,8 @@ actor DataStore {
     /// keeping the active iCloud sync baseline intact. When no iCloud account
     /// is active, removes all sync-history scopes while preserving
     /// `LocalCopyOwner` if present (removing `MortalLoomSyncHistory/` entirely
-    /// only when that marker is absent).
+    /// only when that marker is absent). The exception is a signed-out copy
+    /// that can still be merged: its owner's sync state is kept.
     @discardableResult
     func purgeLocalBackupsAndRecoveryHistory() -> Bool {
         guard !sampleDataMode else { return false }
@@ -587,6 +588,12 @@ actor DataStore {
         do {
             if let history = try syncHistory() {
                 try history.purgeArchivedSnapshots()
+            } else if let owner = try StoreSyncHistory.localOwner(in: syncHistoryDirectory),
+                      let localBytes = try StoreSyncHistory.existingData(at: localURL),
+                      try owner.canQueueEdit(over: localBytes) {
+                // An unreadable marker or copy throws, so nothing a queued
+                // edit may still need is removed.
+                try owner.purgeArchivedSnapshots()
             } else {
                 try StoreSyncHistory.purgeAllSnapshotsPreservingOwner(in: syncHistoryDirectory)
             }
@@ -828,7 +835,8 @@ actor DataStore {
                 openWhileWaiting(.updating, local: local, history: history, previous: previous)
                 return data
             }
-            if previous != nil || !siblings.isEmpty {
+            // A restored copy may be older than a file iCloud hasn't listed yet.
+            if previous != nil || !siblings.isEmpty || restoredCopy(local, history: history) != nil {
                 openWhileWaiting(.missingFile, local: local, history: history, previous: previous)
                 if !loaded { blockWritesForRecovery(.missingCloudFile) }
                 return data
@@ -852,6 +860,15 @@ actor DataStore {
               bytes == base || history.isPendingLocal(bytes) else { return }
         cloudBaseline = .present(base)
         acceptLocal(local)
+    }
+
+    /// The local bytes if they were synced by this account but no record of
+    /// that survives. An unreadable record counts as none, so the store fails
+    /// closed rather than publishing over a file it cannot rule out.
+    private func restoredCopy(_ local: FileRead, history: StoreSyncHistory?) -> Data? {
+        guard let history, case .readable(_, let bytes) = local,
+              (try? history.hasOwnerWithoutSyncRecord()) != false else { return nil }
+        return bytes
     }
 
     private func acceptLocal(_ local: FileRead) {
@@ -1118,14 +1135,17 @@ actor DataStore {
                                     noteICloudDeferred()
                                     return
                                 }
-                                let rebased = try SharedStoreDocument.merge(base: basis, local: encoded, cloud: bytes)
                                 if replayOnReconcile {
-                                    // HealthKit transformations are replayable,
-                                    // but only after proving their draft and the
-                                    // external revision do not conflict.
+                                    // `mutate` discards this draft and reruns its
+                                    // change on the reconciled data, so the draft
+                                    // is not merged: two devices importing Health
+                                    // data differ routinely. reconcileRemote still
+                                    // blocks on conflicts with edits already saved
+                                    // on this device.
                                     installedRemote = reconcileRemote(remote, bytes: bytes)
                                     return
                                 }
+                                let rebased = try SharedStoreDocument.merge(base: basis, local: encoded, cloud: bytes)
                                 encoded = try SharedStoreDocument.withoutReplacementMarker(rebased)
                                 rebasedCloudBytes = bytes
                             } catch {
@@ -1213,7 +1233,7 @@ actor DataStore {
                 savedLocally = writePendingLocal(encoded, history: history)
             }
         } else if fixtureURLs != nil || FileManager.default.ubiquityIdentityToken == nil {
-            savedLocally = writeLocal(encoded)
+            savedLocally = writeSignedOut(encoded, isReplacement: replacementBackupReason != nil)
         } else if replacementBackupReason == nil && cloudBaseline != nil {
             noteICloudUnavailable()
             savedLocally = writePendingLocal(encoded, history: history)
@@ -1242,6 +1262,25 @@ actor DataStore {
             if let previous { try history?.markPendingLocal(previous) }
             else { try history?.clearPendingLocal() }
             return false
+        } catch {
+            blockWritesForRecovery(.historyUnavailable)
+            return false
+        }
+    }
+
+    /// Signed out, queue an ordinary edit for the account that owns this copy,
+    /// so its return merges the edit. A reset, import or restore is never
+    /// queued, or the merge would carry it into iCloud as deletions.
+    private func writeSignedOut(_ bytes: Data, isReplacement: Bool) -> Bool {
+        do {
+            let owner = try StoreSyncHistory.localOwner(in: syncHistoryDirectory)
+            if !isReplacement, let owner, let rawDocument, try owner.canQueueEdit(over: rawDocument) {
+                return writePendingLocal(bytes, history: owner)
+            }
+            guard writeLocal(bytes) else { return false }
+            // A marker that survives a failed removal only matches these exact bytes.
+            if isReplacement { try? owner?.clearPendingLocal() }
+            return true
         } catch {
             blockWritesForRecovery(.historyUnavailable)
             return false
@@ -1285,7 +1324,9 @@ actor DataStore {
     ///
     /// The closure is a pure change to the supplied copy. If a newer remote
     /// revision arrived, retry once on the reconciled data, never on stale
-    /// bytes. A refused commit returns nil, so a caller cannot report success.
+    /// bytes. The first draft is not merged with that revision, so a form that
+    /// must not overwrite a remote edit compares its snapshot in the closure.
+    /// A refused commit returns nil, so a caller cannot report success.
     @discardableResult
     func mutate<R: Sendable>(_ body: @Sendable (inout AppData) -> (persist: Bool, result: R)) -> R? {
         for _ in 0..<2 {
@@ -1358,6 +1399,22 @@ actor DataStore {
         return save(d)
     }
 
+    /// One quick-add tap. The count is read and raised in a single actor hop, so
+    /// a second tap made before the screen refreshes is not lost.
+    @discardableResult
+    func logAlcoholPreset(_ preset: AlcoholPreset, date: String) -> Bool {
+        mutate { data in
+            if let index = data.alcoholDrinks.firstIndex(where: {
+                $0.name == preset.name && $0.oz == preset.oz && $0.abv == preset.abv && $0.date == date
+            }) {
+                data.alcoholDrinks[index].count += 1
+            } else {
+                data.alcoholDrinks.append(AlcoholDrink(name: preset.name, oz: preset.oz, abv: preset.abv, date: date))
+            }
+            return (true, true)
+        } ?? false
+    }
+
     @discardableResult
     func removeAlcoholDrink(id: UUID) -> Bool {
         var d = load()
@@ -1382,6 +1439,21 @@ actor DataStore {
         var d = load()
         d.nicotineEntries.append(entry)
         return save(d)
+    }
+
+    /// One quick-add tap; see `logAlcoholPreset(_:date:)`.
+    @discardableResult
+    func logNicotinePreset(_ preset: NicotinePreset, date: String) -> Bool {
+        mutate { data in
+            if let index = data.nicotineEntries.firstIndex(where: {
+                $0.product == preset.name && $0.mgPerUnit == preset.mgPerUnit && $0.date == date
+            }) {
+                data.nicotineEntries[index].count += 1
+            } else {
+                data.nicotineEntries.append(NicotineEntry(product: preset.name, mgPerUnit: preset.mgPerUnit, date: date))
+            }
+            return (true, true)
+        } ?? false
     }
 
     @discardableResult
@@ -1559,6 +1631,23 @@ actor DataStore {
         return save(d)
     }
 
+    @discardableResult
+    func addBloodPressureReading(_ reading: BloodPressureReading) -> Bool {
+        mutate { data -> (persist: Bool, result: Bool) in
+            data.bloodPressureReadings.append(reading)
+            return (true, true)
+        } ?? false
+    }
+
+    @discardableResult
+    func removeBloodPressureReading(id: UUID) -> Bool {
+        mutate { data -> (persist: Bool, result: Bool) in
+            let count = data.bloodPressureReadings.count
+            data.bloodPressureReadings.removeAll { $0.id == id }
+            return (data.bloodPressureReadings.count != count, true)
+        } ?? false
+    }
+
     // MARK: - Goals
 
     @discardableResult
@@ -1576,6 +1665,22 @@ actor DataStore {
         updateRecord(\.goals, goal, replacing: original)
     }
 
+    /// `updateGoal(_:replacing:)` for several goals in one write. Each draft is
+    /// merged against the entry in `originals` with its id; if any goal can't
+    /// be merged, none are saved.
+    @discardableResult
+    func updateGoals(_ goals: [Goal], replacing originals: [Goal]) -> Bool {
+        var d = load()
+        for goal in goals {
+            guard let original = originals.first(where: { $0.id == goal.id }),
+                  Self.applyDraft(goal, replacing: original, to: &d[keyPath: \.goals]) else {
+                noteICloudDeferred()
+                return false
+            }
+        }
+        return save(d)
+    }
+
     /// Shared three-way record update for edit forms. `original` is the value
     /// the form was opened with. A record deleted remotely is not resurrected,
     /// and fields/child rows changed remotely since `original` survive the save.
@@ -1586,26 +1691,38 @@ actor DataStore {
         replacing original: T
     ) -> Bool where T.ID == UUID {
         var d = load()
-        guard original.id == draft.id,
-              let idx = d[keyPath: keyPath].firstIndex(where: { $0.id == draft.id }) else {
+        guard Self.applyDraft(draft, replacing: original, to: &d[keyPath: keyPath]) else {
             noteICloudDeferred()
             return false
         }
-        guard let merged = Self.mergeDraft(draft, original: original, current: d[keyPath: keyPath][idx]) else {
-            noteICloudDeferred()
-            return false
-        }
-        d[keyPath: keyPath][idx] = merged
         return save(d)
+    }
+
+    /// Three-way merge of `draft` into `records`. Leaves `records` untouched and
+    /// returns `false` when the record is gone or the edits diverge.
+    private static func applyDraft<T: Codable & Equatable & Identifiable>(
+        _ draft: T,
+        replacing original: T,
+        to records: inout [T]
+    ) -> Bool where T.ID == UUID {
+        guard original.id == draft.id,
+              let idx = records.firstIndex(where: { $0.id == draft.id }),
+              let merged = mergeDraft(draft, original: original, current: records[idx]) else { return false }
+        records[idx] = merged
+        return true
     }
 
     /// `removalMarker` is `genomeDataRemovedAt` as it was when the scanned
     /// genome was read. A scan outliving a deletion is refused: task
     /// cancellation alone cannot stop a save that is already queued.
     @discardableResult
-    func saveGenomeScanRecord(_ record: GenomeScanRecord, removalMarker: Int?) -> Bool {
+    func saveGenomeScanRecord(_ record: GenomeScanRecord, removalMarker: Int?,
+                              replacing expected: GenomeScanRecord? = nil) -> Bool {
         var d = load()
         guard d.genomeDataRemovedAt == removalMarker else { return false }
+        // A recount must not overwrite a scan saved since it started.
+        if let expected, d.genomeScanRecord?.scannedAt != expected.scannedAt
+            || d.genomeScanRecord?.rulesRevision != expected.rulesRevision { return false }
         d.genomeScanRecord = record
         return save(d)
     }
@@ -2407,7 +2524,14 @@ actor DataStore {
         return bytes
     }
 
-    func canRecoverLastKnownGood() -> Bool { recoveryBytes() != nil }
+    enum RecoverySource: Sendable {
+        /// Neither device case was verified against iCloud. `restoredDeviceCopy`
+        /// may also be older than a file that has yet to arrive.
+        case lastVerified, unverifiedDeviceCopy, restoredDeviceCopy
+    }
+
+    /// What `recoverLastKnownGood` would use, or nil if there is nothing to offer.
+    func recoveryOffer() -> RecoverySource? { recoveryCopy()?.source }
 
     private var reviewedCloudRecoveryBytes: Data?
 
@@ -2444,17 +2568,22 @@ actor DataStore {
         }
     }
 
-    func recoverLastKnownGood() -> Bool {
-        guard let bytes = recoveryBytes() else { return false }
-        return recoverFromBackup(bytes, permitVerifiedEmpty: true)
+    /// Refuses if the copy is no longer the kind the user confirmed.
+    func recoverLastKnownGood(expecting source: RecoverySource) -> Bool {
+        guard let copy = recoveryCopy(), copy.source == source else { return false }
+        return recoverFromBackup(copy.bytes, permitVerifiedEmpty: true)
     }
 
-    private func recoveryBytes() -> Data? {
+    private func recoveryCopy() -> (bytes: Data, source: RecoverySource)? {
         guard recoveryReason != .accountChanged,
               let history = try? syncHistory(), (try? history.matchesLocalOwner()) == true else { return nil }
-        if let good = history.lastVerified() { return good }
-        guard recoveryReason != .missingCloudFile else { return nil }
-        if case .readable(let value, let bytes) = readStoreFile(localURL), value.hasUserData { return bytes }
+        if let good = history.lastVerified() { return (good, .lastVerified) }
+        // A restored copy is the only way out if the file is really gone, even
+        // when it is empty. `recoverFromBackup` refuses if the file returns.
+        if recoveryReason == .missingCloudFile {
+            return restoredCopy(readStoreFile(localURL), history: history).map { ($0, .restoredDeviceCopy) }
+        }
+        if case .readable(let value, let bytes) = readStoreFile(localURL), value.hasUserData { return (bytes, .unverifiedDeviceCopy) }
         return nil
     }
 

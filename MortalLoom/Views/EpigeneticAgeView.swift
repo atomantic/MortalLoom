@@ -240,6 +240,12 @@ struct EpigeneticTestFormView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if hasInvalidInput {
+                    Text("Fix invalid values before saving.")
+                        .font(.caption)
+                        .foregroundColor(.danger)
+                }
+
                 Section("Test Date") {
                     DatePicker("Date", selection: $testDate, displayedComponents: .date)
                         .datePickerStyle(.compact)
@@ -299,7 +305,7 @@ struct EpigeneticTestFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveTest() }
-                        .disabled(isSaving || Double(chronoAge) == nil || Double(bioAge) == nil)
+                        .disabled(isSaving || parsedTest == nil)
                 }
             }
             .saveRefusedNotice(saveRefused)
@@ -313,23 +319,39 @@ struct EpigeneticTestFormView: View {
         )
     }
 
-    private func saveTest() {
-        guard let chrono = Double(chronoAge), let bio = Double(bioAge) else { return }
-        let dateStr = DateFormatting.dateString(testDate)
-
-        var scores: [String: Double]?
-        let parsedScores = organScoreValues.compactMapValues { Double($0) }
-        if !parsedScores.isEmpty {
-            scores = parsedScores
-        }
-
-        let test = EpigeneticTest(
-            date: dateStr,
+    /// Nil when an age is missing or any non-empty field cannot be parsed.
+    nonisolated static func makeTest(
+        date: String, chronoAge: String, bioAge: String, paceOfAging: String,
+        organScores: [String: String], locale: Locale = .current
+    ) -> EpigeneticTest? {
+        guard let chrono = DecimalInput.parse(chronoAge, locale: locale),
+              let bio = DecimalInput.parse(bioAge, locale: locale),
+              !([paceOfAging] + organScores.values).contains(where: { DecimalInput.isInvalid($0, locale: locale) })
+        else { return nil }
+        let scores = organScores.compactMapValues { DecimalInput.parse($0, locale: locale) }
+        return EpigeneticTest(
+            date: date,
             chronologicalAge: chrono,
             biologicalAge: bio,
-            paceOfAging: Double(paceOfAging),
-            organScores: scores
+            paceOfAging: DecimalInput.parse(paceOfAging, locale: locale),
+            organScores: scores.isEmpty ? nil : scores
         )
+    }
+
+    private var parsedTest: EpigeneticTest? {
+        Self.makeTest(
+            date: DateFormatting.dateString(testDate),
+            chronoAge: chronoAge, bioAge: bioAge, paceOfAging: paceOfAging,
+            organScores: organScoreValues
+        )
+    }
+
+    private var hasInvalidInput: Bool {
+        ([chronoAge, bioAge, paceOfAging] + organScoreValues.values).contains { DecimalInput.isInvalid($0) }
+    }
+
+    private func saveTest() {
+        guard let test = parsedTest else { return }
         commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(test) }
     }
 }

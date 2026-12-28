@@ -38,6 +38,17 @@ enum GoalEngine {
         return leaves
     }
 
+    // MARK: - Milestones
+
+    /// True when milestones were added, removed, completed or reopened.
+    /// Renames and reordering don't count, so they can't overwrite reported progress.
+    static func milestoneProgressChanged(from old: [GoalMilestone], to new: [GoalMilestone]) -> Bool {
+        func ids(_ milestones: [GoalMilestone]) -> (all: Set<UUID>, completed: Set<UUID>) {
+            (Set(milestones.map(\.id)), Set(milestones.filter(\.completed).map(\.id)))
+        }
+        return ids(old) != ids(new)
+    }
+
     // MARK: - Alignment Score
 
     /// Goal-only alignment: average `progressPercent` across active standard
@@ -57,21 +68,28 @@ enum GoalEngine {
     /// If no standard descendants exist, returns habit-only score.
     /// If no habits are linked, returns goal-only score.
     /// If neither is present, returns nil.
+    ///
+    /// A habit still in its first period counts only once it has met its
+    /// target, so linking a new habit does not lower the score.
     static func alignmentScore(
         for root: Goal,
         in goals: [Goal],
         habits: [Habit],
-        habitWeight: Double = 0.3
+        habitWeight: Double = 0.3,
+        now: Date = Date(),
+        calendar: Calendar = .current
     ) -> Double? {
         let goalScore = goalOnlyAlignment(for: root, in: goals)
         let descendantIds: Set<UUID> = Set([root.id] + activeDescendants(of: root, in: goals).map(\.id))
         let linkedHabits = habits.filter { h in
             guard h.isActive, let parent = h.parentGoalId else { return false }
-            return descendantIds.contains(parent)
+            guard descendantIds.contains(parent) else { return false }
+            return HabitEngine.trackedPeriods(h, now: now, calendar: calendar) != 1
+                || HabitEngine.completionsInPeriod(h, containing: now, calendar: calendar) >= h.cadence.target
         }
         guard !linkedHabits.isEmpty else { return goalScore }
         let habitAvg = linkedHabits
-            .reduce(0.0) { $0 + HabitEngine.alignmentContribution($1) }
+            .reduce(0.0) { $0 + HabitEngine.alignmentContribution($1, now: now, calendar: calendar) }
             / Double(linkedHabits.count)
         guard let goalScore else { return habitAvg }
         let goalWeight = 1.0 - habitWeight
@@ -182,9 +200,13 @@ enum GoalEngine {
 
         let daysBetween = max(1, Calendar.current.dateComponents([.day], from: firstDate, to: lastDate).day ?? 1)
 
+        // A flat or lower latest value (honest "no change", corrected estimate)
+        // says nothing about pace, so fall back to progress since creation.
+        let gained = (sorted.last?.progressPct ?? 0) - (sorted.first?.progressPct ?? 0)
+
         let effectiveDays: Int
         let effectiveProgress: Double
-        if sorted.count == 1 {
+        if sorted.count == 1 || gained <= 0 {
             guard let created = DateFormatting.dateFromString(goal.createdDate) else {
                 return noProjection(goal: goal, now: now)
             }
@@ -192,7 +214,7 @@ enum GoalEngine {
             effectiveProgress = progress
         } else {
             effectiveDays = daysBetween
-            effectiveProgress = (sorted.last?.progressPct ?? 0) - (sorted.first?.progressPct ?? 0)
+            effectiveProgress = gained
         }
 
         // Missed check-ins extend the effective timeline. Callers that know

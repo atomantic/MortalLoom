@@ -18,15 +18,6 @@ private struct CardioPoint: Identifiable {
     let value: Double
 }
 
-// MARK: - Blood Pressure Data Point
-
-private struct BPPoint: Identifiable {
-    let id = UUID()
-    let date: Date
-    let systolic: Double
-    let diastolic: Double
-}
-
 // MARK: - BodyView
 
 struct BodyView: View {
@@ -66,7 +57,10 @@ struct BodyView: View {
     @State private var exerciseCardioRecoveryPoints: [CorrelationEngine.ExerciseCardioRecoveryDataPoint] = []
 
     // Blood pressure
-    @State private var bpHistory: [BPPoint] = []
+    @State private var bpHistory: [CardioFitnessEngine.BloodPressurePoint] = []
+    @State private var bpReadings: [BloodPressureReading] = []
+    @State private var showingBPReadings = false
+    @State private var readingPendingDelete: BloodPressureReading?
     @State private var showingBPEntry = false
     @State private var manualBPSystolic = ""
     @State private var manualBPDiastolic = ""
@@ -297,14 +291,13 @@ struct BodyView: View {
         return parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 
-    nonisolated static func validateManualMeasurements(weightText: String, bodyFatText: String) -> (weight: Double, fat: Double?)? {
-        let trimmedWeight = weightText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let weight = Double(trimmedWeight), weight.isFinite, weight > 0 else { return nil }
+    nonisolated static func validateManualMeasurements(weightText: String, bodyFatText: String, locale: Locale = .current) -> (weight: Double, fat: Double?)? {
+        guard let weight = DecimalInput.parse(weightText, locale: locale), weight > 0 else { return nil }
         let trimmedFat = bodyFatText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedFat.isEmpty {
             return (weight, nil)
         }
-        guard let fat = Double(trimmedFat), fat.isFinite, (1.0...75.0).contains(fat) else { return nil }
+        guard let fat = DecimalInput.parse(trimmedFat, locale: locale), (1.0...75.0).contains(fat) else { return nil }
         return (weight, fat)
     }
 
@@ -778,9 +771,92 @@ struct BodyView: View {
             if showingBPEntry {
                 bpEntryForm
             }
+
+            if !bpReadings.isEmpty {
+                bpReadingsSection
+            }
         }
         .padding()
         .cardStyle()
+        .alert(
+            "Delete Blood Pressure Reading",
+            isPresented: Binding(
+                get: { readingPendingDelete != nil },
+                set: { if !$0 { readingPendingDelete = nil } }
+            ),
+            presenting: readingPendingDelete
+        ) { reading in
+            Button("Delete", role: .destructive) {
+                deleteBPReading(reading)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { reading in
+            Text("Delete the \(Self.readingValue(reading)) reading from \(Self.readingWhen(reading))?")
+        }
+    }
+
+    private var bpReadingsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DisclosureGroup(
+                "Manual Readings (\(bpReadings.count))",
+                isExpanded: $showingBPReadings
+            ) {
+                LazyVStack(spacing: 0) {
+                    ForEach(bpReadings) { reading in
+                        bpReadingRow(reading)
+                        if reading.id != bpReadings.last?.id {
+                            Divider()
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+            .font(.subheadline)
+            .foregroundColor(.textSecondary)
+
+            if pressureSave == .refused && !showingBPEntry {
+                SaveRefusedNotice()
+            }
+        }
+    }
+
+    private func bpReadingRow(_ reading: BloodPressureReading) -> some View {
+        let value = Self.readingValue(reading)
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.readingWhen(reading))
+                    .font(.caption.bold())
+                    .foregroundColor(.textPrimary)
+                Text(value)
+                    .font(.caption)
+                    .foregroundColor(.textSecondary)
+                    .monospacedDigit()
+            }
+            Spacer()
+            Button(role: .destructive) {
+                readingPendingDelete = reading
+            } label: {
+                Image(systemName: "trash")
+                    .font(.caption)
+                    .foregroundColor(.danger)
+                    .padding(6)
+            }
+            .buttonStyle(.borderless)
+            .disabled(pressureSave == .saving)
+            .accessibilityLabel("Delete reading \(value) from \(Self.readingWhen(reading))")
+        }
+        .padding(.vertical, 6)
+    }
+
+    // A file from elsewhere can hold values that do not fit in an Int.
+    private static func readingValue(_ reading: BloodPressureReading) -> String {
+        String(format: "%.0f/%.0f mmHg", reading.systolic, reading.diastolic)
+    }
+
+    private static func readingWhen(_ reading: BloodPressureReading) -> String {
+        let day = DateFormatting.displayDate(reading.date)
+        guard reading.time != nil, let timestamp = reading.timestamp else { return day }
+        return "\(day), \(timestamp.formatted(date: .omitted, time: .shortened))"
     }
 
     private var manualPressure: (systolic: Double, diastolic: Double)? {
@@ -1261,6 +1337,9 @@ struct BodyView: View {
         eyeExams = data.eyeExams
         sortedEyeExams = data.eyeExams.sorted(by: { $0.date > $1.date })
         manualEntries = Self.manualBodyEntries(from: data.bodyEntries)
+        bpHistory = CardioFitnessEngine.bloodPressureSeries(metrics: data.healthMetrics,
+                                                            readings: data.bloodPressureReadings)
+        bpReadings = BloodPressureReading.chronological(data.bloodPressureReadings).reversed()
         userSex = data.profile.biologicalSex
         userAge = 0
         if let birthStr = data.profile.birthDate,
@@ -1361,16 +1440,8 @@ struct BodyView: View {
         }
         vo2MaxHistory = vo2h.map { CardioPoint(date: $0.date, value: $0.value) }
 
-        // Blood pressure & gait/activity from stored health metrics
+        // Gait/activity from stored health metrics
         let metricsByDateDesc = data.healthMetrics.sorted { $0.date > $1.date }
-        bpHistory = metricsByDateDesc.reversed().compactMap { m -> BPPoint? in
-            guard let sys = m.bloodPressureSystolic,
-                  let dia = m.bloodPressureDiastolic,
-                  Int(exactly: sys.rounded(.towardZero)) != nil,
-                  Int(exactly: dia.rounded(.towardZero)) != nil,
-                  let d = DateFormatting.dateFromString(m.date) else { return nil }
-            return BPPoint(date: d, systolic: sys, diastolic: dia)
-        }
 
         // BMI ↔ breathing disturbances: reconstruct BMI from weigh-in history,
         // anchored on the stored BMI + latest weight, and pair with each night.
@@ -1440,28 +1511,37 @@ struct BodyView: View {
     }
 
     private func saveBPEntry() {
-        guard pressureSave != .saving, let reading = manualPressure else { return }
+        guard pressureSave != .saving, let pressure = manualPressure else { return }
         let date = Date()
-        let entry = HealthMetricEntry(
+        let reading = BloodPressureReading(
             date: DateFormatting.dateString(date),
-            bloodPressureSystolic: reading.systolic,
-            bloodPressureDiastolic: reading.diastolic
+            time: BloodPressureReading.timeString(date),
+            systolic: pressure.systolic,
+            diastolic: pressure.diastolic
         )
         pressureSave = .saving
         Task {
-            guard await DataStore.shared.upsertHealthMetric(entry) else {
+            guard await DataStore.shared.addBloodPressureReading(reading) else {
                 pressureSave = .refused
                 return
             }
-            // The store has one metric per day. Mirror that upsert in the chart.
-            let calendar = Calendar.current
-            bpHistory.removeAll { calendar.isDate($0.date, inSameDayAs: date) }
-            let point = BPPoint(date: date, systolic: reading.systolic, diastolic: reading.diastolic)
-            let index = bpHistory.firstIndex { $0.date > date } ?? bpHistory.endIndex
-            bpHistory.insert(point, at: index)
+            await loadData()
             manualBPSystolic = ""
             manualBPDiastolic = ""
             showingBPEntry = false
+            pressureSave = .idle
+        }
+    }
+
+    private func deleteBPReading(_ reading: BloodPressureReading) {
+        guard pressureSave != .saving else { return }
+        pressureSave = .saving
+        Task {
+            guard await DataStore.shared.removeBloodPressureReading(id: reading.id) else {
+                pressureSave = .refused
+                return
+            }
+            await loadData()
             pressureSave = .idle
         }
     }
@@ -1469,7 +1549,7 @@ struct BodyView: View {
 
 // MARK: - Eye Exam Form
 
-private struct EyeExamFormView: View {
+struct EyeExamFormView: View {
     let existing: EyeExam?
     let onSave: (EyeExam) async -> Bool
     let onDelete: (() -> Void)?
@@ -1510,17 +1590,23 @@ private struct EyeExamFormView: View {
         }
 
         _examDate = State(initialValue: date)
-        _leftSphere = State(initialValue: existing?.leftSphere.map { String(format: "%.2f", $0) } ?? "")
-        _leftCylinder = State(initialValue: existing?.leftCylinder.map { String(format: "%.2f", $0) } ?? "")
+        _leftSphere = State(initialValue: existing?.leftSphere.map { DecimalInput.format($0) } ?? "")
+        _leftCylinder = State(initialValue: existing?.leftCylinder.map { DecimalInput.format($0) } ?? "")
         _leftAxis = State(initialValue: existing?.leftAxis.map { String($0) } ?? "")
-        _rightSphere = State(initialValue: existing?.rightSphere.map { String(format: "%.2f", $0) } ?? "")
-        _rightCylinder = State(initialValue: existing?.rightCylinder.map { String(format: "%.2f", $0) } ?? "")
+        _rightSphere = State(initialValue: existing?.rightSphere.map { DecimalInput.format($0) } ?? "")
+        _rightCylinder = State(initialValue: existing?.rightCylinder.map { DecimalInput.format($0) } ?? "")
         _rightAxis = State(initialValue: existing?.rightAxis.map { String($0) } ?? "")
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                if exam == nil {
+                    Text("Fix invalid values before saving.")
+                        .font(.caption)
+                        .foregroundColor(.danger)
+                }
+
                 Section("Exam Date") {
                     DatePicker("Date", selection: $examDate, displayedComponents: .date)
                         .datePickerStyle(.compact)
@@ -1558,7 +1644,7 @@ private struct EyeExamFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveExam() }
-                        .disabled(isSaving)
+                        .disabled(isSaving || exam == nil)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     if let field = focusedField, field.isSigned {
@@ -1610,18 +1696,40 @@ private struct EyeExamFormView: View {
         }
     }
 
-    private func saveExam() {
-        let dateStr = DateFormatting.dateString( examDate)
-        let exam = EyeExam(
-            id: existing?.id ?? UUID(),
-            date: dateStr,
-            leftSphere: Double(leftSphere),
-            leftCylinder: Double(leftCylinder),
-            leftAxis: Int(leftAxis),
-            rightSphere: Double(rightSphere),
-            rightCylinder: Double(rightCylinder),
-            rightAxis: Int(rightAxis)
+    /// Nil when a non-empty field cannot be parsed, so that saving never
+    /// replaces a value with nothing.
+    nonisolated static func makeExam(
+        id: UUID, date: String,
+        leftSphere: String, leftCylinder: String, leftAxis: String,
+        rightSphere: String, rightCylinder: String, rightAxis: String,
+        locale: Locale = .current
+    ) -> EyeExam? {
+        let powers = [leftSphere, leftCylinder, rightSphere, rightCylinder]
+        let axes = [leftAxis, rightAxis].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard !powers.contains(where: { DecimalInput.isInvalid($0, locale: locale) }),
+              axes.allSatisfy({ $0.isEmpty || Int($0) != nil }) else { return nil }
+        return EyeExam(
+            id: id,
+            date: date,
+            leftSphere: DecimalInput.parse(leftSphere, locale: locale),
+            leftCylinder: DecimalInput.parse(leftCylinder, locale: locale),
+            leftAxis: Int(axes[0]),
+            rightSphere: DecimalInput.parse(rightSphere, locale: locale),
+            rightCylinder: DecimalInput.parse(rightCylinder, locale: locale),
+            rightAxis: Int(axes[1])
         )
+    }
+
+    private var exam: EyeExam? {
+        Self.makeExam(
+            id: existing?.id ?? UUID(), date: DateFormatting.dateString(examDate),
+            leftSphere: leftSphere, leftCylinder: leftCylinder, leftAxis: leftAxis,
+            rightSphere: rightSphere, rightCylinder: rightCylinder, rightAxis: rightAxis
+        )
+    }
+
+    private func saveExam() {
+        guard let exam else { return }
         commitSheetSave(saving: $isSaving, refused: $saveRefused, dismiss: dismiss) { await onSave(exam) }
     }
 }
