@@ -81,7 +81,12 @@ struct ClinVarView: View {
                 } else if vm.allGenomeVariants.isEmpty {
                     clinvarMissingGenomeView
                 } else if vm.clinvarHits.isEmpty {
-                    if !vm.clinvarLoadFailed { clinvarNoHitsView }
+                    if vm.isScanningClinVar {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                    } else if !vm.clinvarLoadFailed {
+                        clinvarNoHitsView
+                    }
                 } else {
                     clinvarSummaryBar(grouped: grouped)
                 }

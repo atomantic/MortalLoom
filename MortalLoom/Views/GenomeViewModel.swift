@@ -75,6 +75,7 @@ final class GenomeViewModel {
     private var matchedIndexKey: ClinVarService.IndexKey?
     /// What the running ClinVar scan is reading.
     private var scanningIndexKey: ClinVarService.IndexKey?
+    var isScanningClinVar: Bool { scanningIndexKey != nil }
     /// Bumped to discard the result of an older status check.
     private var clinvarCheckGeneration = 0
 
@@ -835,6 +836,7 @@ final class GenomeViewModel {
                 // A failed load records nothing, so the next visit retries.
                 guard let hits else {
                     self.clinvarLoadFailed = true
+                    self.matchedIndexKey = nil
                     return
                 }
                 self.matchedIndexKey = key
