@@ -55,7 +55,14 @@ struct StoreSyncHistory {
     }
 
     /// True if an edit on top of `bytes` can be queued for a three-way merge.
-    func canQueueEdit(over bytes: Data) -> Bool { bytes == lastVerified() || isPendingLocal(bytes) }
+    /// Throws rather than answering no when the history can't be read.
+    func canQueueEdit(over bytes: Data) throws -> Bool {
+        func stored(_ url: URL) throws -> Data? {
+            do { return try Data(contentsOf: url) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
+        }
+        return try stored(baseline) == bytes || stored(pending) == Data(SharedStoreDocument.signature(bytes).utf8)
+    }
 
     func lastVerified() -> Data? { verified(at: baseline) }
 

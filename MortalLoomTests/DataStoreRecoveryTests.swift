@@ -376,6 +376,31 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(data.goals.map(\.title).sorted(), ["First", "Keep my history", "On the Mac", "Second"])
     }
 
+    func testUnreadableSyncHistoryRefusesSignedOutSavesAndPurges() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let offline = try await signedOutStore(syncing: existingData(), local: local, cloud: cloud)
+        let queued = await offline.addGoal(Goal(title: "Queued"))
+        XCTAssertTrue(queued)
+        let pending = try Data(contentsOf: local)
+        let history = history(for: cloud)
+        let marker = history.directory.appendingPathComponent(history.scope)
+            .appendingPathComponent("PendingLocalRevision")
+        try FileManager.default.removeItem(at: marker)
+        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
+
+        let purged = await offline.purgeLocalBackupsAndRecoveryHistory()
+        XCTAssertFalse(purged)
+        XCTAssertNotNil(history.lastVerified())
+        let saved = await offline.addGoal(Goal(title: "Cannot be queued safely"))
+        XCTAssertFalse(saved)
+        let reason = await offline.currentRecoveryReason()
+        XCTAssertEqual(reason, .historyUnavailable)
+        XCTAssertEqual(try Data(contentsOf: local), pending)
+    }
+
     func testColdReloadRetriesMarkedEditWithAndWithoutPreviousCloudFile() async throws {
         for hasBaseline in [false, true] {
             let dir = try makeDirectory()

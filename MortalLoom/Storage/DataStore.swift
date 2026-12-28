@@ -1262,19 +1262,19 @@ actor DataStore {
     /// so its return merges the edit. A reset, import or restore is never
     /// queued, or the merge would carry it into iCloud as deletions.
     private func writeSignedOut(_ bytes: Data, isReplacement: Bool) -> Bool {
-        let owner: StoreSyncHistory?
-        do { owner = try StoreSyncHistory.localOwner(in: syncHistoryDirectory) }
-        catch {
+        do {
+            let owner = try StoreSyncHistory.localOwner(in: syncHistoryDirectory)
+            if !isReplacement, let owner, let rawDocument, try owner.canQueueEdit(over: rawDocument) {
+                return writePendingLocal(bytes, history: owner)
+            }
+            guard writeLocal(bytes) else { return false }
+            // A marker that survives a failed removal only matches these exact bytes.
+            if isReplacement { try? owner?.clearPendingLocal() }
+            return true
+        } catch {
             blockWritesForRecovery(.historyUnavailable)
             return false
         }
-        if !isReplacement, let owner, let rawDocument, owner.canQueueEdit(over: rawDocument) {
-            return writePendingLocal(bytes, history: owner)
-        }
-        guard writeLocal(bytes) else { return false }
-        // A marker that survives a failed removal names other bytes.
-        if isReplacement { try? owner?.clearPendingLocal() }
-        return true
     }
 
     private func writeLocal(_ bytes: Data) -> Bool {
