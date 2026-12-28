@@ -589,8 +589,8 @@ actor DataStore {
             if let history = try syncHistory() {
                 try history.purgeArchivedSnapshots()
             } else if let owner = try StoreSyncHistory.localOwner(in: syncHistoryDirectory),
-                      fm.fileExists(atPath: localURL.path),
-                      try owner.canQueueEdit(over: Data(contentsOf: localURL)) {
+                      let localBytes = try StoreSyncHistory.existingData(at: localURL),
+                      try owner.canQueueEdit(over: localBytes) {
                 // An unreadable marker or copy throws, so nothing a queued
                 // edit may still need is removed.
                 try owner.purgeArchivedSnapshots()
