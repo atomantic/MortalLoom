@@ -1705,8 +1705,8 @@ final class SubstanceEngineTests: XCTestCase {
 
     func testAlcoholRiskFemaleThreeDrinksInADayIsModerate() {
         let today = DateFormatting.todayString()
-        // NIAAA heavy drinking for women is 4+ on any day. Logged one at a time
-        // so floating-point accumulation can't tip 3 drinks over the limit.
+        // NIAAA heavy drinking for women is 4+ on any day, so 3 is Moderate
+        // (the old doubled-daily-limit rule rated it High).
         let drinks = (0..<3).map { _ in AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: today) }
         XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .moderate)
     }
@@ -1734,6 +1734,13 @@ final class SubstanceEngineTests: XCTestCase {
         XCTAssertEqual(risk([3, 3, 2], .female), .high)
         XCTAssertEqual(risk([4, 4, 4, 2.5], .male), .moderate)
         XCTAssertEqual(risk([4, 4, 4, 3], .male), .high)
+    }
+
+    func testAlcoholRiskExactHeavyLimitSurvivesFloatingPointError() {
+        let today = DateFormatting.todayString()
+        // 1.2 + 1.4 + 1.4 sums to 3.9999999999999996 unrounded, which is 4 drinks.
+        let drinks = [1.2, 1.4, 1.4].map { AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: $0, date: today) }
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .high)
     }
 
     func testAlcoholRiskEmptyDrinks() {
