@@ -661,10 +661,12 @@ final class DataStoreRecoveryTests: XCTestCase {
         try old.write(to: cloud)
         let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: {
             FileManager.default.fileExists(atPath: conflict.path) ? .conflicted : .current
+        }, fixtureConflictVersions: {
+            [DataStore.ConflictVersion(url: conflict) { XCTFail("The conflict must stay unresolved") }]
         })
         guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected readable store") }
 
-        try Data().write(to: conflict)
+        try SharedStoreDocument.encoded(AppData.empty).write(to: conflict)
         let saved: Bool? = await store.mutate { data in
             data.goals.removeAll()
             return (true, true)

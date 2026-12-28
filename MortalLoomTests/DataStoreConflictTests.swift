@@ -371,6 +371,60 @@ final class DataStoreConflictTests: XCTestCase {
         XCTAssertEqual(result, ["Shared", "Removable", "Offline", "Online"])
     }
 
+    func testFailedSaveAfterAFailedMergeKeepsEarlierEditsPending() async throws {
+        let (offline, online) = try await makeDevices()
+        await offline.store.addGoal(Goal(title: "Offline"))
+        await online.store.addGoal(Goal(title: "Online"))
+        try offline.deliverConflict(current: online.cloudBytes(), others: [offline.cloudBytes()])
+        await offline.store.addGoal(Goal(title: "Queued"))
+        offline.state.withLock { $0.failsWrites = true }
+        _ = await offline.store.reloadIfNeeded()
+        let merged = try Data(contentsOf: offline.local)
+        XCTAssertTrue(offline.history.isPendingLocal(merged))
+
+        let fm = FileManager.default
+        let held = offline.folder.appendingPathComponent("held.json")
+        try fm.moveItem(at: offline.local, to: held)
+        try fm.createDirectory(at: offline.local, withIntermediateDirectories: false)
+        try Data().write(to: offline.local.appendingPathComponent("prevent-replacement"))
+        let blocked = await offline.store.addGoal(Goal(title: "Refused"))
+        XCTAssertFalse(blocked)
+        XCTAssertTrue(offline.history.isPendingLocal(merged))
+        try fm.removeItem(at: offline.local)
+        try fm.moveItem(at: held, to: offline.local)
+
+        // A read-only folder refuses the owner record after the pending marker
+        // was already written to the history folder inside it.
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: offline.folder.path)
+        let saved = await offline.store.addGoal(Goal(title: "Refused"))
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: offline.folder.path)
+        XCTAssertFalse(saved)
+        XCTAssertEqual(try Data(contentsOf: offline.local), merged)
+        XCTAssertTrue(offline.history.isPendingLocal(merged))
+
+        offline.state.withLock { $0.failsWrites = false }
+        let relaunched = offline.relaunched()
+        guard case .ready = await relaunched.ensureLoaded() else { return XCTFail("Expected the merge to finish") }
+        let result = await titles(relaunched)
+        XCTAssertEqual(result, ["Shared", "Removable", "Offline", "Online", "Queued"])
+    }
+
+    func testConflictReportedBeforeItsVersionsArriveIsRetried() async throws {
+        let (offline, online) = try await makeDevices()
+        await offline.store.addGoal(Goal(title: "Offline"))
+        await online.store.addGoal(Goal(title: "Online"))
+        offline.state.withLock { $0.status = .conflicted }
+        _ = await offline.store.reloadIfNeeded()
+        guard case .usingLocal(.conflict) = await offline.store.ensureLoaded() else { return XCTFail("Expected to wait") }
+
+        offline.state.withLock { $0.status = .current }
+        try offline.deliverConflict(current: online.cloudBytes(), others: [offline.cloudBytes()])
+        let merged = await offline.store.reloadIfNeeded()
+        XCTAssertTrue(merged)
+        let result = await titles(offline.store)
+        XCTAssertEqual(result, ["Shared", "Removable", "Offline", "Online"])
+    }
+
     func testDevicesThatBothMergeAgreeOnTheResult() async throws {
         let (first, second) = try await makeDevices()
         second.setUploaded(false)

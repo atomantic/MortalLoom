@@ -117,6 +117,12 @@ struct StoreSyncHistory {
         try write(Data(scope.utf8), to: owner)
     }
 
+    func pendingMarker() -> Data? { try? Data(contentsOf: pending) }
+
+    func restorePendingMarker(_ marker: Data?) throws {
+        if let marker { try write(marker, to: pending) } else { try clearPendingLocal() }
+    }
+
     func clearPendingLocal() throws {
         do { try FileManager.default.removeItem(at: pending) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {}

@@ -1098,13 +1098,12 @@ actor DataStore {
         let plan: SharedStoreDocument.ConflictPlan
     }
 
-    /// Nil while iCloud is still delivering a version or clearing a conflict
-    /// that this process just settled.
+    /// Nil while iCloud is still delivering a version, or still reports a
+    /// conflict that was just settled.
     private func inspectConflict(at url: URL, history: StoreSyncHistory) throws -> CloudConflict? {
         let versions = conflictVersions(at: url)
-        guard versions.allSatisfy(\.hasLocalContents) else { return nil }
+        guard !versions.isEmpty, versions.allSatisfy(\.hasLocalContents) else { return nil }
         guard let current = try? Data(contentsOf: url) else { throw UnreadableVersion() }
-        if versions.isEmpty, current == lastPublishedCloudBytes { return nil }
         let others = try versions.map { version in
             guard let bytes = try? Data(contentsOf: version.url) else { throw UnreadableVersion() }
             return bytes
@@ -1183,7 +1182,7 @@ actor DataStore {
 
         // The same order as a save: a durable local copy first, then the
         // verified cloud bytes. The conflict is resolved only after both.
-        guard writePendingLocal(combined, history: history, replacing: local) else {
+        guard writePendingLocal(combined, history: history) else {
             return needsRecovery ? .blocked : .waiting
         }
         if combined != conflict.current {
@@ -1484,17 +1483,17 @@ actor DataStore {
         return writePendingLocal(bytes, history: history)
     }
 
-    /// `current` is the local copy being replaced, if not the loaded one.
-    private func writePendingLocal(_ bytes: Data, history: StoreSyncHistory?, replacing current: Data? = nil) -> Bool {
+    private func writePendingLocal(_ bytes: Data, history: StoreSyncHistory?) -> Bool {
+        // A failed second edit must not orphan the first, still on disk. The
+        // loaded copy can lag behind the disk, so put back the marker itself.
+        let previous = history?.pendingMarker()
         do {
-            let previous = (current ?? rawDocument).flatMap { history?.isPendingLocal($0) == true ? $0 : nil }
             try history?.markPendingLocal(bytes)
             if writeLocal(bytes) { return true }
-            // A failed second edit must not orphan the first, still on disk.
-            if let previous { try history?.markPendingLocal(previous) }
-            else { try history?.clearPendingLocal() }
+            try history?.restorePendingMarker(previous)
             return false
         } catch {
+            try? history?.restorePendingMarker(previous)
             blockWritesForRecovery(.historyUnavailable)
             return false
         }
@@ -2723,7 +2722,6 @@ actor DataStore {
                     try history.preserveCandidate(local, as: "LocalBeforeCloudAcceptance")
                 }
                 try installRemote(expected, baseline: expected, history: history)
-                lastPublishedCloudBytes = expected
                 for version in versions { version.markResolved() }
                 accepted = true
             } catch {
