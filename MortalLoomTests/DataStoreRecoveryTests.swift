@@ -352,6 +352,9 @@ final class DataStoreRecoveryTests: XCTestCase {
         try Data().write(to: local.appendingPathComponent("prevent-replacement"))
         let second = await store.addGoal(Goal(title: "Should fail"))
         XCTAssertFalse(second)
+        // A refused goal must not linger, or retrying from the open sheet would add it twice.
+        let afterRefusal = await store.getData()
+        XCTAssertFalse(afterRefusal.goals.contains { $0.title == "Should fail" })
         XCTAssertTrue(history.isPendingLocal(pending))
         try FileManager.default.removeItem(at: local)
         try FileManager.default.moveItem(at: held, to: local)
