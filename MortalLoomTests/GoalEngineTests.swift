@@ -389,3 +389,53 @@ final class GoalEngineViewModelTests: XCTestCase {
         XCTAssertEqual(vm.childCounts[apex.id], 1)
     }
 }
+
+// MARK: - Check-in averaging for the alignment trend
+
+final class GoalEngineCheckInAverageTests: XCTestCase {
+
+    private func goal(checkIns: [(date: String, progress: Double)]) -> Goal {
+        var g = Goal(title: "Goal")
+        g.checkIns = checkIns.map { GoalCheckIn(date: $0.date, progressPct: $0.progress) }
+        return g
+    }
+
+    private func day(_ string: String) -> Date {
+        DateFormatting.dateFromString(string)!
+    }
+
+    /// 2026-12-28 is a Monday, so 2026-12-21 is the Monday before it.
+    /// The week that ends at the next Monday boundary is `before: 2026-12-28`.
+    func testMondayCheckInDoesNotCountInWeekEndingThatMonday() {
+        let goals = [goal(checkIns: [("2026-12-21", 40), ("2026-12-28", 90)])]
+        let result = GoalEngine.averageProgressFromCheckIns(goals, before: day("2026-12-28"))
+        XCTAssertEqual(result, 40)
+    }
+
+    func testSundayCheckInCountsInWeekEndingThatDay() {
+        let goals = [goal(checkIns: [("2026-12-27", 55)])]
+        let result = GoalEngine.averageProgressFromCheckIns(goals, before: day("2026-12-28"))
+        XCTAssertEqual(result, 55)
+    }
+
+    /// The week starting Monday 2026-12-28 ends before Monday 2027-01-04.
+    func testMondayCheckInCountsInItsOwnWeek() {
+        let goals = [goal(checkIns: [("2026-12-21", 40), ("2026-12-28", 90)])]
+        let result = GoalEngine.averageProgressFromCheckIns(goals, before: day("2027-01-04"))
+        XCTAssertEqual(result, 90)
+    }
+
+    func testAveragesLatestCheckInPerGoalAndSkipsGoalsWithoutOne() {
+        let goals = [
+            goal(checkIns: [("2026-12-20", 20), ("2026-12-25", 60)]),
+            goal(checkIns: [("2026-12-30", 99)]),
+            goal(checkIns: [("2026-12-10", 40)])
+        ]
+        let result = GoalEngine.averageProgressFromCheckIns(goals, before: day("2026-12-28"))
+        XCTAssertEqual(result, 50)
+    }
+
+    func testEmptyGoalsReturnNil() {
+        XCTAssertNil(GoalEngine.averageProgressFromCheckIns([], before: day("2026-12-28")))
+    }
+}
