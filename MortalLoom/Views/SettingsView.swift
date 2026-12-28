@@ -868,7 +868,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel(text: "DATA EXPORT")
 
-            Text("Export all your MortalLoom data as a JSON file. This includes your profile, lifestyle, blood tests, substance logs, and more.")
+            Text("Export your MortalLoom data as a JSON file. This includes your profile, lifestyle, blood tests, substance logs, and more. Your imported genome file is not included, so keep the original from 23andMe or AncestryDNA.")
                 .font(.caption)
                 .foregroundColor(.textSecondary)
 
@@ -1023,7 +1023,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel(text: "RESTORE FROM BACKUP")
 
-            Text("MortalLoom keeps the last 10 automatic backups — one before every reset or import. Restoring will replace your current data with the chosen backup; the current data is first snapshotted as \"pre-restore\" so you can undo if you pick the wrong one.")
+            Text("MortalLoom keeps the last 10 automatic backups — one before every reset or import. Restoring will replace your current data with the chosen backup; the current data is first snapshotted as \"pre-restore\" so you can undo if you pick the wrong one. Backups do not include your imported genome file.")
                 .font(.caption)
                 .foregroundColor(.textSecondary)
 
@@ -1375,7 +1375,7 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This clears your current MortalLoom and iCloud data. A local pre-reset snapshot is saved under Restore from Backup, where you can permanently delete all local backups and recovery copies.")
+            Text("This clears your current MortalLoom and iCloud data. A local pre-reset snapshot is saved under Restore from Backup, where you can permanently delete all local backups and recovery copies. Your imported genome file is deleted from this device and iCloud and is not in the snapshot.")
         }
     }
 
