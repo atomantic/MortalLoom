@@ -1363,6 +1363,22 @@ actor DataStore {
         return save(d)
     }
 
+    /// One quick-add tap. The count is read and raised in a single actor hop, so
+    /// a second tap made before the screen refreshes is not lost.
+    @discardableResult
+    func logAlcoholPreset(_ preset: AlcoholPreset, date: String) -> Bool {
+        mutate { data in
+            if let index = data.alcoholDrinks.firstIndex(where: {
+                $0.name == preset.name && $0.oz == preset.oz && $0.abv == preset.abv && $0.date == date
+            }) {
+                data.alcoholDrinks[index].count += 1
+            } else {
+                data.alcoholDrinks.append(AlcoholDrink(name: preset.name, oz: preset.oz, abv: preset.abv, date: date))
+            }
+            return (true, true)
+        } ?? false
+    }
+
     @discardableResult
     func removeAlcoholDrink(id: UUID) -> Bool {
         var d = load()
@@ -1387,6 +1403,21 @@ actor DataStore {
         var d = load()
         d.nicotineEntries.append(entry)
         return save(d)
+    }
+
+    /// One quick-add tap; see `logAlcoholPreset(_:date:)`.
+    @discardableResult
+    func logNicotinePreset(_ preset: NicotinePreset, date: String) -> Bool {
+        mutate { data in
+            if let index = data.nicotineEntries.firstIndex(where: {
+                $0.product == preset.name && $0.mgPerUnit == preset.mgPerUnit && $0.date == date
+            }) {
+                data.nicotineEntries[index].count += 1
+            } else {
+                data.nicotineEntries.append(NicotineEntry(product: preset.name, mgPerUnit: preset.mgPerUnit, date: date))
+            }
+            return (true, true)
+        } ?? false
     }
 
     @discardableResult
@@ -1562,6 +1593,23 @@ actor DataStore {
         var d = load()
         _ = d.upsertHealthMetrics(entries)
         return save(d)
+    }
+
+    @discardableResult
+    func addBloodPressureReading(_ reading: BloodPressureReading) -> Bool {
+        mutate { data -> (persist: Bool, result: Bool) in
+            data.bloodPressureReadings.append(reading)
+            return (true, true)
+        } ?? false
+    }
+
+    @discardableResult
+    func removeBloodPressureReading(id: UUID) -> Bool {
+        mutate { data -> (persist: Bool, result: Bool) in
+            let count = data.bloodPressureReadings.count
+            data.bloodPressureReadings.removeAll { $0.id == id }
+            return (data.bloodPressureReadings.count != count, true)
+        } ?? false
     }
 
     // MARK: - Goals

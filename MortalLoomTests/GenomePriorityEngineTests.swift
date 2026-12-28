@@ -54,7 +54,7 @@ final class GenomePriorityEngineTests: XCTestCase {
                 conditions: [condition],
                 reviewStars: stars,
                 significance: "",
-                submissions: 1
+                submissions: 1, alt: "A"
             )
         )
     }
@@ -319,7 +319,7 @@ final class GenomePriorityEngineTests: XCTestCase {
             rsid: "rs1234",
             genotype: "A/A",
             entry: ClinVarEntry(gene: "G", severity: "pathogenic", conditions: [],
-                                reviewStars: 3, significance: "", submissions: 1)
+                                reviewStars: 3, significance: "", submissions: 1, alt: "A")
         )
         let s = PriorityFindingSource.clinvar(hit)
         XCTAssertEqual(s.findingKey, "rs1234")
@@ -703,7 +703,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
                 conditions: [condition],
                 reviewStars: 4,
                 significance: "Pathogenic",
-                submissions: 3
+                submissions: 3, alt: "G"
             )
         )
     }

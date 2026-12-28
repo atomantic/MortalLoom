@@ -133,6 +133,7 @@
 		5D0D9B0B62AD4E85479EEFDD /* HealthKitSyncThrottle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FC786750911695B2D69222 /* HealthKitSyncThrottle.swift */; };
 		5DA6962CE68196E0E6DB3693 /* ReflectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96374925D1E172E0CA886433 /* ReflectionsView.swift */; };
 		5EE8AFC383E5E43AF6002D17 /* GenomeActionLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1571F78641946AA351A04D9D /* GenomeActionLibraryTests.swift */; };
+		5F03DEC51413E4DA47CB2358 /* BloodPressureReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CC716BC60F8AD9CD0013668 /* BloodPressureReading.swift */; };
 		5F7BD0216730643C06FEC600 /* StoreManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B278E31DE437ADCD13E9B8B /* StoreManagerTests.swift */; };
 		5F992A2D77EE5A23C127FB9A /* GenomeVisitFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D845D6FD1E5533A87B2972D0 /* GenomeVisitFlow.swift */; };
 		5FAE438507EC497ED03700B1 /* HealthKitSyncThrottle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FC786750911695B2D69222 /* HealthKitSyncThrottle.swift */; };
@@ -210,6 +211,7 @@
 		9D47AD2E5FE40DF47AAAD04B /* BloodReportPDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 068A7DC3980096E6F9FDE70D /* BloodReportPDF.swift */; };
 		9D54A8470E4B66EA28F7DBE9 /* BodyEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DE6F91C7E33B0F86F79570E /* BodyEntry.swift */; };
 		9D73A31DB676C8781098E47F /* StagnationSeverityColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F71ACAAACD81AA160F874BC /* StagnationSeverityColors.swift */; };
+		A0B0BB390B1F08A7F48B22A6 /* BloodPressureReadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC6238BA7612293262B09FF /* BloodPressureReadingTests.swift */; };
 		A1FBD8F4C173AA81799B2489 /* AppDataMergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 859D4E25FD093A28421D8FC3 /* AppDataMergeTests.swift */; };
 		A219E92A26CEA7CAB05EF161 /* GenomeVisit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 867DC664E8C2F244D4AF5195 /* GenomeVisit.swift */; };
 		A25DC50014F9BF4AD4086906 /* BloodDonationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16EBAF484FDC5A382BC99664 /* BloodDonationsView.swift */; };
@@ -250,6 +252,7 @@
 		BC7C7D186F1EE75C2A4DFCC9 /* LocationEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E57DA8048A455E727B5CC4DB /* LocationEngineTests.swift */; };
 		BC9F06AB8669B7D311190D1B /* GenomeEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7F21F5108C9F766D56DE2AE /* GenomeEngine.swift */; };
 		BCD2BB44531F967B9B35B42A /* GoalEditSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4BD03C87EEC89C8F3E1D531 /* GoalEditSheet.swift */; };
+		BD13A6FA9F5E7C0C25A188B5 /* BloodPressureReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CC716BC60F8AD9CD0013668 /* BloodPressureReading.swift */; };
 		BEE388BE5DE93624D6A2303B /* GenomeScanRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BFDBF027486BC4AC7BF9D1 /* GenomeScanRecord.swift */; };
 		BF7F05D82A45630BCC732BDD /* SleepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CA94632A9BE9FBBCFD7A7DD /* SleepView.swift */; };
 		C27099DAB0C46C3647878607 /* BloodView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BB3FF2B8EF635AAE437983D /* BloodView.swift */; };
@@ -312,6 +315,7 @@
 		EA10F869F0682E91DC3B9629 /* DataStoreWidgetPublishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B5988CBD24BCB3AF325E931 /* DataStoreWidgetPublishTests.swift */; };
 		EB21DC7DD79B1721F735B262 /* TimeAllocationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60C5885AC1B7FC80D46EFD30 /* TimeAllocationEngine.swift */; };
 		EBC172AE4864D745FD07D7AE /* EpigeneticAgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77844CCBF33EB11E4DA82C96 /* EpigeneticAgeView.swift */; };
+		ECA52FE347C286D6BDB6ADB5 /* BloodPressureReadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC6238BA7612293262B09FF /* BloodPressureReadingTests.swift */; };
 		ECAE574495A557F651B91A57 /* HealthKitServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EAD39B61C857C0C1EE807FA /* HealthKitServiceTests.swift */; };
 		ECB7A4227A693D793AA5C0FE /* SubstanceEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C204F5FE0B519C1DEDB7AF47 /* SubstanceEngine.swift */; };
 		EEB3ADC7A5DDD3EE840B6AAA /* ReflectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96374925D1E172E0CA886433 /* ReflectionsView.swift */; };
@@ -458,6 +462,7 @@
 		3B3EFC3FC269FB7ACFE515BA /* GenomeActionLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenomeActionLibrary.swift; sourceTree = "<group>"; };
 		3BA34A1B51D908B6E26A7D7B /* DeepLinkSheetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkSheetTests.swift; sourceTree = "<group>"; };
 		3C7887092E1278FCADA5E657 /* DecimalInputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecimalInputTests.swift; sourceTree = "<group>"; };
+		3CC716BC60F8AD9CD0013668 /* BloodPressureReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BloodPressureReading.swift; sourceTree = "<group>"; };
 		3CD800E943F7A7B28BFBD7F0 /* RenamedCloudDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenamedCloudDocument.swift; sourceTree = "<group>"; };
 		3D58D59BA5D0FE4BE06B0561 /* SheetSave.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetSave.swift; sourceTree = "<group>"; };
 		3D7711FFF525E3315AB74655 /* AlcoholView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlcoholView.swift; sourceTree = "<group>"; };
@@ -506,6 +511,7 @@
 		7AF84C540C7407CE0252EB08 /* SleepEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepEngineTests.swift; sourceTree = "<group>"; };
 		7B81EE02F7137DDBE81E8675 /* ReportsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportsView.swift; sourceTree = "<group>"; };
 		7DE70D58A4D6C99B9125E523 /* CollectionMathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionMathTests.swift; sourceTree = "<group>"; };
+		7EC6238BA7612293262B09FF /* BloodPressureReadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BloodPressureReadingTests.swift; sourceTree = "<group>"; };
 		811CC2035836AB23A2308593 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		859D4E25FD093A28421D8FC3 /* AppDataMergeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDataMergeTests.swift; sourceTree = "<group>"; };
 		86691FE1BB15DD7BDC355BE6 /* OverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewView.swift; sourceTree = "<group>"; };
@@ -584,6 +590,7 @@
 			children = (
 				76AFC65F04DD19B1C921A47F /* AppData.swift */,
 				3A2AB6C5180FFA3EF161FEA5 /* BloodDonation.swift */,
+				3CC716BC60F8AD9CD0013668 /* BloodPressureReading.swift */,
 				92F50631566FFE40D88FAD5C /* BloodTest.swift */,
 				3DE6F91C7E33B0F86F79570E /* BodyEntry.swift */,
 				6DE7B02859718A26B4B9906E /* EpigeneticTest.swift */,
@@ -740,6 +747,7 @@
 			children = (
 				BD9416592BC214B98D5A6ACA /* AirQualityServiceTests.swift */,
 				859D4E25FD093A28421D8FC3 /* AppDataMergeTests.swift */,
+				7EC6238BA7612293262B09FF /* BloodPressureReadingTests.swift */,
 				28486DC9B3D8C77B45838667 /* BloodReportPDFTests.swift */,
 				71F3FCA56AD265801EE97643 /* CardioFitnessEngineTests.swift */,
 				70135031B6EEBE8DED98A912 /* ClinVarServiceTests.swift */,
@@ -1057,6 +1065,7 @@
 			files = (
 				0892F3BBE259C4B6EA2F4171 /* AirQualityServiceTests.swift in Sources */,
 				A1FBD8F4C173AA81799B2489 /* AppDataMergeTests.swift in Sources */,
+				A0B0BB390B1F08A7F48B22A6 /* BloodPressureReadingTests.swift in Sources */,
 				E70CE45F1301808B378077EC /* BloodReportPDFTests.swift in Sources */,
 				19289FFA2C96047B0983D646 /* CardioFitnessEngineTests.swift in Sources */,
 				7DD63E37DBC6C88F16071AC0 /* ClinVarServiceTests.swift in Sources */,
@@ -1105,6 +1114,7 @@
 			files = (
 				6B898A6F38A4371D07A2BDC1 /* AirQualityServiceTests.swift in Sources */,
 				B9F53FBE8CD41370F1F66ACD /* AppDataMergeTests.swift in Sources */,
+				ECA52FE347C286D6BDB6ADB5 /* BloodPressureReadingTests.swift in Sources */,
 				2B1D0EB00F831476D3F59807 /* BloodReportPDFTests.swift in Sources */,
 				5A5205FAA6BF6145DC427E3B /* CardioFitnessEngineTests.swift in Sources */,
 				30115BE1A900F6087116F97A /* ClinVarServiceTests.swift in Sources */,
@@ -1166,6 +1176,7 @@
 				050980359F1180012E9D3CBC /* AppearanceManager.swift in Sources */,
 				0B64220E2CFF69974329CD44 /* BloodDonation.swift in Sources */,
 				A25DC50014F9BF4AD4086906 /* BloodDonationsView.swift in Sources */,
+				5F03DEC51413E4DA47CB2358 /* BloodPressureReading.swift in Sources */,
 				DDED9904FF1EA57F970E46A2 /* BloodReportPDF.swift in Sources */,
 				3784D4A41C14139EA74E88B0 /* BloodTest.swift in Sources */,
 				5B8D85CE47286826BA6E6AC7 /* BloodTrendEngine.swift in Sources */,
@@ -1299,6 +1310,7 @@
 				6B55E49F18136F5F6D016FAC /* AppearanceManager.swift in Sources */,
 				58468088DCC0433AB1BA4BD5 /* BloodDonation.swift in Sources */,
 				A6D06AD230963C6524E702F4 /* BloodDonationsView.swift in Sources */,
+				BD13A6FA9F5E7C0C25A188B5 /* BloodPressureReading.swift in Sources */,
 				9D47AD2E5FE40DF47AAAD04B /* BloodReportPDF.swift in Sources */,
 				C505D8C48C08E5ECEAE8215B /* BloodTest.swift in Sources */,
 				82CC4290606C361863AABCDA /* BloodTrendEngine.swift in Sources */,

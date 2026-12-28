@@ -14,7 +14,7 @@ struct GenomeScanRecord: Codable, Sendable {
     var rulesRevision: Int?
 
     /// Bump whenever curated marker rules change, so saved counts are redone.
-    static let currentRulesRevision = 1
+    static let currentRulesRevision = 2
 
     struct CategoryRisk: Codable, Sendable {
         let beneficial: Int

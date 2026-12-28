@@ -7,10 +7,10 @@ final class ClinVarServiceTests: XCTestCase {
 
     // MARK: - Fixtures
 
-    private let header = "#AlleleID\tType\tGeneSymbol\tClinicalSignificance\tRS# (dbSNP)\tReviewStatus"
+    private let header = "#AlleleID\tType\tGeneSymbol\tClinicalSignificance\tRS# (dbSNP)\tReviewStatus\tAlternateAlleleVCF\tAssembly"
 
     private func row(_ rsid: Int, gene: String = "BRCA1") -> String {
-        "1\tsingle nucleotide variant\t\(gene)\tPathogenic\t\(rsid)\treviewed by expert panel"
+        "\(rsid)\tsingle nucleotide variant\t\(gene)\tPathogenic\t\(rsid)\treviewed by expert panel\tA\tGRCh37"
     }
 
     /// Raw DEFLATE, which is what `COMPRESSION_ZLIB` produces.
@@ -44,7 +44,7 @@ final class ClinVarServiceTests: XCTestCase {
         return gzip(deflate(text), flags: flags, fields: fields, trailer: trailer)
     }
 
-    private func index(_ data: Data, limits: ClinVarService.Limits = .init()) throws -> [String: ClinVarEntry] {
+    private func index(_ data: Data, limits: ClinVarService.Limits = .init()) throws -> ClinVarIndex {
         try ClinVarService.streamDecompressAndBuildIndex(data, limits: limits) { _ in }
     }
 
@@ -67,8 +67,8 @@ final class ClinVarServiceTests: XCTestCase {
         let result = try index(gzip([header, row(1), row(2, gene: "APOE")].joined(separator: "\n")))
 
         XCTAssertEqual(Set(result.keys), ["rs1", "rs2"])
-        XCTAssertEqual(result["rs2"]?.gene, "APOE")
-        XCTAssertEqual(result["rs2"]?.reviewStars, 3)
+        XCTAssertEqual(result["rs2"]?.first?.gene, "APOE")
+        XCTAssertEqual(result["rs2"]?.first?.reviewStars, 3)
     }
 
     func testSkipsAllOptionalHeaderFields() throws {
@@ -94,7 +94,7 @@ final class ClinVarServiceTests: XCTestCase {
         let result = try index(gzip(([header] + rows).joined(separator: "\n")))
 
         XCTAssertEqual(result.count, 2000)
-        XCTAssertTrue(result.values.allSatisfy { $0.gene == gene })
+        XCTAssertTrue(result.values.allSatisfy { $0.first?.gene == gene })
     }
 
     // MARK: - Row filters and merging
@@ -102,98 +102,252 @@ final class ClinVarServiceTests: XCTestCase {
     /// The columns in the order NCBI publishes them, with unread ones between the needed ones.
     private let fullHeader = [
         "#AlleleID", "Type", "Name", "GeneSymbol", "ClinicalSignificance", "RS# (dbSNP)", "PhenotypeList",
-        "Origin", "Assembly", "ReviewStatus", "VariationID"
+        "Origin", "Assembly", "ReviewStatus", "NumberSubmitters", "VariationID", "ReferenceAlleleVCF",
+        "AlternateAlleleVCF"
     ].joined(separator: "\t")
 
     private func fullRow(
         _ rsid: String,
+        allele: Int,
         type: String = "single nucleotide variant",
         gene: String = "GENE",
         significance: String = "Pathogenic",
         phenotypes: String = "Alpha",
         origin: String = "germline",
-        assembly: String = "GRCh38",
-        review: String = "criteria provided, single submitter"
+        assembly: String = "GRCh37",
+        review: String = "criteria provided, single submitter",
+        submitters: Int = 1,
+        ref: String = "G",
+        alt: String = "A"
     ) -> String {
-        ["1", type, "name", gene, significance, rsid, phenotypes, origin, assembly, review, "9"]
+        [String(allele), type, "name", gene, significance, rsid, phenotypes, origin, assembly, review,
+         String(submitters), "9", ref, alt]
             .joined(separator: "\t")
+    }
+
+    private func fullIndex(_ rows: [String]) throws -> ClinVarIndex {
+        try index(gzip(([fullHeader] + rows).joined(separator: "\n")))
     }
 
     func testAppliesEveryRowFilter() throws {
         let kept = [
-            fullRow("1"),
-            fullRow("rs2"),
-            fullRow("  3 ", type: " Single Nucleotide VARIANT ", gene: " APOE ", origin: " germline;somatic "),
-            fullRow("\u{A0}4\u{3000}", type: "\u{A0}single nucleotide variant\u{A0}", assembly: "\u{2009}GRCh37"),
-            fullRow("5", origin: "not provided", assembly: ""),
-            fullRow("6", origin: ""),
-            fullRow("7", significance: "Benign; DRUG RESPONSE"),
-            // Ends right after the last column the filters need
-            "1\tsingle nucleotide variant\tname\tGENE\tprotective\t8"
+            fullRow("1", allele: 1),
+            fullRow("rs2", allele: 2),
+            fullRow("  3 ", allele: 3, type: " Single Nucleotide VARIANT ", gene: " APOE ", origin: " germline;somatic "),
+            fullRow("\u{A0}4\u{3000}", allele: 4, type: "\u{A0}single nucleotide variant\u{A0}", assembly: "\u{2009}GRCh37\u{A0}"),
+            fullRow("5", allele: 5, origin: "not provided"),
+            fullRow("6", allele: 6, origin: "", alt: " T "),
+            fullRow("7", allele: 7, significance: "Benign; DRUG RESPONSE"),
+            fullRow("8", allele: 8, significance: "protective", phenotypes: "", review: "")
         ]
         let rejected = [
-            fullRow(""),
-            fullRow("   "),
-            fullRow("-1"),
-            fullRow(" - "),
-            fullRow("10", type: "Deletion"),
-            fullRow("11", type: "single nucleotide variants"),
-            fullRow("12", significance: "Benign"),
-            fullRow("13", significance: ""),
-            fullRow("14", assembly: "NCBI36"),
-            fullRow("15", assembly: "grch38"),
-            fullRow("16", origin: "somatic"),
-            fullRow("17", origin: "\u{A0}somatic"),
-            fullRow("18", origin: "germline\u{301}"),
-            "1\tsingle nucleotide variant\tname\tGENE\tPathogenic",
+            fullRow("", allele: 20),
+            fullRow("   ", allele: 21),
+            fullRow("-1", allele: 22),
+            fullRow(" - ", allele: 23),
+            fullRow("10", allele: 24, type: "Deletion"),
+            fullRow("11", allele: 25, type: "single nucleotide variants"),
+            fullRow("12", allele: 26, significance: "Benign"),
+            fullRow("13", allele: 27, significance: ""),
+            fullRow("14", allele: 28, assembly: "NCBI36"),
+            fullRow("15", allele: 29, assembly: "grch37"),
+            fullRow("23", allele: 38, assembly: "GRCh38"),
+            fullRow("24", allele: 39, assembly: ""),
+            fullRow("16", allele: 30, origin: "somatic"),
+            fullRow("17", allele: 31, origin: "\u{A0}somatic"),
+            fullRow("18", allele: 32, origin: "germline\u{301}"),
+            // No single letter to look for
+            fullRow("19", allele: 33, alt: "na"),
+            fullRow("20", allele: 34, alt: "Y"),
+            fullRow("21", allele: 35, alt: "AT"),
+            fullRow("22", allele: 36, alt: ""),
+            // Ends before the letter column
+            "37\tsingle nucleotide variant\tname\tGENE\tPathogenic\t23",
             ""
         ]
-        let result = try index(gzip(([fullHeader] + rejected + kept).joined(separator: "\n")))
+        let result = try fullIndex(rejected + kept)
 
         XCTAssertEqual(result.keys.sorted(), (1...8).map { "rs\($0)" })
-        XCTAssertEqual(result["rs3"]?.gene, "APOE")
-        XCTAssertEqual(result["rs7"]?.severity, "drug_response")
-        XCTAssertEqual(result["rs7"]?.significance, "Benign; DRUG RESPONSE")
-        XCTAssertEqual(result["rs8"]?.severity, "protective")
-        XCTAssertEqual(result["rs8"]?.conditions, [])
-        XCTAssertEqual(result["rs8"]?.reviewStars, 0)
+        XCTAssertEqual(result["rs3"]?.first?.gene, "APOE")
+        XCTAssertEqual(result["rs6"]?.first?.alt, "T")
+        XCTAssertEqual(result["rs7"]?.first?.severity, "drug_response")
+        XCTAssertEqual(result["rs7"]?.first?.significance, "Benign; DRUG RESPONSE")
+        XCTAssertEqual(result["rs8"]?.first?.severity, "protective")
+        XCTAssertEqual(result["rs8"]?.first?.conditions, [])
+        XCTAssertEqual(result["rs8"]?.first?.reviewStars, 0)
     }
 
     func testDelimiterWithACombiningMarkDoesNotSplitConditions() throws {
-        let row = fullRow("1", phenotypes: "Alpha|\u{301}Beta;Gamma")
-        let result = try index(gzip(fullHeader + "\n" + row))
+        let result = try fullIndex([fullRow("1", allele: 1, phenotypes: "Alpha|\u{301}Beta;Gamma")])
 
-        XCTAssertEqual(result["rs1"]?.conditions.sorted(), ["Alpha|\u{301}Beta", "Gamma"])
+        XCTAssertEqual(result["rs1"]?.first?.conditions, ["Alpha|\u{301}Beta", "Gamma"])
     }
 
-    func testMergesDuplicateRsids() throws {
+    func testKeepsOneWholeRecordOfTheSameChange() throws {
         let expert = "reviewed by expert panel"
-        let rows = [
-            // A later pathogenic row wins over a better reviewed risk factor
-            fullRow("1", gene: "OLD", significance: "risk factor", phenotypes: "Alpha|not provided", review: expert),
-            fullRow("1", gene: "", phenotypes: " Beta ;not specified", assembly: "GRCh37"),
-            // A pathogenic entry ignores later rows that are not
-            fullRow("2", gene: "KEEP"),
-            fullRow("2", gene: "DROP", significance: "risk factor", phenotypes: "Beta", review: expert),
-            // Fewer stars are ignored, unless the row is pathogenic
-            fullRow("3", significance: "association", review: expert),
-            fullRow("3", significance: "affects", phenotypes: "Beta"),
-            // Equal or more stars merge, taking the newer gene and significance
-            fullRow("4", significance: "association"),
-            fullRow("4", gene: "NEW", significance: "affects", phenotypes: "Beta", review: expert)
-        ]
-        let result = try index(gzip(([fullHeader] + rows).joined(separator: "\n")))
-        let summary = result.mapValues { entry in
-            [entry.gene, entry.severity, entry.conditions.sorted().joined(separator: "+"),
-             String(entry.reviewStars), entry.significance, String(entry.submissions)]
+        let result = try fullIndex([
+            // A pathogenic record wins over a better reviewed risk factor
+            fullRow("1", allele: 1, significance: "risk factor", phenotypes: "Beta", review: expert),
+            fullRow("1", allele: 2, phenotypes: " Alpha ;not specified", submitters: 7),
+            // Otherwise more stars win
+            fullRow("2", allele: 3, significance: "association"),
+            fullRow("2", allele: 4, significance: "affects", phenotypes: "Beta|not provided", review: expert, submitters: 3),
+            fullRow("2", allele: 5, significance: "protective", phenotypes: "Gamma")
+        ])
+        let summary = result.mapValues { entries in
+            entries.map { entry in
+                [entry.severity, entry.conditions.joined(separator: "+"),
+                 String(entry.reviewStars), String(entry.submissions ?? -1)]
+            }
         }
 
         XCTAssertEqual(summary, [
-            "rs1": ["OLD", "pathogenic", "Alpha+Beta", "3", "Pathogenic", "2"],
-            "rs2": ["KEEP", "pathogenic", "Alpha", "1", "Pathogenic", "1"],
-            "rs3": ["GENE", "risk_factor", "Alpha", "3", "association", "1"],
-            "rs4": ["NEW", "risk_factor", "Alpha+Beta", "3", "affects", "2"]
+            "rs1": [["pathogenic", "Alpha", "1", "7"]],
+            "rs2": [["risk_factor", "Beta", "3", "3"]]
         ])
+    }
+
+    // MARK: - From the file to a person's genome
+
+    /// Through the saved JSON, as the app reads it back.
+    private func scan(_ rows: [String], genotypes: [String: String]) throws -> [ClinVarHit] {
+        let saved = try JSONEncoder().encode(fullIndex(rows))
+        let loaded = try XCTUnwrap(GenomeEngine.parseClinVarIndex(data: saved))
+        let variants = genotypes.map { GenomeVariant(rsID: $0.key, chromosome: "7", position: "1", genotype: $0.value) }
+        return GenomeEngine.scanClinVar(variants: variants, index: loaded)
+    }
+
+    /// Both assembly rows of CFTR G551D, as NCBI lists them.
+    private var cysticFibrosisRows: [String] {
+        ["GRCh37", "GRCh38"].map {
+            fullRow("75527207", allele: 22160, gene: "CFTR", phenotypes: "Cystic fibrosis",
+                    assembly: $0, review: "practice guideline", submitters: 32)
+        }
+    }
+
+    func testReportsAVariantOnlyWhenTheReadingCarriesIt() throws {
+        let cases: [(genotype: String, shown: String?, copies: Int)] = [
+            ("GG", nil, 0),
+            ("AG", "A/G", 1),
+            ("ga", "G/A", 1),
+            ("A/A", "A/A", 2),
+            ("A", "A", 1),
+            ("G", nil, 0),
+            ("--", nil, 0),
+            ("00", nil, 0),
+            ("DI", nil, 0),
+            ("A-", nil, 0),
+            ("AGA", nil, 0),
+            // A third letter beside the classified one is another variant at the same site
+            ("AT", "A/T", 1),
+            ("CC", nil, 0)
+        ]
+
+        for testCase in cases {
+            let hits = try scan(cysticFibrosisRows, genotypes: ["rs75527207": testCase.genotype])
+
+            XCTAssertEqual(hits.map(\.genotype), testCase.shown.map { [$0] } ?? [], testCase.genotype)
+            XCTAssertEqual(hits.first?.copies ?? 0, testCase.copies, testCase.genotype)
+        }
+    }
+
+    func testAVariantListedOncePerAssemblyShowsTheSubmitterCount() throws {
+        let hits = try scan(cysticFibrosisRows, genotypes: ["rs75527207": "AA"])
+
+        XCTAssertEqual(hits.map(\.entry.submissions), [32])
+        XCTAssertEqual(hits.first?.copiesLabel, "2 copies of A")
+    }
+
+    func testTakesTheLetterFromTheGRCh37Row() throws {
+        // Strand differs between assemblies
+        let grch37 = fullRow("74315323", allele: 1, assembly: "GRCh37", ref: "G", alt: "T")
+        let grch38 = fullRow("74315323", allele: 1, assembly: "GRCh38", ref: "C", alt: "A")
+
+        for rows in [[grch37, grch38], [grch38, grch37]] {
+            XCTAssertEqual(try scan(rows, genotypes: ["rs74315323": "GT"]).map(\.entry.alt), ["T"])
+            XCTAssertTrue(try scan(rows, genotypes: ["rs74315323": "CC"]).isEmpty)
+            XCTAssertTrue(try scan(rows, genotypes: ["rs74315323": "AG"]).isEmpty)
+        }
+        // With no GRCh37 letter there is nothing safe to match
+        for unusable in [[grch38], [fullRow("74315323", allele: 1, alt: "na"), grch38]] {
+            XCTAssertEqual(try fullIndex(unusable + [fullRow("1", allele: 2)]).keys.sorted(), ["rs1"])
+        }
+    }
+
+    func testKeepsAVariantThatTheReferenceGenomeItselfCarries() throws {
+        // Factor V Leiden: GRCh37's reference letter is the variant
+        let rows = [
+            fullRow("6025", allele: 1, assembly: "GRCh37", ref: "T", alt: "T"),
+            fullRow("6025", allele: 1, assembly: "GRCh38", ref: "C", alt: "T")
+        ]
+
+        XCTAssertTrue(try scan(rows, genotypes: ["rs6025": "CC"]).isEmpty)
+        XCTAssertEqual(try scan(rows, genotypes: ["rs6025": "CT"]).map(\.copies), [1])
+    }
+
+    func testTwoLettersAtOneRsidStaySeparate() throws {
+        let rows = [
+            fullRow("5", allele: 1, phenotypes: "Alpha", review: "reviewed by expert panel", alt: "A"),
+            fullRow("5", allele: 2, significance: "drug response", phenotypes: "Beta", alt: "T"),
+            fullRow("6", allele: 3, phenotypes: "Same", alt: "A"),
+            fullRow("6", allele: 4, phenotypes: "Same", alt: "T")
+        ]
+        let summary: (ClinVarHit) -> [String] = {
+            [$0.entry.alt, $0.entry.severity, String($0.entry.reviewStars), $0.entry.conditions.joined()]
+        }
+
+        let one = try scan(rows, genotypes: ["rs5": "GT"])
+        XCTAssertEqual(one.map(summary), [["T", "drug_response", "1", "Beta"]])
+        XCTAssertEqual(one.map { PriorityFindingSource.clinvar($0).findingKey }, ["rs5:beta#T"])
+        // A letter alone at its rsid keeps the plain key
+        let alone = try scan(cysticFibrosisRows, genotypes: ["rs75527207": "AG"])
+        XCTAssertEqual(alone.map { PriorityFindingSource.clinvar($0).findingKey }, ["rs75527207:cystic fibrosis"])
+
+        let both = try scan(rows, genotypes: ["rs5": "AT"])
+        XCTAssertEqual(both.map(summary), [["A", "pathogenic", "3", "Alpha"], ["T", "drug_response", "1", "Beta"]])
+
+        // The same condition for both letters must still give two distinct finding keys
+        let sameCondition = try scan(rows, genotypes: ["rs6": "AT"])
+        XCTAssertEqual(sameCondition.map { PriorityFindingSource.clinvar($0).findingKey }.sorted(),
+                       ["rs6:same#A", "rs6:same#T"])
+        // Each letter keeps its key whatever the other copy is, so saved dismissals do not move
+        for (genotype, key) in [("GA", "rs6:same#A"), ("GT", "rs6:same#T")] {
+            let hits = try scan(rows, genotypes: ["rs6": genotype])
+            XCTAssertEqual(hits.map { PriorityFindingSource.clinvar($0).findingKey }, [key])
+        }
+    }
+
+    // MARK: - Old-format index
+
+    func testAnIndexWithoutLettersIsNotUsedAndAsksForANewDownload() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        XCTAssertNil(ClinVarService.getStatus(local: directory, cloud: nil).outdated)
+
+        let oldIndex = Data(#"{"rs1":{"g":"G","s":"pathogenic","c":[],"r":4,"x":"Pathogenic","n":2}}"#.utf8)
+        try oldIndex.write(to: directory.appendingPathComponent("clinvar-index.json"))
+        try Data(#"{"synced":true,"variantCount":1}"#.utf8)
+            .write(to: directory.appendingPathComponent("clinvar-meta.json"))
+        let status = ClinVarService.getStatus(local: directory, cloud: nil)
+
+        XCTAssertFalse(status.synced)
+        XCTAssertEqual(status.outdated, true)
+        XCTAssertNil(ClinVarService.loadIndex(local: directory, cloud: nil))
+        XCTAssertNil(GenomeEngine.parseClinVarIndex(data: oldIndex))
+    }
+
+    func testAFileWithoutTheLetterColumnIsRejected() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let oldHeader = "#AlleleID\tType\tClinicalSignificance\tRS# (dbSNP)"
+        try gzip(oldHeader + "\n1\tsingle nucleotide variant\tPathogenic\t1").write(to: file)
+        let response = try XCTUnwrap(HTTPURLResponse(url: file, statusCode: 200, httpVersion: nil, headerFields: nil))
+
+        XCTAssertThrowsError(try ClinVarService.indexDownload(at: file, response: response) { _ in }) {
+            guard case ClinVarError.parseError = $0 else { return XCTFail("\($0)") }
+        }
     }
 
     // MARK: - Malformed payloads

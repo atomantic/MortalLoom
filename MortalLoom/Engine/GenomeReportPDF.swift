@@ -154,7 +154,7 @@ enum GenomeReport {
             let gene = hit.entry.gene.isEmpty ? hit.rsid : hit.entry.gene
             blocks.append(.findingHeader(title: "\(gene) (\(hit.rsid))",
                                          status: "Drug Response",
-                                         genotype: hit.genotype))
+                                         genotype: hit.genotypeWithCopies))
             let conditions = hit.entry.conditions.filter { !$0.isEmpty }.joined(separator: ", ")
             if !conditions.isEmpty { blocks.append(.body(conditions)) }
         }
