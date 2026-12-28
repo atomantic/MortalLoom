@@ -197,6 +197,210 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertThrowsError(try merge(local)) { XCTAssertTrue($0 is SharedStoreDocument.Conflict) }
     }
 
+    /// A store opened with no iCloud account, after `value` synced to `cloud`.
+    private func signedOutStore(syncing value: AppData, local: URL, cloud: URL) async throws -> DataStore {
+        try SharedStoreDocument.encoded(value).write(to: cloud)
+        _ = await DataStore(fixtureURLs: (local, cloud)).getData()
+        return DataStore(fixtureURLs: (local, nil))
+    }
+
+    func testSignedOutEditsAreUploadedAndMergedWhenTheAccountReturns() async throws {
+        for cloudAlsoChanged in [false, true] {
+            let dir = try makeDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let local = dir.appendingPathComponent("local.json")
+            let cloud = dir.appendingPathComponent("cloud.json")
+            var value = existingData()
+            let offline = try await signedOutStore(syncing: value, local: local, cloud: cloud)
+            let first = await offline.addGoal(Goal(title: "Signed out"))
+            let second = await offline.addGoal(Goal(title: "Still signed out"))
+            XCTAssertTrue(first)
+            XCTAssertTrue(second)
+            var expected = ["Keep my history", "Signed out", "Still signed out"]
+            if cloudAlsoChanged {
+                value.goals.append(Goal(title: "On the Mac"))
+                try SharedStoreDocument.encoded(value).write(to: cloud)
+                expected.append("On the Mac")
+            }
+
+            let returned = DataStore(fixtureURLs: (local, cloud))
+            _ = await returned.reloadIfNeeded()
+            guard case .ready(let data) = await returned.ensureLoaded() else { return XCTFail("Expected ready") }
+            XCTAssertEqual(data.goals.map(\.title).sorted(), expected.sorted())
+            let published = try Data(contentsOf: cloud)
+            XCTAssertEqual(try JSONDecoder().decode(AppData.self, from: published).goals.map(\.title).sorted(),
+                           expected.sorted())
+            XCTAssertEqual(try Data(contentsOf: local), published)
+            XCTAssertEqual(history(for: cloud).lastVerified(), published)
+            XCTAssertFalse(history(for: cloud).isPendingLocal(published))
+        }
+    }
+
+    func testOverlappingSignedOutEditRequiresReviewAndKeepsBothCopies() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        var value = existingData()
+        let offline = try await signedOutStore(syncing: value, local: local, cloud: cloud)
+        value.goals[0].title = "On this phone"
+        let saved = await offline.save(value)
+        XCTAssertTrue(saved)
+        let edited = try Data(contentsOf: local)
+        value.goals[0].title = "On the Mac"
+        let remote = try SharedStoreDocument.encoded(value)
+        try remote.write(to: cloud)
+
+        let returned = DataStore(fixtureURLs: (local, cloud))
+        _ = await returned.reloadIfNeeded()
+        guard case .needsRecovery = await returned.ensureLoaded() else { return XCTFail("Expected review") }
+        let reason = await returned.currentRecoveryReason()
+        XCTAssertEqual(reason, .divergentEdits)
+        XCTAssertEqual(try Data(contentsOf: local), edited)
+        XCTAssertEqual(try Data(contentsOf: cloud), remote)
+    }
+
+    func testSignedOutReplacementAndLaterEditsNeverDeleteCloudData() async throws {
+        for replacement in ["reset", "import", "restore"] {
+            let dir = try makeDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let local = dir.appendingPathComponent("local.json")
+            let cloud = dir.appendingPathComponent("cloud.json")
+            let value = existingData()
+            let offline = try await signedOutStore(syncing: value, local: local, cloud: cloud)
+            let synced = try Data(contentsOf: cloud)
+            let queued = await offline.addGoal(Goal(title: "Queued before the replacement"))
+            XCTAssertTrue(queued)
+            let pending = history(for: cloud)
+            XCTAssertTrue(pending.isPendingLocal(try Data(contentsOf: local)))
+            let marker = pending.directory.appendingPathComponent(pending.scope)
+                .appendingPathComponent("PendingLocalRevision")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+
+            let empty = try SharedStoreDocument.encoded(AppData.empty)
+            let replaced: Bool
+            switch replacement {
+            case "reset":
+                replaced = await offline.resetAllData()
+            case "import":
+                replaced = await offline.importData(from: empty)
+            default:
+                let backup = dir.appendingPathComponent("backup.json")
+                try empty.write(to: backup)
+                replaced = await offline.restoreFromBackup(backup)
+            }
+            XCTAssertTrue(replaced, replacement)
+            let edited = await offline.addGoal(Goal(title: "After the replacement"))
+            XCTAssertTrue(edited)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), replacement)
+
+            let returned = DataStore(fixtureURLs: (local, cloud))
+            _ = await returned.reloadIfNeeded()
+            guard case .ready(let data) = await returned.ensureLoaded() else { return XCTFail("Expected ready") }
+            XCTAssertEqual(data.goals.map(\.id), value.goals.map(\.id), replacement)
+            XCTAssertEqual(try Data(contentsOf: cloud), synced, replacement)
+        }
+    }
+
+    func testSignedOutEditsNeverReachADifferentAccount() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let other = dir.appendingPathComponent("other.json")
+        let offline = try await signedOutStore(syncing: existingData(), local: local, cloud: cloud)
+        let synced = try Data(contentsOf: cloud)
+        let saved = await offline.addGoal(Goal(title: "Signed out"))
+        XCTAssertTrue(saved)
+        let otherBytes = try SharedStoreDocument.encoded(AppData.empty)
+        try otherBytes.write(to: other)
+
+        let switched = DataStore(fixtureURLs: (local, other))
+        _ = await switched.reloadIfNeeded()
+        guard case .needsRecovery = await switched.ensureLoaded() else { return XCTFail("Expected account warning") }
+        let reason = await switched.currentRecoveryReason()
+        XCTAssertEqual(reason, .accountChanged)
+        XCTAssertEqual(try Data(contentsOf: other), otherBytes)
+        XCTAssertEqual(try Data(contentsOf: cloud), synced)
+    }
+
+    func testSavingWithoutEverUsingICloudCreatesNoSyncState() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let store = DataStore(fixtureURLs: (local, nil))
+        let added = await store.addGoal(Goal(title: "Local only"))
+        let edited = await store.addGoal(Goal(title: "Second"))
+        let reset = await store.resetAllData()
+        XCTAssertTrue(added)
+        XCTAssertTrue(edited)
+        XCTAssertTrue(reset)
+        let history = dir.appendingPathComponent("MortalLoomSyncHistory")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: history.path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: StoreSyncHistory.ownerURL(forHistoryDirectory: history).path))
+    }
+
+    func testPurgingHistoryWhileSignedOutKeepsEditsMergeable() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        var value = existingData()
+        let offline = try await signedOutStore(syncing: value, local: local, cloud: cloud)
+        let foreignScope = history(for: cloud).directory.appendingPathComponent("foreign-account-scope")
+        // Once on an unedited copy, once with an edit already queued.
+        for title in ["First", "Second"] {
+            try FileManager.default.createDirectory(at: foreignScope, withIntermediateDirectories: false)
+            let purged = await offline.purgeLocalBackupsAndRecoveryHistory()
+            XCTAssertTrue(purged)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: foreignScope.path))
+            let saved = await offline.addGoal(Goal(title: title))
+            XCTAssertTrue(saved)
+        }
+        // A copy that can't be read may still hold queued edits, so keep its state.
+        let held = dir.appendingPathComponent("held.json")
+        try FileManager.default.moveItem(at: local, to: held)
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: false)
+        let blocked = await offline.purgeLocalBackupsAndRecoveryHistory()
+        XCTAssertFalse(blocked)
+        XCTAssertNotNil(history(for: cloud).lastVerified())
+        try FileManager.default.removeItem(at: local)
+        try FileManager.default.moveItem(at: held, to: local)
+        value.goals.append(Goal(title: "On the Mac"))
+        try SharedStoreDocument.encoded(value).write(to: cloud)
+
+        let returned = DataStore(fixtureURLs: (local, cloud))
+        _ = await returned.reloadIfNeeded()
+        guard case .ready(let data) = await returned.ensureLoaded() else { return XCTFail("Expected ready") }
+        XCTAssertEqual(data.goals.map(\.title).sorted(), ["First", "Keep my history", "On the Mac", "Second"])
+    }
+
+    func testUnreadableSyncHistoryRefusesSignedOutSavesAndPurges() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let offline = try await signedOutStore(syncing: existingData(), local: local, cloud: cloud)
+        let queued = await offline.addGoal(Goal(title: "Queued"))
+        XCTAssertTrue(queued)
+        let pending = try Data(contentsOf: local)
+        let history = history(for: cloud)
+        let marker = history.directory.appendingPathComponent(history.scope)
+            .appendingPathComponent("PendingLocalRevision")
+        try FileManager.default.removeItem(at: marker)
+        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
+
+        let purged = await offline.purgeLocalBackupsAndRecoveryHistory()
+        XCTAssertFalse(purged)
+        XCTAssertNotNil(history.lastVerified())
+        let saved = await offline.addGoal(Goal(title: "Cannot be queued safely"))
+        XCTAssertFalse(saved)
+        let reason = await offline.currentRecoveryReason()
+        XCTAssertEqual(reason, .historyUnavailable)
+        XCTAssertEqual(try Data(contentsOf: local), pending)
+    }
+
     func testColdReloadRetriesMarkedEditWithAndWithoutPreviousCloudFile() async throws {
         for hasBaseline in [false, true] {
             let dir = try makeDirectory()
