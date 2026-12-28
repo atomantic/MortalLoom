@@ -1307,6 +1307,16 @@ final class GoalEngineTests: XCTestCase {
         XCTAssertEqual(projectCheckIns([(20, 50), (0, 51)]).daysToCompletion, 29)
     }
 
+    func testProjectionUnreadableCreatedDateUsesCheckInWindowPace() {
+        var goal = Goal(title: "Imported", createdDate: "")
+        goal.checkIns = [
+            GoalCheckIn(date: DateFormatting.dateString(daysAgo: 10), progressPct: 40),
+            GoalCheckIn(date: DateFormatting.todayString(), progressPct: 50),
+        ]
+        let projection = GoalEngine.project(goal: goal, deathDate: nil, healthyCognitiveDate: nil)
+        XCTAssertEqual(projection.daysToCompletion, 50)
+    }
+
     func testProjectionSlippage() {
         let created = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -60, to: now)!)
         let pastTarget = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -5, to: now)!)

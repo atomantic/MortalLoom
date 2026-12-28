@@ -230,8 +230,14 @@ enum GoalEngine {
 
         let sorted = goal.checkIns.sorted { $0.date < $1.date }
         guard let firstDate = DateFormatting.dateFromString(sorted.first?.date ?? ""),
-              let lastDate = DateFormatting.dateFromString(sorted.last?.date ?? ""),
-              let createdDate = DateFormatting.dateFromString(goal.createdDate) else {
+              let lastDate = DateFormatting.dateFromString(sorted.last?.date ?? "") else {
+            return noProjection(goal: goal, now: now)
+        }
+
+        // Without a readable creation date only the check-in window has a pace.
+        let createdDate = DateFormatting.dateFromString(goal.createdDate)
+        let gained = (sorted.last?.progressPct ?? 0) - (sorted.first?.progressPct ?? 0)
+        guard createdDate != nil || gained > 0 else {
             return noProjection(goal: goal, now: now)
         }
 
@@ -250,12 +256,8 @@ enum GoalEngine {
         // Neither falls as the latest value rises, so reporting more progress
         // never projects a later date. A check-in dated before the goal was
         // created moves the lifetime start back to it.
-        let gained = (sorted.last?.progressPct ?? 0) - (sorted.first?.progressPct ?? 0)
-        let ratePerDay = max(
-            0.001,
-            pace(progress, since: min(createdDate, firstDate)),
-            pace(gained, since: firstDate)
-        )
+        let lifetimePace = createdDate.map { pace(progress, since: min($0, firstDate)) } ?? 0
+        let ratePerDay = max(0.001, lifetimePace, pace(gained, since: firstDate))
 
         let daysToComplete = Int(ceil(remaining / ratePerDay))
         let projectedDate = Calendar.current.date(byAdding: .day, value: daysToComplete, to: now)
