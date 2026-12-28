@@ -307,12 +307,13 @@ enum RecommendationEngine {
                 id: "reduce-alcohol",
                 icon: "wineglass.fill",
                 title: "Reduce alcohol intake",
-                detail: "High-risk drinking significantly impacts longevity. Aim for NIAAA low-risk limits.",
+                detail: "High-risk drinking significantly impacts longevity. Less is better at any level.",
                 yearsGained: 2.0,
                 targetPage: 3, // habits
                 targetHabitTab: .alcohol,
                 citationIds: [
                     CitationLibrary.niaaaLimits.id,
+                    CitationLibrary.dietaryGuidelinesAlcohol2020.id,
                     CitationLibrary.gbdAlcohol2018.id,
                 ]
             ))
@@ -321,12 +322,13 @@ enum RecommendationEngine {
                 id: "reduce-alcohol",
                 icon: "wineglass.fill",
                 title: "Cut back on alcohol",
-                detail: "Moderate risk — reducing to low-risk levels benefits heart and liver health.",
+                detail: "Moderate risk — reducing further benefits heart and liver health.",
                 yearsGained: 1.0,
                 targetPage: 3, // habits
                 targetHabitTab: .alcohol,
                 citationIds: [
                     CitationLibrary.niaaaLimits.id,
+                    CitationLibrary.dietaryGuidelinesAlcohol2020.id,
                     CitationLibrary.gbdAlcohol2018.id,
                 ]
             ))

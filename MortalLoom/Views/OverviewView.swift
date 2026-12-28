@@ -960,6 +960,7 @@ struct OverviewView: View {
                             CitationLibrary.epelTelomere2004.id,
                             CitationLibrary.bmiMortality2016.id,
                             CitationLibrary.niaaaLimits.id,
+                            CitationLibrary.dietaryGuidelinesAlcohol2020.id,
                             CitationLibrary.deelenApoe2019.id,
                             CitationLibrary.lancetPollution2018.id,
                         ],

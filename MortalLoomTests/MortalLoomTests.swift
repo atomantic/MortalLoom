@@ -289,9 +289,9 @@ final class DeathClockEngineTests: XCTestCase {
 
     func testAlcoholRiskFemaleLowerThreshold() {
         let today = DateFormatting.todayString()
-        // 1.5 standard drinks for female (daily max is 1, high threshold is >2)
+        // 1.5 standard drinks for female (daily max is 1, heavy starts at 4)
         // 12oz * 5% = 0.6oz alcohol per beer; 0.6/0.6 = 1.0 std drink per beer
-        // 1.5 beers = 1.5 std drinks: > dailyMax(1) but not > dailyMax*2(2) → moderate
+        // 1.5 beers = 1.5 std drinks: > dailyMax(1) but below the heavy limit (4) → moderate
         let drinks = [
             AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: today),
             AlcoholDrink(name: "Light Beer", oz: 12, abv: 2.5, count: 1, date: today),
@@ -1688,14 +1688,14 @@ final class SubstanceEngineTests: XCTestCase {
 
     func testAlcoholRiskHighMale() {
         let today = DateFormatting.todayString()
-        // 5 standard drinks in one day (> 2 * 2 = 4 daily threshold)
+        // 5 standard drinks in one day (meets the 5-drink heavy limit)
         let drinks = [AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 5, date: today)]
         XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .male), .high)
     }
 
     func testAlcoholRiskFemaleLowerThresholds() {
         let today = DateFormatting.todayString()
-        // 1 drink for female (> 1 daily threshold but not > 2) → moderate
+        // 1.5 drinks for female (> 1 daily threshold, below the 4-drink heavy limit) → moderate
         let drinks = [
             AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: today),
             AlcoholDrink(name: "Light Beer", oz: 12, abv: 2.5, count: 1, date: today),
@@ -1703,10 +1703,43 @@ final class SubstanceEngineTests: XCTestCase {
         XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .moderate)
     }
 
+    func testAlcoholRiskFemaleThreeDrinksInADayIsModerate() {
+        let today = DateFormatting.todayString()
+        // NIAAA heavy drinking for women is 4+ on any day, so 3 is Moderate
+        // (the old doubled-daily-limit rule rated it High).
+        let drinks = (0..<3).map { _ in AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: today) }
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .moderate)
+    }
+
     func testAlcoholRiskHighFemale() {
         let today = DateFormatting.todayString()
-        // 3 drinks for female (> 1 * 2 = 2 daily threshold) → high
-        let drinks = [AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 3, date: today)]
+        let drinks = [AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 4, date: today)]
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .high)
+    }
+
+    func testAlcoholRiskHeavyLimitsAreInclusive() {
+        func risk(_ counts: [Double], _ sex: BiologicalSex) -> AlcoholRisk {
+            let drinks = counts.enumerated().map { day, count in
+                AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: count, date: DateFormatting.dateString(daysAgo: day))
+            }
+            return SubstanceEngine.alcoholRisk(drinks: drinks, sex: sex)
+        }
+        // Daily: 4+ (women), 5+ (men)
+        XCTAssertEqual(risk([3.5], .female), .moderate)
+        XCTAssertEqual(risk([4], .female), .high)
+        XCTAssertEqual(risk([4.5], .male), .moderate)
+        XCTAssertEqual(risk([5], .male), .high)
+        // Weekly: 8+ (women), 15+ (men)
+        XCTAssertEqual(risk([3, 3, 1.5], .female), .moderate)
+        XCTAssertEqual(risk([3, 3, 2], .female), .high)
+        XCTAssertEqual(risk([4, 4, 4, 2.5], .male), .moderate)
+        XCTAssertEqual(risk([4, 4, 4, 3], .male), .high)
+    }
+
+    func testAlcoholRiskExactHeavyLimitSurvivesFloatingPointError() {
+        let today = DateFormatting.todayString()
+        // 1.2 + 1.4 + 1.4 sums to 3.9999999999999996 unrounded, which is 4 drinks.
+        let drinks = [1.2, 1.4, 1.4].map { AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: $0, date: today) }
         XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .high)
     }
 
