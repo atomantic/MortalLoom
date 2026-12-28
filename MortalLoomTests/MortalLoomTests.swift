@@ -3256,6 +3256,23 @@ final class RecommendationEngineTests: XCTestCase {
         XCTAssertNil(uploadRec.targetGenomeFindingKey)
     }
 
+    func testAddEpigeneticRecommendationTargetsBioAgeTab() {
+        let recs = RecommendationEngine.generate(
+            lifestyle: optimalLifestyle,
+            alcoholRisk: .low,
+            hasGenomeData: true,
+            hasEpigeneticData: false,
+            hasBloodTests: true
+        )
+        guard let epiRec = recs.first(where: { $0.id == "add-epigenetic" }) else {
+            XCTFail("add-epigenetic recommendation missing")
+            return
+        }
+        XCTAssertEqual(epiRec.targetPage, AppPage.genome.rawValue)
+        XCTAssertEqual(epiRec.targetGenomeTab, .bioAge)
+        XCTAssertNil(epiRec.targetGenomeFindingKey)
+    }
+
     func testGenomeRecommendationsPopulateFindingKeyAndGenomeTab() {
         let apoe = APOEResult(
             haplotype: "\u{03B5}3/\u{03B5}4",

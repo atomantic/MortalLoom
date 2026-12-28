@@ -10,16 +10,18 @@
 #
 #   1. Source verification: aborts if DataStore.swift lacks the sampleDataMode
 #      guard. This catches reverts BEFORE we launch the binary.
-#   2. Pre-run backup: copies the current local + iCloud MortalLoom.json files
-#      into a per-run folder under ~/Library/Application Support/MortalLoom/
-#      screenshot-backups (root 0700, files 0600, never /tmp), with md5.
+#   2. Pre-launch backup: after the build and before the first launch, copies
+#      the current local + iCloud MortalLoom.json files into a per-run folder
+#      under ~/Library/Application Support/MortalLoom/screenshot-backups
+#      (root 0700, files 0600, never /tmp), with md5.
 #      Any backup failure aborts before the app is launched.
 #      NOTE: older versions of this script wrote copies of your health data to
 #      /tmp/mortalloom_screenshot_backup_*. This script does not remove those;
 #      delete them manually if they exist.
 #   3. Post-run integrity check (runs via EXIT trap even on crash): re-hashes
-#      both files. If either changed, ALERTS LOUDLY and auto-restores from
-#      the pre-run backup. If unchanged, the run is declared safe.
+#      both files. If either changed, it reports the file, the backup folder
+#      and the restore command, and exits non-zero. It never restores on its
+#      own: the change may be a sync from another device, not this script.
 #   4. Rotating backups: keeps the last 5 so you can manually recover if
 #      something slips through all the other guards.
 #
@@ -95,8 +97,7 @@ BACKUP_ROOT="$HOME/Library/Application Support/MortalLoom/screenshot-backups"
 BACKUP_DIR=""
 PRE_LOCAL_MD5=""
 PRE_ICLOUD_MD5=""
-PRE_LOCAL_PERM=""
-PRE_ICLOUD_PERM=""
+BACKUP_DONE=0
 
 abort_backup() {
     echo "❌ BACKUP FAILED: $1"
@@ -140,7 +141,6 @@ backup_real_data() {
     if [[ -f "$LOCAL_DATA" ]]; then
         local src_md5
         src_md5=$(md5 -q "$LOCAL_DATA") || abort_backup "could not hash local MortalLoom.json"
-        PRE_LOCAL_PERM=$(stat -f %Lp "$LOCAL_DATA") || abort_backup "could not read local file mode"
         cp "$LOCAL_DATA" "$BACKUP_DIR/local.json" || abort_backup "copy of local MortalLoom.json failed"
         chmod 600 "$BACKUP_DIR/local.json" || abort_backup "could not chmod 600 local backup"
         PRE_LOCAL_MD5=$(md5 -q "$BACKUP_DIR/local.json") || abort_backup "could not hash local backup"
@@ -153,7 +153,6 @@ backup_real_data() {
     if [[ -f "$ICLOUD_DATA" ]]; then
         local src_md5
         src_md5=$(md5 -q "$ICLOUD_DATA") || abort_backup "could not hash iCloud MortalLoom.json"
-        PRE_ICLOUD_PERM=$(stat -f %Lp "$ICLOUD_DATA") || abort_backup "could not read iCloud file mode"
         cp "$ICLOUD_DATA" "$BACKUP_DIR/icloud.json" || abort_backup "copy of iCloud MortalLoom.json failed"
         chmod 600 "$BACKUP_DIR/icloud.json" || abort_backup "could not chmod 600 icloud backup"
         PRE_ICLOUD_MD5=$(md5 -q "$BACKUP_DIR/icloud.json") || abort_backup "could not hash icloud backup"
@@ -173,105 +172,73 @@ backup_real_data() {
     done
 
     umask "$prev_umask"
+    BACKUP_DONE=1
 }
 
 # ---------------------------------------------------------------
-# Verify integrity: compare md5 to pre-run values, restore if changed
+# Verify integrity: compare md5 to pre-run values and report changes.
+# Never writes to the data files: a changed hash does not show who wrote
+# (iCloud also updates when another device syncs).
 # ---------------------------------------------------------------
-verify_and_restore() {
+check_file() {
+    local label="$1" path="$2" pre_md5="$3" backup="$4"
+    local post_md5=""
+
+    # No pre-run hash: the file did not exist at backup time
+    if [[ -z "$pre_md5" ]]; then
+        [[ -e "$path" ]] || return 0
+        echo "  🚨 $label CREATED during the run (no pre-run copy): $path"
+        return 1
+    fi
+
+    [[ -f "$path" ]] && post_md5=$(md5 -q "$path")
+    if [[ "$post_md5" == "$pre_md5" ]]; then
+        echo "  ✅ $label unchanged (md5 match)"
+        return 0
+    fi
+
+    echo "  🚨 $label CHANGED or missing: $path"
+    echo "     Compare the two files before restoring:"
+    printf '       diff %q %q\n' "$backup" "$path"
+    echo "     To restore the pre-run copy:"
+    printf '       cp %q %q\n' "$backup" "$path"
+    return 1
+}
+
+verify_integrity() {
     echo ""
     echo "=========================================="
     echo "  Post-run integrity check"
     echo "=========================================="
 
-    local local_ok=1
-    local icloud_ok=1
+    local changed=0
+    check_file "local " "$LOCAL_DATA" "$PRE_LOCAL_MD5" "$BACKUP_DIR/local.json" || changed=1
+    check_file "icloud" "$ICLOUD_DATA" "$PRE_ICLOUD_MD5" "$BACKUP_DIR/icloud.json" || changed=1
 
-    if [[ -n "$PRE_LOCAL_MD5" && -f "$LOCAL_DATA" ]]; then
-        local post_local_md5
-        post_local_md5=$(md5 -q "$LOCAL_DATA")
-        if [[ "$post_local_md5" == "$PRE_LOCAL_MD5" ]]; then
-            echo "  ✅ local  unchanged (md5 match)"
-        else
-            echo "  🚨 local  CHANGED — expected ${PRE_LOCAL_MD5:0:12}… got ${post_local_md5:0:12}…"
-            local_ok=0
-        fi
-    fi
-
-    if [[ -n "$PRE_ICLOUD_MD5" && -f "$ICLOUD_DATA" ]]; then
-        local post_icloud_md5
-        post_icloud_md5=$(md5 -q "$ICLOUD_DATA")
-        if [[ "$post_icloud_md5" == "$PRE_ICLOUD_MD5" ]]; then
-            echo "  ✅ icloud unchanged (md5 match)"
-        else
-            echo "  🚨 icloud CHANGED — expected ${PRE_ICLOUD_MD5:0:12}… got ${post_icloud_md5:0:12}…"
-            icloud_ok=0
-        fi
-    fi
-
-    if [[ $local_ok -eq 1 && $icloud_ok -eq 1 ]]; then
-        echo ""
-        echo "  ✅ SAFE: no real data was touched during the screenshot run"
+    echo ""
+    if [[ $changed -eq 0 ]]; then
+        echo "  ✅ SAFE: backed-up data is unchanged after the screenshot run"
         return 0
     fi
 
-    # Something wrote to real data — restore from backup
-    echo ""
-    echo "  🚨🚨🚨 REAL DATA WAS MODIFIED DURING THE SCREENSHOT RUN 🚨🚨🚨"
-    echo "  Restoring from pre-run backup at $BACKUP_DIR"
-
-    # Kill the app first so it doesn't re-write while we restore
-    killall MortalLoom 2>/dev/null || true
-    sleep 1
-
-    # Restore the original file mode too: the backup copy is 0600, not the real file's mode
-    # Each restore is attempted independently; success is reported only if copy AND chmod succeed
-    if [[ $local_ok -eq 0 && -f "$BACKUP_DIR/local.json" ]]; then
-        if cp "$BACKUP_DIR/local.json" "$LOCAL_DATA" && chmod "$PRE_LOCAL_PERM" "$LOCAL_DATA"; then
-            echo "  ♻️  local  restored from backup"
-        else
-            echo "  ❌ local  restore FAILED (copy or chmod error)"
-        fi
-    fi
-    if [[ $icloud_ok -eq 0 && -f "$BACKUP_DIR/icloud.json" ]]; then
-        if cp "$BACKUP_DIR/icloud.json" "$ICLOUD_DATA" && chmod "$PRE_ICLOUD_PERM" "$ICLOUD_DATA"; then
-            echo "  ♻️  icloud restored from backup"
-        else
-            echo "  ❌ icloud restore FAILED (copy or chmod error)"
-        fi
-    fi
-
-    # Re-verify the restore
-    local restored_ok=1
-    if [[ -n "$PRE_LOCAL_MD5" && -f "$LOCAL_DATA" ]]; then
-        [[ "$(md5 -q "$LOCAL_DATA")" == "$PRE_LOCAL_MD5" ]] || restored_ok=0
-    fi
-    if [[ -n "$PRE_ICLOUD_MD5" && -f "$ICLOUD_DATA" ]]; then
-        [[ "$(md5 -q "$ICLOUD_DATA")" == "$PRE_ICLOUD_MD5" ]] || restored_ok=0
-    fi
-
-    if [[ $restored_ok -eq 1 ]]; then
-        echo "  ✅ restore verified — real data is back to pre-run state"
-        echo ""
-        echo "  ACTION REQUIRED: The sampleDataMode guard regressed. Do NOT"
-        echo "  run this script again until DataStore.swift is fixed."
-        return 1
-    else
-        echo "  ❌ RESTORE FAILED — checksums still mismatch after restore"
-        echo "  Manual recovery needed. Backup is at $BACKUP_DIR"
-        return 2
-    fi
+    echo "  🚨 Real data changed during the screenshot run. Nothing was restored."
+    echo "  Backup folder: $BACKUP_DIR"
+    echo "  The cause is either a sync from another device or a write by the"
+    echo "  screenshot app. Restoring over a sync would discard the synced records."
+    return 1
 }
 
 # Run the integrity check on any exit path so even a crash/Ctrl-C triggers it
 cleanup() {
     local rc=$?
+    # Run once: the exit below must not re-enter this through the EXIT trap
+    trap - EXIT INT TERM
     killall MortalLoom 2>/dev/null || true
     if [[ -n "${CAFFEINATE_PID:-}" ]]; then
         kill "$CAFFEINATE_PID" 2>/dev/null || true
     fi
-    if [[ $YOLO -eq 0 && -n "$PRE_LOCAL_MD5$PRE_ICLOUD_MD5" ]]; then
-        verify_and_restore
+    if [[ $BACKUP_DONE -eq 1 ]]; then
+        verify_integrity || rc=$?
     fi
     exit $rc
 }
@@ -304,7 +271,6 @@ echo ""
 if [[ $YOLO -eq 0 ]]; then
     echo "🛡  Running safety preflight…"
     verify_source_safety
-    backup_real_data
     echo ""
 fi
 
@@ -374,6 +340,13 @@ capture_window() {
 
 OUT_DIR="$SCREENSHOTS_DIR/en/macos"
 mkdir -p "$OUT_DIR"
+
+# Back up as late as possible so fewer real syncs fall before the integrity check
+if [[ $YOLO -eq 0 ]]; then
+    echo "🛡  Backing up real data…"
+    backup_real_data
+    echo ""
+fi
 
 # Keep display awake during capture
 caffeinate -u -t 300 &
