@@ -3,17 +3,18 @@ set -euo pipefail
 
 # MortalLoom - Local TestFlight Deploy
 #
-# Usage: ./deploy.sh [--skip-tests] [--ios] [--macos] [--watch] [--all]
+# Usage: ./deploy.sh [--skip-tests] [--ios] [--macos] [--watch] [--all] [-h|--help]
 #
 #   Default (no platform flag): every platform the project has a scheme for.
 #   --ios / --macos / --watch : single platform
 #   --all                     : explicit "all available" (same as default)
+#   -h / --help               : print usage and exit
 #
 # Uploads are serial with a 60s gap between each to avoid Apple's CDN
 # rejecting concurrent uploads from the same API key.
 
 usage() {
-    echo "Usage: ./deploy.sh [--skip-tests] [--ios] [--macos] [--watch] [--all]"
+    echo "Usage: ./deploy.sh [--skip-tests] [--ios] [--macos] [--watch] [--all] [-h|--help]"
     echo "With no platform option, deploy all available schemes."
 }
 
