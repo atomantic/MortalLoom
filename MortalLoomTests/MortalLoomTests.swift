@@ -1282,6 +1282,41 @@ final class GoalEngineTests: XCTestCase {
         XCTAssertFalse(projection.exceedsCognitiveYears)
     }
 
+    func testProjectionSmallGainIsNotSlowerThanNoChange() {
+        let flat = projectCheckIns([(7, 50), (0, 50)])
+        let gain = projectCheckIns([(7, 50), (0, 51)])
+        XCTAssertEqual(flat.daysToCompletion, 30)
+        // 51% over the 30 days since creation => 29 days left.
+        XCTAssertEqual(gain.daysToCompletion, 29)
+    }
+
+    func testProjectionHigherLatestValueNeverProjectsLater() throws {
+        let days = try (40...100).map { latest in
+            try XCTUnwrap(projectCheckIns([(7, 50), (0, Double(latest))]).daysToCompletion)
+        }
+        XCTAssertEqual(days, days.sorted(by: >))
+    }
+
+    func testProjectionUsesCheckInWindowPaceWhenFaster() {
+        // 40% in the last 7 days beats 50% over 30 days.
+        XCTAssertEqual(projectCheckIns([(7, 10), (0, 50)]).daysToCompletion, 9)
+    }
+
+    func testProjectionLongFlatPeriodAfterSmallGainSlowsProjectedDate() {
+        XCTAssertEqual(projectCheckIns([(20, 50), (15, 51)]).daysToCompletion, 15)
+        XCTAssertEqual(projectCheckIns([(20, 50), (0, 51)]).daysToCompletion, 29)
+    }
+
+    func testProjectionUnreadableCreatedDateUsesCheckInWindowPace() {
+        var goal = Goal(title: "Imported", createdDate: "")
+        goal.checkIns = [
+            GoalCheckIn(date: DateFormatting.dateString(daysAgo: 10), progressPct: 40),
+            GoalCheckIn(date: DateFormatting.todayString(), progressPct: 50),
+        ]
+        let projection = GoalEngine.project(goal: goal, deathDate: nil, healthyCognitiveDate: nil)
+        XCTAssertEqual(projection.daysToCompletion, 50)
+    }
+
     func testProjectionSlippage() {
         let created = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -60, to: now)!)
         let pastTarget = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -5, to: now)!)
@@ -1297,16 +1332,16 @@ final class GoalEngineTests: XCTestCase {
     }
 
     func testProjectionExceedsCognitiveYears() {
-        // Goal with slow progress — 2% over 90 days => ~100% in ~12.3 years
+        // Goal with slow progress — 2% over 90 days => ~100% in ~12.1 years
         let threeMonthsAgo = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -90, to: now)!)
         var goal = Goal(title: "Slow goal")
         goal.checkIns = [
             GoalCheckIn(date: threeMonthsAgo, progressPct: 1),
-            GoalCheckIn(date: DateFormatting.todayString(), progressPct: 3),
+            GoalCheckIn(date: DateFormatting.todayString(), progressPct: 2),
         ]
 
         // Cognitive deadline in 10 years, death in 20 years
-        // At 2% per 90 days, need ~4350 days (~11.9 years) — exceeds cognitive but not death
+        // At 2% per 90 days, need 4410 days (~12.1 years) — exceeds cognitive but not death
         let nearCognitive = Calendar.current.date(byAdding: .year, value: 10, to: now)
         let farDeath = Calendar.current.date(byAdding: .year, value: 20, to: now)
         let projection = GoalEngine.project(goal: goal, deathDate: farDeath, healthyCognitiveDate: nearCognitive)
