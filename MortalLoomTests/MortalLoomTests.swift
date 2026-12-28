@@ -3996,6 +3996,69 @@ final class StagnationEngineTests: XCTestCase {
     }
 }
 
+// MARK: - StagnationAlertPlan
+
+/// The pure "which stagnation alerts get scheduled" decision.
+final class StagnationAlertPlanTests: XCTestCase {
+
+    private let first = StagnationAlertPlanTests.signal(goalId: UUID())
+    private let second = StagnationAlertPlanTests.signal(goalId: UUID())
+
+    private static func signal(goalId: UUID?, title: String = "Check-in overdue") -> StagnationSignal {
+        StagnationSignal(severity: .warn, goalId: goalId, title: title,
+                         detail: "'Secret goal' is stalled.", suggestedPrompt: "")
+    }
+
+    private func id(_ signal: StagnationSignal) -> String {
+        StagnationAlertPlan.identifier(for: signal)
+    }
+
+    func testSentAlertIsNotScheduledAgainAfterDelivery() {
+        // A relaunch after delivery: remembered as sent, no longer pending.
+        let plan = StagnationAlertPlan.resolve(signals: [first], sent: [id(first)], pending: [])
+        XCTAssertTrue(plan.schedule.isEmpty)
+        XCTAssertEqual(plan.sent, [id(first)])
+    }
+
+    func testNewStallSchedulesOnlyTheNewGoal() {
+        let plan = StagnationAlertPlan.resolve(signals: [first, second], sent: [id(first)], pending: [])
+        XCTAssertEqual(plan.schedule.map(\.id), [id(second)])
+    }
+
+    func testRecoveredGoalIsForgottenAndCanAlertAgain() {
+        let recovered = StagnationAlertPlan.resolve(signals: [], sent: [id(first)], pending: [id(first)])
+        XCTAssertEqual(recovered.cancel, [id(first)])
+        XCTAssertTrue(recovered.sent.isEmpty)
+
+        let stalledAgain = StagnationAlertPlan.resolve(signals: [first], sent: recovered.sent, pending: [])
+        XCTAssertEqual(stalledAgain.schedule.map(\.id), [id(first)])
+    }
+
+    func testPendingAlertIsAdoptedRatherThanRescheduled() {
+        let plan = StagnationAlertPlan.resolve(signals: [first], sent: [], pending: [id(first)])
+        XCTAssertTrue(plan.schedule.isEmpty)
+        XCTAssertTrue(plan.cancel.isEmpty)
+        XCTAssertEqual(plan.sent, [id(first)])
+    }
+
+    func testEmptySentSetSchedulesEachIdentifierOnce() {
+        // Two slipping habits on one goal share an alert; goal-less signals get none.
+        let goalId = UUID()
+        let habit = Self.signal(goalId: goalId, title: "Habit is slipping")
+        let other = Self.signal(goalId: goalId, title: "Habit is slipping")
+        let plan = StagnationAlertPlan.resolve(
+            signals: [habit, other, Self.signal(goalId: nil)], sent: [], pending: [])
+        XCTAssertEqual(plan.schedule.map(\.id), [id(habit)])
+        XCTAssertTrue(plan.sent.isEmpty, "an identifier counts as sent only once it is added")
+    }
+
+    func testIdentifierHoldsGoalIdAndSignalTypeOnly() {
+        let goalId = UUID()
+        XCTAssertEqual(id(Self.signal(goalId: goalId)),
+                       "mortalloom.stagnation.\(goalId.uuidString).check-in-overdue")
+    }
+}
+
 // MARK: - StagnationSeverity Theme Colors
 
 /// Theme-layer coverage for the `StagnationSeverity.tintColor` mapping

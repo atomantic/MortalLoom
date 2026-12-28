@@ -15,7 +15,7 @@ private let notificationLogger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTr
 ///    the weekly review is default-on; daily and monthly are opt-in.
 /// 2. **Stagnation alerts** — one-shot notifications scheduled when a
 ///    stagnation signal fires for the first time. Each alert is scoped to a
-///    specific goal; rescheduling is idempotent via signal title.
+///    specific goal and sent once until that goal recovers (`StagnationAlertPlan`).
 ///
 /// All notifications are local (no server). The service respects the user's
 /// opt-in state via UserDefaults keys so toggling Settings off stops the
@@ -25,14 +25,9 @@ final class NotificationService {
     static let shared = NotificationService()
     private init() {}
 
-    /// Identifiers of the most recent signal set we reconciled against.
-    /// Used to short-circuit reconcileStagnationAlerts when called
-    /// repeatedly with the same input (Overview's recalculate fires every
-    /// data-sync, even when nothing goal-related changed).
-    private var lastReconciledSet: Set<String> = []
-    /// Stagnation signals that arrived while delivery wasn't allowed, replayed
-    /// by `scheduleReflectionPlan` once it is.
-    private var undeliveredSignals: [StagnationSignal]?
+    /// The most recent signals passed to `reconcileStagnationAlerts`, replayed
+    /// when alerts are switched on or delivery becomes allowed.
+    private var latestSignals: [StagnationSignal]?
     /// Incremented whenever stagnation alerts are cleared (reset / account
     /// switch) so any queued or in-flight `reconcileStagnationAlerts` call
     /// aborts instead of re-adding prior-account alerts.
@@ -62,6 +57,9 @@ final class NotificationService {
     static let monthlyRethinkHourKey = "notifications.monthlyRethinkHour"    // 0–23
 
     static let stagnationAlertsEnabledKey = "notifications.stagnationAlertsEnabled"
+    /// Identifiers of the stagnation alerts already sent for signals that are
+    /// still active. Goal IDs and signal types only, never goal titles.
+    private static let scheduledStagnationAlertsKey = "notifications.scheduledStagnationAlerts"
 
     /// Global default goal check-in interval (days). The "Follow my global
     /// cadence" button on GoalEditSheet snaps a goal's per-goal override back
@@ -79,7 +77,7 @@ final class NotificationService {
     static let dailyNudgeIdentifier = "mortalloom.daily-nudge"
     static let weeklyReviewIdentifier = "mortalloom.weekly-review"
     static let monthlyRethinkIdentifier = "mortalloom.monthly-rethink"
-    static let stagnationPrefix = "mortalloom.stagnation."
+    nonisolated static let stagnationPrefix = "mortalloom.stagnation."
 
     // MARK: Deep links
 
@@ -163,8 +161,7 @@ final class NotificationService {
         // Read inside the serialized work, so a newer reconciliation queued
         // ahead of this one isn't overwritten by older signals.
         await enqueueStagnationWork { [self] in
-            guard let undeliveredSignals else { return }
-            await applyStagnationSignals(undeliveredSignals, generation: reconciliationGeneration)
+            await replayLatestSignals()
         }
     }
 
@@ -282,10 +279,10 @@ final class NotificationService {
 
     // MARK: Stagnation alerts
 
-    /// Reconcile stagnation notifications. For each currently-firing signal
-    /// with a goalId, ensure a pending notification exists (one per unique
-    /// goalId+title pair). Cancels any pending notifications whose signals
-    /// are no longer firing (the user fixed the problem or muted it).
+    /// Reconcile stagnation notifications. Each signal with a goalId is sent
+    /// once per goal and signal type, across launches, until it stops firing.
+    /// Pending notifications whose signals are no longer firing (the user fixed
+    /// the problem or muted it) are cancelled.
     ///
     /// Called after any goal/habit state change that might affect signals.
     /// Idempotent — safe to call repeatedly.
@@ -297,65 +294,64 @@ final class NotificationService {
         }
     }
 
+    /// Call only from `enqueueStagnationWork`, so that a newer reconciliation
+    /// queued ahead of the replay isn't overwritten by older signals.
+    private func replayLatestSignals() async {
+        guard let latestSignals else { return }
+        await applyStagnationSignals(latestSignals, generation: reconciliationGeneration)
+    }
+
     /// Body of `reconcileStagnationAlerts`. Call only from `enqueueStagnationWork`.
     private func applyStagnationSignals(_ signals: [StagnationSignal], generation: UInt64) async {
         guard generation == reconciliationGeneration else { return }
-        let enabled = UserDefaults.standard.bool(forKey: Self.stagnationAlertsEnabledKey)
-        let center = UNUserNotificationCenter.current()
-
-        let activeSignals = signals.filter { $0.goalId != nil }
-        let activeIds = Set(activeSignals.map { Self.identifier(for: $0) })
-
-        // Short-circuit when the caller keeps passing the same signal set
-        // (e.g. Overview.recalculate firing on non-goal data-sync events).
-        // Still honour the enabled toggle — if the user just flipped it,
-        // we want to reconcile even with an unchanged set.
-        if enabled && undeliveredSignals == nil && activeIds == lastReconciledSet { return }
-
-        // Pull the current pending set so we know what to prune.
-        let existing = await center.pendingNotificationRequests()
-        guard generation == reconciliationGeneration else { return }
-        let existingStagnationIds = existing
-            .map(\.identifier)
-            .filter { $0.hasPrefix(Self.stagnationPrefix) }
-
-        guard enabled else {
-            center.removePendingNotificationRequests(withIdentifiers: existingStagnationIds)
-            lastReconciledSet = []
-            undeliveredSignals = nil
+        latestSignals = signals
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: Self.stagnationAlertsEnabledKey) else {
+            await removeStagnationAlerts()
             return
         }
 
-        // Cancel stagnation notifications whose signals no longer fire.
-        let stale = existingStagnationIds.filter { !activeIds.contains($0) }
-        if !stale.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: stale)
+        let pending = await pendingStagnationIds()
+        guard generation == reconciliationGeneration else { return }
+        let plan = StagnationAlertPlan.resolve(
+            signals: signals,
+            sent: Set(defaults.stringArray(forKey: Self.scheduledStagnationAlertsKey) ?? []),
+            pending: pending
+        )
+        if !plan.cancel.isEmpty {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: plan.cancel)
         }
+        var sent = plan.sent
+        defaults.set(sent.sorted(), forKey: Self.scheduledStagnationAlertsKey)
 
-        // Don't record the set as reconciled if nothing can be delivered.
+        guard !plan.schedule.isEmpty else { return }
         let authorized = await isAuthorized()
-        guard generation == reconciliationGeneration else { return }
-        guard authorized else {
-            lastReconciledSet = []
-            undeliveredSignals = signals
-            return
-        }
-        undeliveredSignals = nil
-
-        // Schedule any new ones that don't already have a pending request.
-        let existingSet = Set(existingStagnationIds)
-        for signal in activeSignals {
+        guard authorized else { return }
+        for alert in plan.schedule {
             guard generation == reconciliationGeneration else { return }
-            let id = Self.identifier(for: signal)
-            guard !existingSet.contains(id) else { continue }
-            await scheduleStagnationAlert(signal, id: id, generation: generation)
-        }
-        if generation == reconciliationGeneration {
-            lastReconciledSet = activeIds
+            let added = await scheduleStagnationAlert(alert.signal, id: alert.id, generation: generation)
+            if added {
+                sent.insert(alert.id)
+                defaults.set(sent.sorted(), forKey: Self.scheduledStagnationAlertsKey)
+            }
         }
     }
 
-    private func scheduleStagnationAlert(_ signal: StagnationSignal, id: String, generation: UInt64) async {
+    private func pendingStagnationIds() async -> [String] {
+        await UNUserNotificationCenter.current().pendingNotificationRequests()
+            .map(\.identifier)
+            .filter { $0.hasPrefix(Self.stagnationPrefix) }
+    }
+
+    /// Cancel pending stagnation alerts and forget which ones were sent.
+    private func removeStagnationAlerts() async {
+        UserDefaults.standard.removeObject(forKey: Self.scheduledStagnationAlertsKey)
+        let ids = await pendingStagnationIds()
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
+    /// True if the alert was registered and is still wanted.
+    private func scheduleStagnationAlert(_ signal: StagnationSignal, id: String, generation: UInt64) async -> Bool {
         let content = UNMutableNotificationContent()
         content.title = signal.title
         content.body = signal.detail
@@ -367,8 +363,7 @@ final class NotificationService {
         }
 
         // Fire once 15 minutes from now so we don't blast the user
-        // immediately on app launch. Rescheduling is debounced by the
-        // existing-id check in reconcileStagnationAlerts.
+        // immediately on app launch.
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 900, repeats: false)
         let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
         do {
@@ -377,46 +372,43 @@ final class NotificationService {
                 // A reset or account switch occurred while `add` was in flight;
                 // immediately remove the stale alert we just registered.
                 UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+                return false
             }
+            return true
         } catch {
             notificationLogger.error("🔔 failed to schedule stagnation alert: \(error.localizedDescription, privacy: .private)")
+            return false
         }
     }
 
-    /// Convenience to toggle stagnation alerts on/off and clear pending
-    /// ones when disabling.
+    /// Convenience to toggle stagnation alerts on/off. Disabling clears pending
+    /// ones; enabling sends the current alerts again.
     func setStagnationAlertsEnabled(_ enabled: Bool) async {
         UserDefaults.standard.set(enabled, forKey: Self.stagnationAlertsEnabledKey)
         if enabled {
             _ = await requestAuthorization()
+            await enqueueStagnationWork { [self] in
+                await replayLatestSignals()
+            }
         } else {
-            let center = UNUserNotificationCenter.current()
-            let existing = await center.pendingNotificationRequests()
-            let ids = existing.map(\.identifier).filter { $0.hasPrefix(Self.stagnationPrefix) }
-            center.removePendingNotificationRequests(withIdentifiers: ids)
+            await enqueueStagnationWork { [self] in
+                await removeStagnationAlerts()
+            }
         }
     }
 
     /// Cancel all pending stagnation alerts (which embed verbatim goal and
-    /// pillar titles), reset the reconciliation cache, and remove all delivered
+    /// pillar titles), forget which were sent, and remove all delivered
     /// notifications from Notification Center. Called on Reset All Data and
     /// iCloud account switches so deleted or prior-account titles do not linger.
     func clearGoalAndDeliveredNotifications() async {
         reconciliationGeneration &+= 1
-        lastReconciledSet = []
-        undeliveredSignals = nil
+        latestSignals = nil
+        UserDefaults.standard.removeObject(forKey: Self.scheduledStagnationAlertsKey)
         await enqueueStagnationWork { [self] in
-            lastReconciledSet = []
-            undeliveredSignals = nil
-            let center = UNUserNotificationCenter.current()
-            let existing = await center.pendingNotificationRequests()
-            let stagnationIds = existing
-                .map(\.identifier)
-                .filter { $0.hasPrefix(Self.stagnationPrefix) }
-            if !stagnationIds.isEmpty {
-                center.removePendingNotificationRequests(withIdentifiers: stagnationIds)
-            }
-            center.removeAllDeliveredNotifications()
+            latestSignals = nil
+            await removeStagnationAlerts()
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         }
     }
 
@@ -429,21 +421,42 @@ final class NotificationService {
         stagnationTask = task
         await task.value
     }
+}
 
-    // MARK: Identifier helpers
+// MARK: - StagnationAlertPlan
 
-    /// Stable per-signal identifier so reconciliation is idempotent.
-    /// Uses goalId + a title hash so the same underlying stagnation signal
-    /// always maps to the same notification.
-    private static func identifier(for signal: StagnationSignal) -> String {
+/// Pure scheduling decision for stagnation alerts, so each one is sent once
+/// per stall rather than once per launch.
+struct StagnationAlertPlan {
+    /// Pending identifiers whose signals no longer fire.
+    let cancel: [String]
+    /// Identifiers already sent (or pending) whose signals still fire. Ones
+    /// that recovered are dropped, so a later stall alerts again.
+    let sent: Set<String>
+    /// Alerts to add, one per identifier.
+    let schedule: [(id: String, signal: StagnationSignal)]
+
+    static func resolve(signals: [StagnationSignal], sent: Set<String>, pending: [String]) -> Self {
+        let active = signals.filter { $0.goalId != nil }.map { (id: identifier(for: $0), signal: $0) }
+        let activeIds = Set(active.map(\.id))
+        let stillSent = sent.union(pending).intersection(activeIds)
+        var covered = stillSent
+        return Self(
+            cancel: pending.filter { !activeIds.contains($0) },
+            sent: stillSent,
+            schedule: active.filter { covered.insert($0.id).inserted }
+        )
+    }
+
+    /// Stable across launches: the goal ID plus the signal type. `signal.title`
+    /// is a fixed category label ("Check-in overdue"), not the goal's title.
+    static func identifier(for signal: StagnationSignal) -> String {
         let goalSegment = signal.goalId?.uuidString ?? "global"
-        // Simple hash: title's string hash isn't stable across runs, so
-        // use a deterministic conversion instead.
-        let titleKey = signal.title
+        let typeKey = signal.title
             .lowercased()
             .replacingOccurrences(of: " ", with: "-")
             .filter { $0.isLetter || $0 == "-" }
-        return "\(stagnationPrefix)\(goalSegment).\(titleKey)"
+        return "\(NotificationService.stagnationPrefix)\(goalSegment).\(typeKey)"
     }
 }
 
