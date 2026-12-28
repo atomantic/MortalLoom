@@ -70,8 +70,8 @@ enum SubstanceEngine {
         let cutoff = DateFormatting.dateString(daysAgo: 7, from: now)
         let recentDrinks = drinks.filter { $0.date >= cutoff }
 
-        // Round away binary floating-point noise so a day of exactly N standard
-        // drinks (e.g. three 12 oz 5% beers) doesn't compare as more than N.
+        // Round away binary floating-point noise so a total of exactly N standard
+        // drinks doesn't compare as just over or under N.
         func rounded(_ value: Double) -> Double { (value * 1_000_000).rounded() / 1_000_000 }
 
         let weeklyStd = rounded(recentDrinks.reduce(0.0) { $0 + $1.standardDrinks })
@@ -83,12 +83,12 @@ enum SubstanceEngine {
         let isFemale = sex == .female
         // Moderate drinking per day (Dietary Guidelines for Americans 2020–2025).
         let dailyThreshold: Double = isFemale ? 1.0 : 2.0
-        // NIAAA heavy drinking: more than these on any day (4+ women, 5+ men)
-        // or per week (8+ women, 15+ men).
-        let heavyDailyLimit: Double = isFemale ? 3.0 : 4.0
+        // NIAAA heavy drinking: at least this many on any day or per week.
+        let heavyDaily: Double = isFemale ? 4.0 : 5.0
+        let heavyWeekly: Double = isFemale ? 8.0 : 15.0
         let weeklyThreshold: Double = isFemale ? 7.0 : 14.0
 
-        if weeklyStd > weeklyThreshold || dailyMax > heavyDailyLimit {
+        if weeklyStd >= heavyWeekly || dailyMax >= heavyDaily {
             return .high
         } else if weeklyStd > weeklyThreshold * 0.7 || dailyMax > dailyThreshold {
             return .moderate

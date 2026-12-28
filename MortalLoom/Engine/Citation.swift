@@ -121,7 +121,7 @@ enum CitationLibrary {
         id: "dga-2020-2025-alcohol",
         title: "Dietary Guidelines for Americans, 2020–2025",
         authors: "U.S. Department of Agriculture and U.S. Department of Health and Human Services",
-        detail: "Adults who drink should limit intake to 2 drinks or less in a day for men and 1 drink or less in a day for women; drinking less is better for health than drinking more. The later 2025–2030 edition advises drinking less without giving numeric limits.",
+        detail: "Adults who drink should limit intake to 2 drinks or less in a day for men and 1 drink or less in a day for women; drinking less is better for health than drinking more.",
         url: "https://www.dietaryguidelines.gov/sites/default/files/2020-12/Dietary_Guidelines_for_Americans_2020-2025.pdf"
     )
 
