@@ -238,6 +238,41 @@ enum CardioFitnessEngine {
     }
 
     /// AHA/ACC 2017 hypertension guidelines.
+    struct BloodPressurePoint: Identifiable, Equatable {
+        let id: UUID
+        let date: Date
+        let systolic: Double
+        let diastolic: Double
+    }
+
+    /// Typed readings plus the daily values in `metrics`, oldest first. A day
+    /// with typed readings shows only those. Values too large to display as
+    /// integers are left out.
+    static func bloodPressureSeries(
+        metrics: [HealthMetricEntry], readings: [BloodPressureReading]
+    ) -> [BloodPressurePoint] {
+        func displayable(_ value: Double) -> Bool { Int(exactly: value.rounded(.towardZero)) != nil }
+        var typedDays: Set<String> = []
+        let typed = BloodPressureReading.chronological(readings).compactMap { reading -> BloodPressurePoint? in
+            guard displayable(reading.systolic), displayable(reading.diastolic),
+                  let date = reading.timestamp else { return nil }
+            typedDays.insert(reading.date)
+            return BloodPressurePoint(id: reading.id, date: date,
+                                      systolic: reading.systolic, diastolic: reading.diastolic)
+        }
+        let daily = metrics.compactMap { metric -> BloodPressurePoint? in
+            guard !typedDays.contains(metric.date),
+                  let systolic = metric.bloodPressureSystolic, displayable(systolic),
+                  let diastolic = metric.bloodPressureDiastolic, displayable(diastolic),
+                  let date = DateFormatting.dateFromString(metric.date) else { return nil }
+            return BloodPressurePoint(id: metric.id, date: date, systolic: systolic, diastolic: diastolic)
+        }
+        // Days never overlap, and `typed` is already in order within a day.
+        return (daily + typed).enumerated()
+            .sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }
+            .map(\.element)
+    }
+
     static func classifyBP(systolic: Double, diastolic: Double) -> BPCategory {
         if systolic > 180 || diastolic > 120 { return .crisis }
         if systolic >= 140 || diastolic >= 90 { return .highStage2 }

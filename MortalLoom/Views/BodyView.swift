@@ -18,15 +18,6 @@ private struct CardioPoint: Identifiable {
     let value: Double
 }
 
-// MARK: - Blood Pressure Data Point
-
-private struct BPPoint: Identifiable {
-    let id = UUID()
-    let date: Date
-    let systolic: Double
-    let diastolic: Double
-}
-
 // MARK: - BodyView
 
 struct BodyView: View {
@@ -66,7 +57,10 @@ struct BodyView: View {
     @State private var exerciseCardioRecoveryPoints: [CorrelationEngine.ExerciseCardioRecoveryDataPoint] = []
 
     // Blood pressure
-    @State private var bpHistory: [BPPoint] = []
+    @State private var bpHistory: [CardioFitnessEngine.BloodPressurePoint] = []
+    @State private var bpReadings: [BloodPressureReading] = []
+    @State private var showingBPReadings = false
+    @State private var readingPendingDelete: BloodPressureReading?
     @State private var showingBPEntry = false
     @State private var manualBPSystolic = ""
     @State private var manualBPDiastolic = ""
@@ -777,9 +771,88 @@ struct BodyView: View {
             if showingBPEntry {
                 bpEntryForm
             }
+
+            if !bpReadings.isEmpty {
+                bpReadingsSection
+            }
         }
         .padding()
         .cardStyle()
+        .alert(
+            "Delete Blood Pressure Reading",
+            isPresented: Binding(
+                get: { readingPendingDelete != nil },
+                set: { if !$0 { readingPendingDelete = nil } }
+            ),
+            presenting: readingPendingDelete
+        ) { reading in
+            Button("Delete", role: .destructive) {
+                deleteBPReading(reading)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { reading in
+            Text("Delete the \(Int(reading.systolic))/\(Int(reading.diastolic)) reading from \(Self.readingWhen(reading))?")
+        }
+    }
+
+    private var bpReadingsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DisclosureGroup(
+                "Manual Readings (\(bpReadings.count))",
+                isExpanded: $showingBPReadings
+            ) {
+                LazyVStack(spacing: 0) {
+                    ForEach(bpReadings) { reading in
+                        bpReadingRow(reading)
+                        if reading.id != bpReadings.last?.id {
+                            Divider()
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+            .font(.subheadline)
+            .foregroundColor(.textSecondary)
+
+            if pressureSave == .refused && !showingBPEntry {
+                SaveRefusedNotice()
+            }
+        }
+    }
+
+    private func bpReadingRow(_ reading: BloodPressureReading) -> some View {
+        // A file from elsewhere can hold values that do not fit in an Int.
+        let value = String(format: "%.0f/%.0f mmHg", reading.systolic, reading.diastolic)
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.readingWhen(reading))
+                    .font(.caption.bold())
+                    .foregroundColor(.textPrimary)
+                Text(value)
+                    .font(.caption)
+                    .foregroundColor(.textSecondary)
+                    .monospacedDigit()
+            }
+            Spacer()
+            Button(role: .destructive) {
+                readingPendingDelete = reading
+            } label: {
+                Image(systemName: "trash")
+                    .font(.caption)
+                    .foregroundColor(.danger)
+                    .padding(6)
+            }
+            .buttonStyle(.borderless)
+            .disabled(pressureSave == .saving)
+            .accessibilityLabel("Delete reading \(value) from \(Self.readingWhen(reading))")
+        }
+        .padding(.vertical, 6)
+    }
+
+    private static func readingWhen(_ reading: BloodPressureReading) -> String {
+        let day = DateFormatting.displayDate(reading.date)
+        guard reading.time != nil, let timestamp = reading.timestamp else { return day }
+        return "\(day), \(timestamp.formatted(date: .omitted, time: .shortened))"
     }
 
     private var manualPressure: (systolic: Double, diastolic: Double)? {
@@ -1260,6 +1333,9 @@ struct BodyView: View {
         eyeExams = data.eyeExams
         sortedEyeExams = data.eyeExams.sorted(by: { $0.date > $1.date })
         manualEntries = Self.manualBodyEntries(from: data.bodyEntries)
+        bpHistory = CardioFitnessEngine.bloodPressureSeries(metrics: data.healthMetrics,
+                                                            readings: data.bloodPressureReadings)
+        bpReadings = BloodPressureReading.chronological(data.bloodPressureReadings).reversed()
         userSex = data.profile.biologicalSex
         userAge = 0
         if let birthStr = data.profile.birthDate,
@@ -1360,16 +1436,8 @@ struct BodyView: View {
         }
         vo2MaxHistory = vo2h.map { CardioPoint(date: $0.date, value: $0.value) }
 
-        // Blood pressure & gait/activity from stored health metrics
+        // Gait/activity from stored health metrics
         let metricsByDateDesc = data.healthMetrics.sorted { $0.date > $1.date }
-        bpHistory = metricsByDateDesc.reversed().compactMap { m -> BPPoint? in
-            guard let sys = m.bloodPressureSystolic,
-                  let dia = m.bloodPressureDiastolic,
-                  Int(exactly: sys.rounded(.towardZero)) != nil,
-                  Int(exactly: dia.rounded(.towardZero)) != nil,
-                  let d = DateFormatting.dateFromString(m.date) else { return nil }
-            return BPPoint(date: d, systolic: sys, diastolic: dia)
-        }
 
         // BMI ↔ breathing disturbances: reconstruct BMI from weigh-in history,
         // anchored on the stored BMI + latest weight, and pair with each night.
@@ -1439,28 +1507,37 @@ struct BodyView: View {
     }
 
     private func saveBPEntry() {
-        guard pressureSave != .saving, let reading = manualPressure else { return }
+        guard pressureSave != .saving, let pressure = manualPressure else { return }
         let date = Date()
-        let entry = HealthMetricEntry(
+        let reading = BloodPressureReading(
             date: DateFormatting.dateString(date),
-            bloodPressureSystolic: reading.systolic,
-            bloodPressureDiastolic: reading.diastolic
+            time: BloodPressureReading.timeString(date),
+            systolic: pressure.systolic,
+            diastolic: pressure.diastolic
         )
         pressureSave = .saving
         Task {
-            guard await DataStore.shared.upsertHealthMetric(entry) else {
+            guard await DataStore.shared.addBloodPressureReading(reading) else {
                 pressureSave = .refused
                 return
             }
-            // The store has one metric per day. Mirror that upsert in the chart.
-            let calendar = Calendar.current
-            bpHistory.removeAll { calendar.isDate($0.date, inSameDayAs: date) }
-            let point = BPPoint(date: date, systolic: reading.systolic, diastolic: reading.diastolic)
-            let index = bpHistory.firstIndex { $0.date > date } ?? bpHistory.endIndex
-            bpHistory.insert(point, at: index)
+            await loadData()
             manualBPSystolic = ""
             manualBPDiastolic = ""
             showingBPEntry = false
+            pressureSave = .idle
+        }
+    }
+
+    private func deleteBPReading(_ reading: BloodPressureReading) {
+        guard pressureSave != .saving else { return }
+        pressureSave = .saving
+        Task {
+            guard await DataStore.shared.removeBloodPressureReading(id: reading.id) else {
+                pressureSave = .refused
+                return
+            }
+            await loadData()
             pressureSave = .idle
         }
     }
