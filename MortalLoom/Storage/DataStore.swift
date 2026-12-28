@@ -863,7 +863,8 @@ actor DataStore {
     }
 
     /// The local bytes if they were synced by this account but no record of
-    /// that survives. An unreadable record counts as none.
+    /// that survives. An unreadable record counts as none, so the store fails
+    /// closed rather than publishing over a file it cannot rule out.
     private func restoredCopy(_ local: FileRead, history: StoreSyncHistory?) -> Data? {
         guard let history, case .readable(_, let bytes) = local,
               (try? history.hasOwnerWithoutSyncRecord()) != false else { return nil }
@@ -2567,9 +2568,10 @@ actor DataStore {
         }
     }
 
-    func recoverLastKnownGood() -> Bool {
-        guard let bytes = recoveryCopy()?.bytes else { return false }
-        return recoverFromBackup(bytes, permitVerifiedEmpty: true)
+    /// Refuses if the copy is no longer the kind the user confirmed.
+    func recoverLastKnownGood(expecting source: RecoverySource) -> Bool {
+        guard let copy = recoveryCopy(), copy.source == source else { return false }
+        return recoverFromBackup(copy.bytes, permitVerifiedEmpty: true)
     }
 
     private func recoveryCopy() -> (bytes: Data, source: RecoverySource)? {

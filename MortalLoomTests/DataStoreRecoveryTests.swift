@@ -187,7 +187,10 @@ final class DataStoreRecoveryTests: XCTestCase {
             let offer = await store.recoveryOffer()
             XCTAssertEqual(offer, .deviceCopy)
 
-            let created = await store.recoverLastKnownGood()
+            let unconfirmed = await store.recoverLastKnownGood(expecting: .lastVerified)
+            XCTAssertFalse(unconfirmed)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: cloud.path))
+            let created = await store.recoverLastKnownGood(expecting: .deviceCopy)
             XCTAssertTrue(created)
             XCTAssertEqual(try Data(contentsOf: cloud), restored)
             XCTAssertEqual(history(for: cloud).lastVerified(), restored)
@@ -207,7 +210,7 @@ final class DataStoreRecoveryTests: XCTestCase {
         let returning = try SharedStoreDocument.encoded(existingData())
         try returning.write(to: cloud)
 
-        let created = await store.recoverLastKnownGood()
+        let created = await store.recoverLastKnownGood(expecting: .deviceCopy)
         XCTAssertFalse(created)
         XCTAssertEqual(try Data(contentsOf: cloud), returning)
         XCTAssertEqual(try Data(contentsOf: local), restored)
@@ -1255,7 +1258,7 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertFalse(attempted)
         XCTAssertEqual(try Data(contentsOf: local), good)
         XCTAssertEqual(try Data(contentsOf: cloud), reduced)
-        let restored = await restarted.recoverLastKnownGood()
+        let restored = await restarted.recoverLastKnownGood(expecting: .lastVerified)
         XCTAssertTrue(restored)
         XCTAssertEqual(try Data(contentsOf: cloud), good)
     }

@@ -301,9 +301,10 @@ struct ContentView: View {
         .confirmationDialog(recoveryOffer == .deviceCopy ? "Restore this device’s copy?" : "Restore the last verified copy?",
                             isPresented: $showVerifiedRecoveryConfirmation, titleVisibility: .visible) {
             Button(recoveryActionTitle) {
+                guard let confirmed = recoveryOffer else { return }
                 startupScreen = .checking
                 Task {
-                    guard await DataStore.shared.recoverLastKnownGood() else {
+                    guard await DataStore.shared.recoverLastKnownGood(expecting: confirmed) else {
                         recoveryMessage = "Couldn’t restore the copy. Check that iCloud is available, then try again."
                         await showSyncRecovery()
                         return
