@@ -97,6 +97,7 @@ BACKUP_ROOT="$HOME/Library/Application Support/MortalLoom/screenshot-backups"
 BACKUP_DIR=""
 PRE_LOCAL_MD5=""
 PRE_ICLOUD_MD5=""
+BACKUP_DONE=0
 
 abort_backup() {
     echo "❌ BACKUP FAILED: $1"
@@ -171,6 +172,7 @@ backup_real_data() {
     done
 
     umask "$prev_umask"
+    BACKUP_DONE=1
 }
 
 # ---------------------------------------------------------------
@@ -182,8 +184,12 @@ check_file() {
     local label="$1" path="$2" pre_md5="$3" backup="$4"
     local post_md5=""
 
-    # No pre-run hash: the file did not exist or was never backed up
-    [[ -n "$pre_md5" ]] || return 0
+    # No pre-run hash: the file did not exist at backup time
+    if [[ -z "$pre_md5" ]]; then
+        [[ -e "$path" ]] || return 0
+        echo "  🚨 $label CREATED during the run (no pre-run copy): $path"
+        return 1
+    fi
 
     [[ -f "$path" ]] && post_md5=$(md5 -q "$path")
     if [[ "$post_md5" == "$pre_md5" ]]; then
@@ -231,7 +237,7 @@ cleanup() {
     if [[ -n "${CAFFEINATE_PID:-}" ]]; then
         kill "$CAFFEINATE_PID" 2>/dev/null || true
     fi
-    if [[ $YOLO -eq 0 && -n "$PRE_LOCAL_MD5$PRE_ICLOUD_MD5" ]]; then
+    if [[ $BACKUP_DONE -eq 1 ]]; then
         verify_integrity || rc=$?
     fi
     exit $rc
