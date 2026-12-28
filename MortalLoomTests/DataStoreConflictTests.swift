@@ -224,6 +224,7 @@ final class DataStoreConflictTests: XCTestCase {
         try offline.deliver(online.cloudBytes())
         let recovered = await offline.store.reloadIfNeeded()
         XCTAssertTrue(recovered)
+        guard case .ready = await offline.store.ensureLoaded() else { return XCTFail("Expected recovery to end") }
         let result = await titles(offline.store)
         XCTAssertEqual(result, ["Mac", "Removable"])
     }
@@ -466,6 +467,9 @@ final class DataStoreConflictTests: XCTestCase {
             try device.deliverConflict(current: current, others: [other])
             let merged = await device.store.reloadIfNeeded()
             XCTAssertTrue(merged)
+            XCTAssertTrue(try device.unresolved().isEmpty)
+            let published = try JSONDecoder().decode(AppData.self, from: device.cloudBytes())
+            XCTAssertTrue(Set(published.goals.map(\.title)).isSuperset(of: ["First", "Second"]))
         }
         let result = try first.cloudBytes()
         XCTAssertEqual(result, try second.cloudBytes())

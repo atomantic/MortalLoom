@@ -107,6 +107,12 @@ enum ClinVarService {
         return status == 200 || status == 206
     }
 
+    /// A passing server error says nothing about whether the resume is usable.
+    private static func isServerBusy(_ response: URLResponse) -> Bool {
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { return false }
+        return status == 408 || status == 429 || status >= 500
+    }
+
     /// The network is unavailable or dropped, so starting over would fail too.
     static func isConnectivityFailure(_ error: any Error) -> Bool {
         guard let code = (error as? URLError)?.code else { return false }
@@ -125,6 +131,9 @@ enum ClinVarService {
                 let (file, response) = try await downloader(url, resumeData)
                 if isCompleteDownload(response) { return (file, response) }
                 try? FileManager.default.removeItem(at: file)
+                if isServerBusy(response) { throw ClinVarError.serverBusy }
+            } catch ClinVarError.serverBusy {
+                throw ClinVarError.serverBusy
             } catch {
                 if (error as? URLError)?.downloadTaskResumeData != nil || isConnectivityFailure(error) {
                     throw error
@@ -478,11 +487,13 @@ enum ClinVarService {
 
 enum ClinVarError: Error, LocalizedError {
     case downloadFailed
+    case serverBusy
     case parseError
 
     var errorDescription: String? {
         switch self {
         case .downloadFailed: "Failed to download ClinVar database"
+        case .serverBusy: "The ClinVar server is busy. Try again later"
         case .parseError: "Failed to parse ClinVar data"
         }
     }

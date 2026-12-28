@@ -62,7 +62,7 @@ final class ClinVarSync {
         } catch {
             if let newResumeData = (error as? URLError)?.downloadTaskResumeData {
                 resumeData = newResumeData
-            } else if !ClinVarService.isConnectivityFailure(error) {
+            } else if !ClinVarService.isConnectivityFailure(error), error as? ClinVarError != .serverBusy {
                 resumeData = nil
             }
             self.error = "ClinVar sync failed: \(error.localizedDescription)"

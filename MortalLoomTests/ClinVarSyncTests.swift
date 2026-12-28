@@ -71,6 +71,16 @@ final class ClinVarSyncTests: XCTestCase {
         }
     }
 
+    func testBusyServerKeepsResumeDataForTheNextAttempt() async {
+        let fake = Fake([interrupted(saved), .status(503), .status(206)])
+        let sync = ClinVarSync(downloader: fake.downloader, setIdleTimerDisabled: { _ in })
+
+        for _ in 0..<3 { await sync.start().value }
+
+        XCTAssertEqual(fake.resumeDataReceived, [nil, saved, saved])
+        XCTAssertTrue(fake.filesLeft.isEmpty)
+    }
+
     // MARK: - Sync lifecycle
 
     func testRetryResumesAndKeepsResumeDataWhileOffline() async {

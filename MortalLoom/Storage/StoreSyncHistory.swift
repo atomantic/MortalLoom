@@ -85,28 +85,31 @@ struct StoreSyncHistory {
         try preserveCandidates([bytes], as: name)
     }
 
-    /// Writes the whole set before pruning, so archiving one version of a
-    /// large conflict can never evict another from the same set.
+    /// The set being archived is never a pruning candidate, whatever the file
+    /// dates say, so no version can evict another from the same conflict.
     func preserveCandidates(_ set: [Data], as name: String) throws {
         try createDirectory()
+        var kept: Set<String> = []
         for bytes in set {
-            let dest = scopedDirectory.appendingPathComponent(name + "-" + SharedStoreDocument.signature(bytes) + ".json")
+            let file = name + "-" + SharedStoreDocument.signature(bytes) + ".json"
+            let dest = scopedDirectory.appendingPathComponent(file)
+            kept.insert(file)
             if FileManager.default.fileExists(atPath: dest.path) {
-                // Keep it from being pruned as stale.
+                // Keep it from being pruned as stale by a later set.
                 try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
             } else {
                 try write(bytes, to: dest)
             }
         }
-        let candidates = try FileManager.default.contentsOfDirectory(
+        let older = try FileManager.default.contentsOfDirectory(
             at: scopedDirectory, includingPropertiesForKeys: [.contentModificationDateKey]
-        ).filter { $0.lastPathComponent.hasPrefix(name + "-") }.sorted { a, b in
+        ).filter { $0.lastPathComponent.hasPrefix(name + "-") && !kept.contains($0.lastPathComponent) }.sorted { a, b in
             let stamp: (URL) -> Date = {
                 (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             }
             return stamp(a) > stamp(b)
         }
-        for stale in candidates.dropFirst(max(10, set.count)) { try? FileManager.default.removeItem(at: stale) }
+        for stale in older.dropFirst(max(0, 10 - kept.count)) { try? FileManager.default.removeItem(at: stale) }
     }
 
     func snapshotURLs() -> [URL] {
