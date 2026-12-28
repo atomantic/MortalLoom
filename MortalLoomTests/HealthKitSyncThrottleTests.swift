@@ -207,6 +207,20 @@ extension HealthKitSyncThrottleTests {
         XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
     }
 
+    func testAverageSleepIgnoresNightsOlderThanTheOrdinaryWindow() throws {
+        let calendar = try losAngeles()
+        let now = try date(2026, 5, 1, hour: 21, in: calendar)
+        func night(_ month: Int, _ day: Int, _ hours: Double) throws -> SleepEngine.Night {
+            .init(date: try date(2026, month, day, hour: 0, in: calendar),
+                  totalHours: hours, deepHours: 0, remHours: 0, coreHours: hours)
+        }
+        let old = try [night(1, 1, 4), night(1, 2, 4), night(1, 3, 4)]
+        let recent = try [night(4, 1, 7), night(4, 2, 8), night(4, 3, 9)]
+
+        XCTAssertNil(HealthKitSync.averageSleepHours(old + recent.prefix(2), now: now, calendar: calendar))
+        XCTAssertEqual(HealthKitSync.averageSleepHours(old + recent, now: now, calendar: calendar), 8)
+    }
+
     @MainActor
     func testSleepRepairRunsAgainAfterARefusedSaveAndClearsMisdatedSleep() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

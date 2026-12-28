@@ -47,17 +47,30 @@ enum SleepEngine {
         let firstDay = calendar.startOfDay(for: range.lowerBound)
         func isInRange(_ day: Date) -> Bool { day >= firstDay && day <= range.upperBound }
 
+        func night(endingAt end: Date) -> Date {
+            let endDay = calendar.startOfDay(for: end)
+            guard calendar.component(.hour, from: end) >= nightCutoffHour,
+                  let nextDay = calendar.date(byAdding: .day, value: 1, to: endDay) else { return endDay }
+            return calendar.startOfDay(for: nextDay)
+        }
+
+        let asleep = samples.filter { $0.end > $0.start }
+        let endDays = Set(asleep.map { calendar.startOfDay(for: $0.end) })
         var byNight: [Date: [Sample]] = [:]
-        var endDays: Set<Date> = []
-        for sample in samples where sample.end > sample.start {
-            let endDay = calendar.startOfDay(for: sample.end)
-            var night = endDay
-            if calendar.component(.hour, from: sample.end) >= nightCutoffHour,
-               let nextDay = calendar.date(byAdding: .day, value: 1, to: endDay) {
-                night = calendar.startOfDay(for: nextDay)
+        // One source's overlapping samples stay together, on the night the last
+        // of them ends, so the cutoff can't count shared time on two dates.
+        for sourceSamples in Dictionary(grouping: asleep, by: \.source).values {
+            var run: [Sample] = []
+            var runEnd = Date.distantPast
+            for sample in sourceSamples.sorted(by: { $0.start < $1.start }) {
+                if sample.start >= runEnd, !run.isEmpty {
+                    byNight[night(endingAt: runEnd), default: []] += run
+                    run = []
+                }
+                run.append(sample)
+                runEnd = max(runEnd, sample.end)
             }
-            endDays.insert(endDay)
-            byNight[night, default: []].append(sample)
+            byNight[night(endingAt: runEnd), default: []] += run
         }
 
         let nights = byNight.filter { isInRange($0.key) }.compactMap { date, samples -> Night? in

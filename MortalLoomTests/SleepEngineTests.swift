@@ -704,6 +704,14 @@ final class SleepEngineTests: XCTestCase {
         XCTAssertEqual(result.nights.map(\.date), [date(5, 3)])
     }
 
+    func testOverlapAcrossTheCutoffIsNotCountedOnTwoDates() {
+        let whole = SleepEngine.Sample(start: date(5, 2, 17), end: date(5, 2, 18, 30), stage: .unspecified, source: "watch")
+        let deep = SleepEngine.Sample(start: date(5, 2, 17), end: date(5, 2, 17, 30), stage: .deep, source: "watch")
+        let result = nights([whole, deep])
+        XCTAssertEqual(result.nights.map(\.date), [date(5, 3)])
+        XCTAssertEqual(result.nights.first?.totalHours, 1.5)
+    }
+
     func testNightsAcrossDaylightSavingChangesHaveTheirRealLength() {
         let spring = nights(samples(from: date(3, 7, 22, 30), to: date(3, 8, 6, 30)))
         XCTAssertEqual(spring.nights.map(\.date), [date(3, 8)])

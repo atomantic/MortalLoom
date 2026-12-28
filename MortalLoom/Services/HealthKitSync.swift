@@ -225,6 +225,17 @@ final class HealthKitSync {
         return changed
     }
 
+    /// The last 30 recorded nights of the ordinary 90-day window, needing three:
+    /// a history repair fetches far older nights that must not stand in.
+    nonisolated static func averageSleepHours(
+        _ nights: [SleepEngine.Night], now: Date, calendar: Calendar = .current
+    ) -> Double? {
+        let start = importWindow(now: now, calendar: calendar).from
+        let recent = nights.filter { $0.date >= start }.suffix(30)
+        guard recent.count >= 3 else { return nil }
+        return (recent.map(\.totalHours).reduce(0, +) / Double(recent.count) * 10).rounded() / 10
+    }
+
     /// Match Lifestyle's three-day minimum in the last seven calendar days.
     /// Round to the slider's step to avoid writes for minute-to-minute drift.
     nonisolated static func weeklyExerciseMinutes(
@@ -426,10 +437,7 @@ final class HealthKitSync {
         let newMetrics = byDate.values.sorted { $0.date < $1.date }
 
         // Sync 30-day average sleep hours into lifestyle profile (HealthKit as source of truth)
-        let recentSleepNights = sleep.nights.suffix(30)
-        let avgSleep: Double? = recentSleepNights.count >= 3
-            ? (recentSleepNights.map(\.totalHours).reduce(0, +) / Double(recentSleepNights.count) * 10).rounded() / 10
-            : nil
+        let avgSleep = Self.averageSleepHours(sleep.nights, now: to)
 
         let weeklyMinutes = Self.weeklyExerciseMinutes(byDate, through: to)
 
