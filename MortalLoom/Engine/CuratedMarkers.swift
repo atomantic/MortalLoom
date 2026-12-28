@@ -337,16 +337,14 @@ extension GenomeEngine {
             gene: "AHCY",
             name: "S-Adenosylhomocysteine Hydrolase",
             category: .methylation,
-            description: "AHCY converts S-adenosylhomocysteine to homocysteine in the methylation cycle. Variants can affect methylation efficiency and homocysteine clearance.",
+            description: "AHCY converts S-adenosylhomocysteine to homocysteine in the methylation cycle. This variant lies in a non-coding part of the gene, ClinVar classifies it as benign, and no study was found linking it to methylation or homocysteine levels.",
             implications: [
-                .beneficial: "Normal AHCY function \u{2014} efficient methylation cycle turnover.",
-                .typical: "Heterozygous \u{2014} mildly altered AHCY activity.",
-                .concern: "Homozygous variant \u{2014} may affect methylation cycle efficiency."
+                .typical: "No known effect on methylation, so no genotype is rated better or worse."
             ],
             rules: [
-                MarkerRule(genotypes: ["C/C"], status: .beneficial),
+                MarkerRule(genotypes: ["C/C"], status: .typical),
                 MarkerRule(genotypes: ["C/T", "T/C"], status: .typical),
-                MarkerRule(genotypes: ["T/T"], status: .concern)
+                MarkerRule(genotypes: ["T/T"], status: .typical)
             ]
         ),
 
@@ -897,19 +895,15 @@ extension GenomeEngine {
         ),
         CuratedMarker(
             rsid: "rs57875989",
-            gene: "DEC2/BHLHE41",
-            name: "Short Sleep Gene",
+            gene: "PER3",
+            name: "PER3 Sleep Repeat",
             category: .sleep,
-            description: "DEC2 (BHLHE41) regulates sleep duration. The rare \"short sleeper\" mutation allows healthy function on 4-6 hours of sleep without cognitive impairment. Extremely rare (~1% of population).",
+            description: "A 54-base stretch of PER3 repeated four or five times. Studies link the longer form to morning preference and a larger drop in performance after lost sleep, and the shorter form to evening preference and delayed sleep phase. It is not a short-sleeper mutation.",
             implications: [
-                .beneficial: "Carrier of short-sleep variant \u{2014} may genuinely require less sleep without health consequences.",
-                .typical: "No short-sleep variant \u{2014} standard 7-9 hour sleep requirement for optimal health."
+                .typical: "Each repeat length has its own trade-offs, so no result is rated better or worse. A single-letter result in a raw file does not show the repeat length."
             ],
-            rules: [
-                MarkerRule(genotypes: ["A/G", "G/A"], status: .beneficial),
-                MarkerRule(genotypes: ["G/G"], status: .typical),
-                MarkerRule(genotypes: ["A/A"], status: .beneficial)
-            ]
+            // A repeat has no base genotypes to match; every result stays typical.
+            rules: []
         ),
         CuratedMarker(
             rsid: "rs35333999",
@@ -933,16 +927,14 @@ extension GenomeEngine {
             gene: "CRY1",
             name: "Cryptochrome Circadian Clock 1",
             category: .sleep,
-            description: "CRY1 is a key repressor in the circadian feedback loop. A gain-of-function variant lengthens the circadian period, strongly associated with Delayed Sleep Phase Disorder (DSPD). Carriers naturally drift toward later sleep-wake times.",
+            description: "A variant beside CRY1, a repressor in the circadian clock. Small studies link it to depression risk and to how insulin resistance responds to carbohydrate intake. It is not the CRY1 variant behind familial delayed sleep phase disorder.",
             implications: [
-                .beneficial: "C/C \u{2014} standard CRY1 function. Normal circadian period (~24 hours).",
-                .typical: "C/G \u{2014} one variant allele. Mildly extended circadian period. Slight evening tendency.",
-                .concern: "G/G \u{2014} extended circadian period. Strong evening chronotype and delayed sleep onset. Associated with DSPD. Timed morning light exposure and evening light restriction are particularly effective."
+                .typical: "No effect on sleep timing is established, so no genotype is rated better or worse."
             ],
             rules: [
-                MarkerRule(genotypes: ["C/C"], status: .beneficial),
+                MarkerRule(genotypes: ["C/C"], status: .typical),
                 MarkerRule(genotypes: ["C/G", "G/C"], status: .typical),
-                MarkerRule(genotypes: ["G/G"], status: .concern)
+                MarkerRule(genotypes: ["G/G"], status: .typical)
             ]
         ),
 

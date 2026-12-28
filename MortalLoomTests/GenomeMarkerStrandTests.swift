@@ -74,8 +74,11 @@ final class GenomeMarkerStrandTests: XCTestCase {
         "rs4680", "rs4880", "rs4341",
         // Published findings conflict.
         "rs1042522", "rs6311", "rs4570625",
+        // No source settles a direction (#286). rs2287161 is a C/G variant, so
+        // a study's letters cannot be placed on the plus strand from the name.
+        "rs819147", "rs2287161",
         // No source found for the rated effect.
-        "rs819147", "rs73598374", "rs2287161"
+        "rs73598374"
     ]
 
     func testEveryCuratedMarkerHasCheckedAlleles() {
@@ -159,10 +162,18 @@ final class GenomeMarkerStrandTests: XCTestCase {
         }
     }
 
-    func testTPH2IsNotRatedInEitherDirection() throws {
-        let marker = try XCTUnwrap(GenomeEngine.allCuratedMarkers.first { $0.rsid == "rs4570625" })
-        for genotype in ["GG", "GT", "TG", "TT"] {
-            XCTAssertEqual(GenomeEngine.classifyGenotype(marker: marker, rawGenotype: genotype), .typical, genotype)
+    func testMarkersWithNoSettledEffectAreNotRatedInEitherDirection() throws {
+        let cases = [
+            "rs4570625": ["GG", "GT", "TG", "TT"], "rs819147": ["CC", "CT", "TC", "TT"],
+            "rs2287161": ["CC", "CG", "GC", "GG"], "rs57875989": ["AA", "AG", "GG", "DD", "DI", "II"]
+        ]
+        for (rsid, genotypes) in cases {
+            let marker = try XCTUnwrap(GenomeEngine.allCuratedMarkers.first { $0.rsid == rsid })
+            XCTAssertEqual(Set(marker.implications.keys), [.typical], rsid)
+            for genotype in genotypes {
+                XCTAssertEqual(GenomeEngine.classifyGenotype(marker: marker, rawGenotype: genotype), .typical,
+                               "\(rsid) \(genotype)")
+            }
         }
     }
 
