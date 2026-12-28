@@ -15,9 +15,10 @@ protocol LocationManaging: AnyObject {
 extension CLLocationManager: LocationManaging {}
 
 // Privacy note: LocationService requests a single coarse location fix (country-level accuracy),
-// reverse-geocodes it to an ISO country code + region on-device via Apple's geocoder,
-// briefly uses the coordinate for air-quality lookup via AirQualityService (if requested),
-// and then discards the coordinates. No location data is persisted or sent anywhere else.
+// reverse-geocodes it to an ISO country code + region via Apple's network geocoder (CLGeocoder),
+// briefly uses the coordinate for air-quality lookup via AirQualityService,
+// and then discards the coordinates. The coordinate is never persisted; it is sent to Apple's
+// geocoder and to Open-Meteo for air quality.
 
 @Observable @MainActor
 final class LocationService: NSObject {
