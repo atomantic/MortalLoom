@@ -42,7 +42,7 @@
 
 ## Privacy
 
-MortalLoom collects zero data. There are no analytics, no telemetry, no third-party SDKs, and no server-side components. All data is stored locally on your device and optionally synced via your personal iCloud account. You can export your data anytime.
+We never receive your records. There are no analytics, no telemetry, no third-party SDKs, and no server-side components. The optional location lookup sends a coordinate to Apple's geocoder and, for air quality, to Open-Meteo, a public air-quality service; only the resulting country, region and air-quality level are kept. All data is stored locally on your device and optionally synced via your personal iCloud account. Goal work blocks you add to a calendar may also sync with that calendar's account. You can export your data anytime.
 
 ## Development
 
