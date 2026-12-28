@@ -64,15 +64,7 @@ extension GoalEngine {
         vm.goals = data.goals
         vm.habits = data.habits
 
-        let dc = DeathClockEngine.calculate(
-            birthDateStr: data.profile.birthDate ?? "",
-            sex: data.profile.biologicalSex,
-            lifestyle: data.profile.lifestyle,
-            genome: data.genomeScanRecord,
-            locationProfile: data.profile.locationProfile,
-            socioeconomic: data.profile.socioeconomic,
-            healthMetrics: data.healthMetrics
-        )
+        let dc = DeathClockEngine.estimate(from: data, now: now).clock
         let levDc: DeathClockEngine.DeathClockResult? = dc.flatMap {
             DeathClockEngine.calculateLEVResult(
                 standardResult: $0,

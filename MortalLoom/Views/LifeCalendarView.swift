@@ -213,22 +213,12 @@ struct LifeCalendarView: View {
         // genome-scan pattern) so reloads — including the double-fire this issue
         // also addresses — don't block rendering (#31). Capture the value-type
         // inputs up front; results are published back on the main actor below.
-        let profile = data.profile
-        let goals = data.goals
-        let genome = data.genomeScanRecord
-        let healthMetrics = data.healthMetrics
+        let snapshot = data
         let result = await Task.detached(priority: .utility) {
-            let dc = DeathClockEngine.calculate(
-                birthDateStr: birthDateStr,
-                sex: profile.biologicalSex,
-                lifestyle: profile.lifestyle,
-                genome: genome,
-                locationProfile: profile.locationProfile,
-                socioeconomic: profile.socioeconomic,
-                healthMetrics: healthMetrics
-            )
+            let goals = snapshot.goals
+            let dc = DeathClockEngine.estimate(from: snapshot).clock
             let lev = dc.flatMap {
-                DeathClockEngine.calculateLEVResult(standardResult: $0, birthDateStr: birthDateStr, levTargetAge: profile.levTargetAge)
+                DeathClockEngine.calculateLEVResult(standardResult: $0, birthDateStr: birthDateStr, levTargetAge: snapshot.profile.levTargetAge)
             }
             guard let birth = DeathClockEngine.dateFromString(birthDateStr) else {
                 return CalendarRecalc(deathClock: dc, levDeathClock: lev)

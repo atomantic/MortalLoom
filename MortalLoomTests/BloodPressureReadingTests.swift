@@ -1,4 +1,7 @@
 import XCTest
+#if os(iOS)
+import HealthKit
+#endif
 @testable import MortalLoom
 
 final class BloodPressureReadingTests: XCTestCase {
@@ -23,7 +26,9 @@ final class BloodPressureReadingTests: XCTestCase {
         // Appended newest first to show that order comes from the time.
         await store.addBloodPressureReading(evening)
         await store.addBloodPressureReading(morning)
-        await store.upsertHealthMetrics([imported])
+        var sample = imported
+        sample.recordImportedBloodPressure()
+        await store.upsertHealthMetrics([sample])
 
         var data = await store.getData()
         XCTAssertEqual(data.bloodPressureReadings, [evening, morning])
@@ -42,6 +47,56 @@ final class BloodPressureReadingTests: XCTestCase {
                                                          readings: data.bloodPressureReadings)
         XCTAssertEqual(series.map(\.systolic), [130])
     }
+
+    #if os(iOS)
+    @MainActor
+    func testBuild63ManualPressureSurvivesRepeatedHistoryRepairsAndRelaunches() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "BloodPressureRepair-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        // Build 63's Body form wrote the daily fields directly. No separate
+        // readings array or import records existed in the saved file.
+        let local = dir.appendingPathComponent("MortalLoom.json")
+        let id = UUID()
+        try Data("""
+        {
+          "profile": {"lifestyle": {"smokingStatus":"never", "exerciseMinutesPerWeek":150,
+            "sleepHoursPerNight":7.5, "dietQuality":"good", "stressLevel":"moderate"}},
+          "alcoholDrinks":[], "alcoholPresets":[], "nicotineEntries":[], "nicotinePresets":[],
+          "bloodTests":[], "eyeExams":[], "epigeneticTests":[],
+          "healthMetrics":[{"id":"\(id.uuidString)", "date":"2025-03-04", "steps":100,
+            "bloodPressureSystolic":130, "bloodPressureDiastolic":85}]
+        }
+        """.utf8).write(to: local)
+
+        let expected = HealthMetricEntry(id: id, date: "2025-03-04", steps: 9_000,
+                                         bloodPressureSystolic: 130, bloodPressureDiastolic: 85)
+        let day = try XCTUnwrap(DateFormatting.dateFromString(expected.date))
+        let now = try XCTUnwrap(DateFormatting.dateFromString("2026-12-27"))
+        // Steps should be repaired once. Even later changes in Apple Health
+        // must leave the saved pressure and its unknown origin alone.
+        for (diastolic, shouldChange) in [(80.0, true), (80.0, false), (76.0, false)] {
+            let store = DataStore(fixtureURLs: (local, nil))
+            _ = await store.ensureLoaded()
+            let sample = HealthKitSync.buildImport(
+                quantities: [.bloodPressureSystolic: [(day, 130)], .bloodPressureDiastolic: [(day, diastolic)],
+                             .stepCount: [(day, 9_000)]], mindful: [], sleep: .init(), now: now)
+            let changed = await HealthKitSync.saveImport(
+                sample.metrics, avgSleep: nil, weeklyMinutes: nil, windowStart: day,
+                store: store, defaults: defaults, now: now)
+            XCTAssertEqual(changed, shouldChange)
+            let saved = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: local))
+            XCTAssertEqual(saved.healthMetrics, [expected])
+            XCTAssertTrue(saved.bloodPressureReadings.isEmpty)
+        }
+    }
+    #endif
 
     func testSeriesKeepsOtherDaysAndSkipsUndisplayableValues() {
         let earlier = HealthMetricEntry(date: "2026-12-26",

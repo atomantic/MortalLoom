@@ -861,9 +861,9 @@ struct LifestyleView: View {
         let profile = data.profile
         let lifestyle = profile.lifestyle
 
-        let sleepVals = data.healthMetrics.compactMap(\.sleepHours)
-        hasHealthKitSleep = sleepVals.count >= 3
-        sleepStageBreakdown = hasHealthKitSleep ? SleepEngine.stageBreakdown(metrics: data.healthMetrics) : nil
+        let recentSleep = SleepEngine.recentSleep(metrics: data.healthMetrics, now: Date())
+        hasHealthKitSleep = recentSleep != nil
+        sleepStageBreakdown = recentSleep?.stageBreakdown
 
         // Exercise is daily minutes of appleExerciseTime. Require 3+ days of data
         // in the last 7 to consider HealthKit the source of truth.
@@ -883,11 +883,7 @@ struct LifestyleView: View {
         } else {
             exerciseMinutes = Double(lifestyle.exerciseMinutesPerWeek)
         }
-        if hasHealthKitSleep {
-            sleepHours = (sleepVals.reduce(0, +) / Double(sleepVals.count) * 10).rounded() / 10
-        } else {
-            sleepHours = lifestyle.sleepHoursPerNight
-        }
+        sleepHours = recentSleep?.averageHours ?? lifestyle.sleepHoursPerNight
         dietQuality = lifestyle.dietQuality
         stressLevel = lifestyle.stressLevel
         bmiText = Self.displayBMI(profile)

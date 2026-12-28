@@ -578,9 +578,111 @@ final class SleepEngineTests: XCTestCase {
         // Metrics without sleep stage data → nil
         let metrics = [
             HealthMetricEntry(date: "2026-04-01", sleepHours: 7.5),
-            HealthMetricEntry(date: "2026-04-02", sleepHours: 8.0)
+            HealthMetricEntry(date: "2026-04-02", sleepHours: 8.0),
+            HealthMetricEntry(date: "2026-04-03", sleepHours: 8.0, sleepDeepHours: 1),
+            HealthMetricEntry(date: "2026-04-04", sleepHours: 8.0, sleepRemHours: 2)
         ]
         XCTAssertNil(SleepEngine.stageBreakdown(metrics: metrics))
+    }
+
+    func testLegacyDurationOnlyDoesNotAffectStageScoresOrCorrelations() throws {
+        let legacy = HealthMetricEntry(date: "2026-04-02", sleepHours: 6,
+                                      sleepDeepHours: 0, sleepRemHours: 0, sleepCoreHours: 6)
+        let summary = SleepEngine.summarize(sleepHours: [6], age: 40, metrics: [legacy])
+        XCTAssertNil(summary.stageBreakdown)
+        XCTAssertEqual(summary.longevityYears, SleepEngine.longevityImpact(averageHours: 6))
+        let drink = AlcoholDrink(name: "test", oz: 12, abv: 5, count: 1, date: "2026-04-01")
+        let point = try XCTUnwrap(CorrelationEngine.alcoholSleepCorrelation(
+            drinks: [drink], healthMetrics: [legacy]).first)
+        XCTAssertEqual(point.nextNightTotalHours, 6)
+        XCTAssertNil(point.nextNightDeepPct)
+        XCTAssertNil(point.nextNightRemPct)
+
+        let staged = HealthMetricEntry(date: "2026-04-03", sleepHours: 8,
+                                      sleepDeepHours: 0, sleepRemHours: 2, sleepCoreHours: 6)
+        let breakdown = try XCTUnwrap(SleepEngine.stageBreakdown(metrics: [legacy, staged]))
+        XCTAssertEqual(breakdown.totalNights, 1)
+        XCTAssertEqual(breakdown.deepPct, 0)
+        XCTAssertEqual(breakdown.remPct, 25)
+    }
+
+    func testMeasuredCoreOnlySurvivesEncodingAndMergesWithItsOwnNight() throws {
+        var measured = HealthMetricEntry(date: "2026-04-02", sleepHours: 8,
+                                        sleepDeepHours: 0, sleepRemHours: 0, sleepCoreHours: 8)
+        measured.sleepStagesRecorded = true
+        var duration = HealthMetricEntry(date: measured.date, sleepHours: 7)
+        duration.sleepStagesRecorded = false
+        var base = AppData.empty
+        base.healthMetrics = [HealthMetricEntry(date: measured.date, sleepHours: 6)]
+        func merged(_ local: HealthMetricEntry, _ cloud: HealthMetricEntry) throws -> HealthMetricEntry {
+            var here = base, there = base
+            _ = here.upsertHealthMetrics([local])
+            _ = there.upsertHealthMetrics([cloud])
+            let bytes = try SharedStoreDocument.merge(base: SharedStoreDocument.encoded(base),
+                                                      local: SharedStoreDocument.encoded(here),
+                                                      cloud: SharedStoreDocument.encoded(there))
+            return try XCTUnwrap(JSONDecoder().decode(AppData.self, from: bytes).healthMetrics.first)
+        }
+        let withStages = try merged(duration, measured)
+        XCTAssertEqual(withStages.sleepStages?.deep, 0)
+        XCTAssertEqual(withStages.sleepStages?.rem, 0)
+        XCTAssertEqual(withStages.sleepStages?.core, 8)
+        XCTAssertEqual(SleepEngine.stageBreakdown(metrics: [withStages])?.totalNights, 1)
+        let withoutStages = try merged(measured, duration)
+        XCTAssertEqual(withoutStages.sleepHours, 7)
+        XCTAssertNil(withoutStages.sleepDeepHours)
+        XCTAssertNil(withoutStages.sleepRemHours)
+        XCTAssertNil(withoutStages.sleepCoreHours)
+        XCTAssertEqual(withoutStages.sleepStagesRecorded, false)
+    }
+
+    func testRecentSleepRequiresThreeDistinctEligibleNights() throws {
+        let now = try XCTUnwrap(DateFormatting.dateFromString("2026-05-01"))
+        func night(_ daysAgo: Int, _ hours: Double) -> HealthMetricEntry {
+            HealthMetricEntry(date: DateFormatting.dateString(daysAgo: daysAgo, from: now), sleepHours: hours)
+        }
+        let insufficient = [night(91, 8), night(-1, 8), night(10, 0), night(2, 7), night(2, 7), night(0, 8)]
+        XCTAssertNil(SleepEngine.recentSleep(metrics: insufficient, now: now))
+        let eligible = insufficient + [night(90, 7)]
+        XCTAssertEqual(SleepEngine.recentSleep(metrics: eligible, now: now)?.averageHours, 7.3)
+    }
+
+    func testRecentSleepUsesOnlyLatestThirtyNightsForBothDurationAndStages() throws {
+        let now = try XCTUnwrap(DateFormatting.dateFromString("2026-05-01"))
+        var metrics = (0..<30).map {
+            HealthMetricEntry(date: DateFormatting.dateString(daysAgo: $0, from: now), sleepHours: 8)
+        }
+        metrics.append(HealthMetricEntry(date: "2026-04-01", sleepHours: 4,
+                                         sleepDeepHours: 1, sleepRemHours: 1, sleepCoreHours: 2))
+        let recent = try XCTUnwrap(SleepEngine.recentSleep(metrics: metrics, now: now))
+        XCTAssertEqual(recent.averageHours, 8)
+        XCTAssertNil(recent.stageBreakdown)
+    }
+
+    @MainActor
+    func testOverviewUsesRecentSleepThenReturnsToManualHoursWithoutStaleStages() {
+        var data = AppData.empty
+        data.profile.birthDate = "1985-06-15"
+        data.profile.lifestyle.sleepHoursPerNight = 5
+        data.healthMetrics = [1, 2, 3, 110, 120, 130].map {
+            HealthMetricEntry(date: DateFormatting.dateString(daysAgo: $0), sleepHours: 8,
+                              sleepDeepHours: 2, sleepRemHours: 2, sleepCoreHours: 4)
+        }
+        let overview = OverviewViewModel(loadClinVarSyncedAt: { nil }, reconcileStagnationAlerts: { _, _ in })
+        overview.apply(data: data)
+        XCTAssertEqual(overview.cachedSleepImpact, 1.5, accuracy: 0.001)
+        let goals = GoalEngine.buildGoalsViewModel(from: data, scheduledGoalIds: [])
+        XCTAssertEqual(goals.deathClock?.lifeExpectancy.lifestyleAdjustment,
+                       overview.deathClock?.lifeExpectancy.lifestyleAdjustment)
+        XCTAssertEqual(overview.data.profile.lifestyle.sleepHoursPerNight, 5)
+        XCTAssertFalse(overview.cachedRecommendations.contains { $0.id == "optimize-sleep" })
+
+        data.healthMetrics.removeFirst(1)
+        overview.apply(data: data)
+        XCTAssertEqual(overview.cachedSleepImpact, SleepEngine.longevityImpact(averageHours: 5))
+        XCTAssertEqual(overview.deathClock?.lifeExpectancy.lifestyleAdjustment,
+                       DeathClockEngine.lifestyleAdjustment(data.profile.lifestyle))
+        XCTAssertTrue(overview.cachedRecommendations.contains { $0.id == "optimize-sleep" })
     }
 
     func testStageBreakdownWithStages() {
@@ -670,6 +772,13 @@ final class SleepEngineTests: XCTestCase {
         XCTAssertEqual(result.nights.map(\.date), [date(5, 2)])
         XCTAssertEqual(result.nights.first?.totalHours, 8)
         XCTAssertEqual(result.vacatedDates, [date(5, 1)])
+    }
+
+    func testUnspecifiedOnlyNightRetainsDurationWithoutInventingStages() {
+        let phone = samples(from: date(5, 1, 22), to: date(5, 2, 6)) { _ in .unspecified }
+        XCTAssertEqual(nights(phone).nights, [
+            .init(date: date(5, 2), totalHours: 8, deepHours: nil, remHours: nil, coreHours: nil)
+        ])
     }
 
     func testTwoSourcesCountOnceAndKeepTheStagedBreakdown() {

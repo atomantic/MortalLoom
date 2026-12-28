@@ -23,10 +23,11 @@ enum SleepEngine {
     struct Night: Sendable, Equatable {
         let date: Date
         let totalHours: Double
-        let deepHours: Double
-        let remHours: Double
-        /// Includes sleep recorded without a stage.
-        let coreHours: Double
+        /// All three are nil for a duration-only source. A staged source
+        /// can report zero hours in any of the individual stages.
+        let deepHours: Double?
+        let remHours: Double?
+        let coreHours: Double?
     }
 
     struct Nights: Sendable, Equatable {
@@ -93,8 +94,10 @@ enum SleepEngine {
             let deep = seconds[.deep, default: 0] / 3600
             let rem = seconds[.rem, default: 0] / 3600
             let core = (seconds[.core, default: 0] + seconds[.unspecified, default: 0]) / 3600
+            let hasStages = seconds.keys.contains { $0 != .unspecified }
             return Night(date: date, totalHours: deep + rem + core,
-                         deepHours: deep, remHours: rem, coreHours: core)
+                         deepHours: hasStages ? deep : nil, remHours: hasStages ? rem : nil,
+                         coreHours: hasStages ? core : nil)
         }
         let vacated = endDays.filter { isInRange($0) && $0 < lastDay && byNight[$0] == nil }
         var vacatedHours: [Date: Double] = [:]
@@ -338,6 +341,30 @@ enum SleepEngine {
         return subset.reduce(0, +) / Double(subset.count)
     }
 
+    struct RecentSleep: Sendable {
+        let averageHours: Double
+        let stageBreakdown: SleepStageBreakdown?
+    }
+
+    /// Health supplies the lifestyle value only with at least three distinct
+    /// nights in the normal import window. History repairs can reach years
+    /// further back. Use the same latest 30 nights for duration and stages.
+    static func recentSleep(
+        metrics: [HealthMetricEntry], now: Date, calendar: Calendar = .current
+    ) -> RecentSleep? {
+        let start = calendar.date(byAdding: .day, value: -90, to: now) ?? now
+        let first = DateFormatting.dateString(calendar.startOfDay(for: start))
+        let last = DateFormatting.dateString(calendar.startOfDay(for: now))
+        let candidates = metrics.filter { (first...last).contains($0.date) }
+        let nights = HealthMetricEntry.deduplicatedByDate(candidates).filter {
+            guard let hours = $0.sleepHours, hours.isFinite, hours > 0 else { return false }
+            return DateFormatting.dateFromString($0.date) != nil
+        }.sorted { $0.date < $1.date }.suffix(30)
+        guard nights.count >= 3, let average = nights.compactAverage(\.sleepHours) else { return nil }
+        return RecentSleep(averageHours: (average * 10).rounded() / 10,
+                           stageBreakdown: stageBreakdown(metrics: Array(nights)))
+    }
+
     // MARK: - Sleep Debt
 
     /// Cumulative sleep debt vs recommended 7-9h (target: 8h) over the given period.
@@ -418,17 +445,20 @@ enum SleepEngine {
 
     /// Summarize sleep stages from health metrics that have stage data.
     static func stageBreakdown(metrics: [HealthMetricEntry]) -> SleepStageBreakdown? {
-        let withStages = metrics.filter { $0.sleepDeepHours != nil || $0.sleepRemHours != nil }
-        guard !withStages.isEmpty else { return nil }
-
-        let avgDeep = withStages.compactAverage(\.sleepDeepHours) ?? 0
-        let avgRem = withStages.compactAverage(\.sleepRemHours) ?? 0
+        // A rating needs both measurements. Do not turn an absent stage into
+        // a poor score or include its duration in another night's denominator.
+        let withStages = metrics.filter {
+            guard let stages = $0.sleepStages, let hours = $0.sleepHours, hours > 0 else { return false }
+            return stages.deep != nil && stages.rem != nil
+        }
+        guard let avgDeep = withStages.compactAverage(\.sleepDeepHours),
+              let avgRem = withStages.compactAverage(\.sleepRemHours),
+              let avgTotal = withStages.compactAverage(\.sleepHours) else { return nil }
         let avgCore = withStages.compactAverage(\.sleepCoreHours) ?? 0
-        let avgTotal = withStages.compactAverage(\.sleepHours) ?? 1
 
-        let deepPct = avgTotal > 0 ? (avgDeep / avgTotal) * 100 : 0
-        let remPct = avgTotal > 0 ? (avgRem / avgTotal) * 100 : 0
-        let corePct = avgTotal > 0 ? (avgCore / avgTotal) * 100 : 0
+        let deepPct = (avgDeep / avgTotal) * 100
+        let remPct = (avgRem / avgTotal) * 100
+        let corePct = (avgCore / avgTotal) * 100
 
         return SleepStageBreakdown(
             avgDeepHours: avgDeep,

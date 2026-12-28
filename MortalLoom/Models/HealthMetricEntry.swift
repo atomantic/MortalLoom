@@ -27,6 +27,18 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
     var sleepDeepHours: Double?     // deep (slow-wave) sleep hours
     var sleepRemHours: Double?      // REM sleep hours
     var sleepCoreHours: Double?     // core (N1+N2) sleep hours
+    /// True for a staged Health import, false for duration only, nil for older records.
+    var sleepStagesRecorded: Bool?
+
+    var sleepStages: (deep: Double?, rem: Double?, core: Double?)? {
+        guard sleepStagesRecorded != false,
+              sleepDeepHours != nil || sleepRemHours != nil || sleepCoreHours != nil else { return nil }
+        // Older imports represented unspecified sleep as entirely core.
+        // Only a new measurement can confirm that both zeros are genuine.
+        if sleepStagesRecorded == nil, sleepDeepHours == 0, sleepRemHours == 0,
+           sleepHours != nil, sleepCoreHours == sleepHours { return nil }
+        return (sleepDeepHours, sleepRemHours, sleepCoreHours)
+    }
 
     // Cardio recovery
     var cardioRecovery: Double?     // HR recovery bpm drop in 1 min post-exercise
@@ -181,9 +193,18 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
         if let v = source.exerciseMinutes { exerciseMinutes = v }
         if let v = source.flightsClimbed { flightsClimbed = v }
         if let v = source.sleepHours { sleepHours = v }
-        if let v = source.sleepDeepHours { sleepDeepHours = v }
-        if let v = source.sleepRemHours { sleepRemHours = v }
-        if let v = source.sleepCoreHours { sleepCoreHours = v }
+        if let recorded = source.sleepStagesRecorded {
+            // Replace the whole night's reading, including missing stages
+            // when the refreshed source only reports duration.
+            sleepStagesRecorded = recorded
+            sleepDeepHours = source.sleepDeepHours
+            sleepRemHours = source.sleepRemHours
+            sleepCoreHours = source.sleepCoreHours
+        } else {
+            if let v = source.sleepDeepHours { sleepDeepHours = v }
+            if let v = source.sleepRemHours { sleepRemHours = v }
+            if let v = source.sleepCoreHours { sleepCoreHours = v }
+        }
         if let v = source.cardioRecovery { cardioRecovery = v }
         if let v = source.walkingSpeed { walkingSpeed = v }
         if let v = source.walkingDistance { walkingDistance = v }
@@ -199,15 +220,7 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
         if let v = source.leanBodyMass { leanBodyMass = v }
         if let v = source.physicalEffort { physicalEffort = v }
         if let v = source.breathingDisturbances { breathingDisturbances = v }
-        // A pressure that already matches keeps its origin: it may be typed.
-        if let v = source.bloodPressureSystolic, v != bloodPressureSystolic {
-            bloodPressureSystolic = v
-            systolicFromHealthKit = source.systolicFromHealthKit
-        }
-        if let v = source.bloodPressureDiastolic, v != bloodPressureDiastolic {
-            bloodPressureDiastolic = v
-            diastolicFromHealthKit = source.diastolicFromHealthKit
-        }
+        mergeBloodPressure(from: source)
         if let v = source.bloodGlucose { bloodGlucose = v }
         if let v = source.bodyTemperature { bodyTemperature = v }
         if let v = source.wristTemperature { wristTemperature = v }
@@ -217,6 +230,26 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
         if let v = source.environmentalAudioExposure { environmentalAudioExposure = v }
         if let v = source.headphoneAudioExposure { headphoneAudioExposure = v }
         if let v = source.walkingSteadiness { walkingSteadiness = v }
+    }
+
+    private mutating func mergeBloodPressure(from source: Self) {
+        if source.systolicFromHealthKit != nil || source.diastolicFromHealthKit != nil {
+            // Build 63 stored typed readings without records. PortOS can also
+            // change or clear either value without updating the records.
+            // Protect the whole reading and never splice in a partial import.
+            guard bloodPressureSystolic == systolicFromHealthKit,
+                  bloodPressureDiastolic == diastolicFromHealthKit,
+                  bloodPressureSystolic == nil || source.bloodPressureSystolic != nil,
+                  bloodPressureDiastolic == nil || source.bloodPressureDiastolic != nil else { return }
+        }
+        if let value = source.bloodPressureSystolic {
+            bloodPressureSystolic = value
+            systolicFromHealthKit = source.systolicFromHealthKit
+        }
+        if let value = source.bloodPressureDiastolic {
+            bloodPressureDiastolic = value
+            diastolicFromHealthKit = source.diastolicFromHealthKit
+        }
     }
 
     /// Record that this entry's blood pressure was read from Apple Health.

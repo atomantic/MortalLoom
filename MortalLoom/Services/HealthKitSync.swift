@@ -330,17 +330,6 @@ final class HealthKitSync {
         return changed
     }
 
-    /// The last 30 recorded nights of the ordinary 90-day window, needing three:
-    /// a history repair fetches far older nights that must not stand in.
-    nonisolated static func averageSleepHours(
-        _ nights: [SleepEngine.Night], now: Date, calendar: Calendar = .current
-    ) -> Double? {
-        let start = importWindow(now: now, calendar: calendar).from
-        let recent = nights.filter { $0.date >= start }.suffix(30)
-        guard recent.count >= 3 else { return nil }
-        return (recent.map(\.totalHours).reduce(0, +) / Double(recent.count) * 10).rounded() / 10
-    }
-
     /// Match Lifestyle's three-day minimum in the last seven calendar days.
     /// Round to the slider's step to avoid writes for minute-to-minute drift.
     nonisolated static func weeklyExerciseMinutes(
@@ -436,18 +425,19 @@ final class HealthKitSync {
             entry.sleepDeepHours = stage.deepHours
             entry.sleepRemHours = stage.remHours
             entry.sleepCoreHours = stage.coreHours
+            entry.sleepStagesRecorded = stage.deepHours != nil || stage.remHours != nil || stage.coreHours != nil
             byDate[dateStr] = entry
         }
 
+        let metrics = byDate.values.map { entry in
+            var entry = entry
+            entry.recordImportedBloodPressure()
+            return entry
+        }.sorted { $0.date < $1.date }
         return (
-            metrics: byDate.values.map { entry in
-                var entry = entry
-                entry.recordImportedBloodPressure()
-                return entry
-            }.sorted { $0.date < $1.date },
+            metrics: metrics,
             vacatedSleep: Dictionary(uniqueKeysWithValues: sleep.vacatedHours.map { (DateFormatting.dateString($0.key), $0.value) }),
-            // 30-day average sleep for the lifestyle profile (HealthKit as source of truth)
-            avgSleep: averageSleepHours(sleep.nights, now: now, calendar: calendar),
+            avgSleep: SleepEngine.recentSleep(metrics: metrics, now: now, calendar: calendar)?.averageHours,
             weeklyMinutes: weeklyExerciseMinutes(byDate, through: now)
         )
     }

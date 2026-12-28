@@ -291,7 +291,8 @@ enum SharedStoreDocument: Codable, Equatable {
         ],
         ["healthMetrics", "*"]: [
             [("bloodPressureSystolic", "systolicFromHealthKit"), ("bloodPressureDiastolic", "diastolicFromHealthKit")],
-            [("sleepHours", nil), ("sleepDeepHours", nil), ("sleepRemHours", nil), ("sleepCoreHours", nil)]
+            [("sleepHours", nil), ("sleepDeepHours", nil), ("sleepRemHours", nil), ("sleepCoreHours", nil),
+             ("sleepStagesRecorded", nil)]
         ]
     ]
 
@@ -307,6 +308,9 @@ enum SharedStoreDocument: Codable, Equatable {
         }
         func matchesRecord(_ field: ImportedField, _ side: [String: Self]) -> Bool {
             let value = stored(field, side)
+            if field.value == "sleepStagesRecorded" {
+                return value == nil || value == .boolean(true) || value == .boolean(false)
+            }
             guard let key = field.record else { return value == nil || value?.number != nil }
             guard let value, value.number != nil, let record = side[key] else { return false }
             return record == .boolean(true) || record == value
@@ -433,6 +437,10 @@ enum SharedStoreDocument: Codable, Equatable {
         for row in rows {
             guard let fields = row.fields, let date = fields["date"]?.string else { return nil }
             if var existing = index[date]?.fields {
+                if case .boolean = fields["sleepStagesRecorded"] {
+                    // Match mergeFields: a fresh sleep import replaces all stages.
+                    for key in ["sleepDeepHours", "sleepRemHours", "sleepCoreHours"] { existing[key] = nil }
+                }
                 for (field, value) in fields {
                     if field == "id", let existingID = existing["id"], existingID != .null {
                         continue

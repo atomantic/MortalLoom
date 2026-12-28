@@ -64,6 +64,8 @@ final class OverviewViewModel {
     /// recommendation engine once it lands.
     private(set) var cachedGenomePriorities: [PriorityFinding] = []
     private(set) var cachedSleepImpact: Double = 0
+    /// Keep the saved profile intact while using the same recent sleep as Lifestyle.
+    private var effectiveLifestyle: LifestyleData = .default
     private(set) var cachedStagnationSignals: [StagnationSignal] = []
     private(set) var cachedReflectionStreak: Int = 0
     private(set) var cachedApexAlignment: Double?
@@ -221,19 +223,9 @@ final class OverviewViewModel {
         // and notifications are refreshed either way.
         let birthDate = data.profile.birthDate
         countdownMode = data.profile.countdownMode
-        let sleepStages = SleepEngine.stageBreakdown(metrics: data.healthMetrics)
-        deathClock = birthDate.flatMap {
-            DeathClockEngine.calculate(
-                birthDateStr: $0,
-                sex: data.profile.biologicalSex,
-                lifestyle: data.profile.lifestyle,
-                genome: data.genomeScanRecord,
-                sleepStages: sleepStages,
-                locationProfile: data.profile.locationProfile,
-                socioeconomic: data.profile.socioeconomic,
-                healthMetrics: data.healthMetrics
-            )
-        }
+        let estimate = DeathClockEngine.estimate(from: data)
+        effectiveLifestyle = estimate.lifestyle
+        deathClock = estimate.clock
         cachedAlcoholRisk = DeathClockEngine.alcoholRisk(drinks: data.alcoholDrinks, sex: data.profile.biologicalSex)
         if let record = data.genomeScanRecord {
             if let summary = cachedScanSummary, lastScannedAt == record.scannedAt {
@@ -242,7 +234,7 @@ final class OverviewViewModel {
                     clinvarHits: cachedClinVarHits,
                     biologicalSex: data.profile.biologicalSex,
                     actionStates: data.genomeActionStates,
-                    lifestyle: data.profile.lifestyle
+                    lifestyle: effectiveLifestyle
                 )
             } else if lastScannedAt != record.scannedAt {
                 if inFlightGenomeScanKey?.scannedAt != record.scannedAt {
@@ -290,8 +282,8 @@ final class OverviewViewModel {
         }
         if let birthDate, let dc = deathClock {
             cachedSleepImpact = SleepEngine.enhancedLongevityImpact(
-                averageHours: data.profile.lifestyle.sleepHoursPerNight,
-                stageBreakdown: sleepStages
+                averageHours: effectiveLifestyle.sleepHoursPerNight,
+                stageBreakdown: estimate.stages
             )
             levDeathClock = DeathClockEngine.calculateLEVResult(standardResult: dc, birthDateStr: birthDate, levTargetAge: data.profile.levTargetAge)
             lev = DeathClockEngine.calculateLEV(
@@ -317,7 +309,7 @@ final class OverviewViewModel {
         let levDeathYear = birthYear + Int(data.profile.levTargetAge)
 
         cachedHealthScore = DeathClockEngine.healthScore(
-            lifestyle: data.profile.lifestyle,
+            lifestyle: effectiveLifestyle,
             ageYears: dc.ageYears,
             latestEpigeneticTest: sortedEpigeneticTests.first,
             alcoholRisk: cachedAlcoholRisk,
@@ -514,7 +506,7 @@ final class OverviewViewModel {
             clinvarHits: cachedClinVarHits,
             biologicalSex: data.profile.biologicalSex,
             actionStates: data.genomeActionStates,
-            lifestyle: data.profile.lifestyle
+            lifestyle: effectiveLifestyle
         )
         replayLifestyleRecs()
     }
@@ -524,7 +516,7 @@ final class OverviewViewModel {
     /// lifestyle ones (and resort by years gained).
     private func replayLifestyleRecs() {
         cachedRecommendations = RecommendationEngine.generate(
-            lifestyle: data.profile.lifestyle,
+            lifestyle: effectiveLifestyle,
             alcoholRisk: cachedAlcoholRisk,
             hasGenomeData: data.genomeScanRecord != nil,
             hasEpigeneticData: !data.epigeneticTests.isEmpty,

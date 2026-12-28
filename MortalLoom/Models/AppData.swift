@@ -138,6 +138,7 @@ struct AppData: Codable, Sendable {
             healthMetrics[index].sleepDeepHours = nil
             healthMetrics[index].sleepRemHours = nil
             healthMetrics[index].sleepCoreHours = nil
+            healthMetrics[index].sleepStagesRecorded = nil
             if healthMetrics[index] != previous { changed = true }
         }
         return changed
