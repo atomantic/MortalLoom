@@ -2,6 +2,109 @@ import Foundation
 
 enum SleepEngine {
 
+    // MARK: - Night Assembly
+
+    /// Asleep stages, most specific first: where one source's samples overlap,
+    /// the time counts once, as the earliest of these cases.
+    enum Stage: Int, Sendable, Comparable {
+        case deep, rem, core, unspecified
+
+        static func < (a: Stage, b: Stage) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    struct Sample: Sendable {
+        let start: Date
+        let end: Date
+        let stage: Stage
+        let source: String
+    }
+
+    /// One night's sleep, dated by the morning it ends.
+    struct Night: Sendable, Equatable {
+        let date: Date
+        let totalHours: Double
+        let deepHours: Double
+        let remHours: Double
+        /// Includes sleep recorded without a stage.
+        let coreHours: Double
+    }
+
+    struct Nights: Sendable, Equatable {
+        var nights: [Night] = []
+        /// Days that samples end on but that have no night of their own: all
+        /// their sleep belongs to the next date. Grouping by end day used to
+        /// store it on these.
+        var vacatedDates: [Date] = []
+    }
+
+    /// Sleep ending at or after this hour belongs to the next date.
+    static let nightCutoffHour = 18
+
+    /// Group samples into nights, keeping only the days inside `range`. Each
+    /// night takes a single source, so two devices recording it don't add up:
+    /// the longest one with deep or REM sleep, else the longest.
+    static func nights(from samples: [Sample], within range: ClosedRange<Date>, calendar: Calendar) -> Nights {
+        let firstDay = calendar.startOfDay(for: range.lowerBound)
+        func isInRange(_ day: Date) -> Bool { day >= firstDay && day <= range.upperBound }
+
+        var byNight: [Date: [Sample]] = [:]
+        var endDays: Set<Date> = []
+        for sample in samples where sample.end > sample.start {
+            let endDay = calendar.startOfDay(for: sample.end)
+            var night = endDay
+            if calendar.component(.hour, from: sample.end) >= nightCutoffHour,
+               let nextDay = calendar.date(byAdding: .day, value: 1, to: endDay) {
+                night = calendar.startOfDay(for: nextDay)
+            }
+            endDays.insert(endDay)
+            byNight[night, default: []].append(sample)
+        }
+
+        let nights = byNight.filter { isInRange($0.key) }.compactMap { date, samples -> Night? in
+            let sources = Dictionary(grouping: samples, by: \.source)
+                .map { source, samples in (source: source, seconds: mergedSeconds(samples)) }
+            let best = sources.max { a, b in
+                let aStaged = a.seconds[.deep] != nil || a.seconds[.rem] != nil
+                let bStaged = b.seconds[.deep] != nil || b.seconds[.rem] != nil
+                if aStaged != bStaged { return bStaged }
+                let aTotal = a.seconds.values.reduce(0, +)
+                let bTotal = b.seconds.values.reduce(0, +)
+                // The source name only settles ties, so reimports agree.
+                return aTotal == bTotal ? a.source > b.source : aTotal < bTotal
+            }
+            guard let seconds = best?.seconds else { return nil }
+            let deep = seconds[.deep, default: 0] / 3600
+            let rem = seconds[.rem, default: 0] / 3600
+            let core = (seconds[.core, default: 0] + seconds[.unspecified, default: 0]) / 3600
+            return Night(date: date, totalHours: deep + rem + core,
+                         deepHours: deep, remHours: rem, coreHours: core)
+        }
+        return Nights(
+            nights: nights.sorted { $0.date < $1.date },
+            vacatedDates: endDays.filter { isInRange($0) && byNight[$0] == nil }.sorted()
+        )
+    }
+
+    /// Time asleep per stage with overlapping samples counted once.
+    private static func mergedSeconds(_ samples: [Sample]) -> [Stage: TimeInterval] {
+        let pending = samples.sorted { $0.start < $1.start }
+        let edges = Set(samples.flatMap { [$0.start, $0.end] }).sorted()
+        var next = 0
+        var active: [Sample] = []
+        var seconds: [Stage: TimeInterval] = [:]
+        for (from, to) in zip(edges, edges.dropFirst()) {
+            while next < pending.count, pending[next].start <= from {
+                active.append(pending[next])
+                next += 1
+            }
+            active.removeAll { $0.end <= from }
+            if let stage = active.map(\.stage).min() {
+                seconds[stage, default: 0] += to.timeIntervalSince(from)
+            }
+        }
+        return seconds
+    }
+
     // MARK: - Sleep Duration Rating
 
     enum DurationRating: String, Sendable {
