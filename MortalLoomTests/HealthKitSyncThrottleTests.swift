@@ -1,3 +1,4 @@
+import HealthKit
 import XCTest
 @testable import MortalLoom
 
@@ -285,6 +286,160 @@ extension HealthKitSyncThrottleTests {
 
     private func date(_ year: Int, _ month: Int, _ day: Int, hour: Int, in calendar: Calendar) throws -> Date {
         try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)))
+    }
+}
+
+/// Issue #252: how each Apple Health reading maps to a stored metric.
+extension HealthKitSyncThrottleTests {
+    private typealias Row = (identifier: HKQuantityTypeIdentifier, unit: String,
+                             aggregation: HealthKitService.StatAggregation,
+                             field: KeyPath<HealthMetricEntry, Double?>, scale: Double)
+
+    /// Written out independently of `metricTable`: a unit that is compatible but
+    /// wrong (km for m), a swapped field or a dropped percent scale fails here.
+    private var expectedRows: [Row] {
+        var rows: [Row] = [
+            (.heartRateVariabilitySDNN, "ms", .average, \.hrv, 1),
+            (.heartRate, "count/min", .average, \.heartRate, 1),
+            (.restingHeartRate, "count/min", .average, \.restingHeartRate, 1),
+            (.heartRateRecoveryOneMinute, "count/min", .average, \.cardioRecovery, 1),
+            (.walkingHeartRateAverage, "count/min", .average, \.walkingHRAverage, 1),
+            (.oxygenSaturation, "%", .average, \.oxygenSaturation, 100),
+            (.respiratoryRate, "count/min", .average, \.respiratoryRate, 1),
+            (.vo2Max, "mL/min*kg", .average, \.vo2Max, 1),
+            (.bloodPressureSystolic, "mmHg", .average, \.bloodPressureSystolic, 1),
+            (.bloodPressureDiastolic, "mmHg", .average, \.bloodPressureDiastolic, 1),
+            (.stepCount, "count", .sum, \.steps, 1),
+            (.activeEnergyBurned, "kcal", .sum, \.activeEnergy, 1),
+            (.basalEnergyBurned, "kcal", .sum, \.basalEnergy, 1),
+            (.appleExerciseTime, "min", .sum, \.exerciseMinutes, 1),
+            (.appleStandTime, "min", .sum, \.standMinutes, 1),
+            (.flightsClimbed, "count", .sum, \.flightsClimbed, 1),
+            (.distanceWalkingRunning, "km", .sum, \.walkingDistance, 1),
+            (.distanceCycling, "km", .sum, \.distanceCycling, 1),
+            (.physicalEffort, "kcal/(kg*hr)", .average, \.physicalEffort, 1),
+            (.walkingSpeed, "m/s", .average, \.walkingSpeed, 1),
+            (.walkingStepLength, "m", .average, \.walkingStepLength, 1),
+            (.walkingAsymmetryPercentage, "%", .average, \.walkingAsymmetry, 100),
+            (.walkingDoubleSupportPercentage, "%", .average, \.walkingDoubleSupport, 100),
+            (.stairAscentSpeed, "m/s", .average, \.stairSpeedUp, 1),
+            (.stairDescentSpeed, "m/s", .average, \.stairSpeedDown, 1),
+            (.appleWalkingSteadiness, "%", .average, \.walkingSteadiness, 100),
+            (.leanBodyMass, "lb", .average, \.leanBodyMass, 1),
+            (.bloodGlucose, "mg/dL", .average, \.bloodGlucose, 1),
+            (.bodyTemperature, "degF", .average, \.bodyTemperature, 1),
+            (.appleSleepingWristTemperature, "degC", .average, \.wristTemperature, 1),
+            (.numberOfAlcoholicBeverages, "count", .sum, \.hkAlcoholicBeverages, 1),
+            (.timeInDaylight, "min", .sum, \.daylightMinutes, 1),
+            (.environmentalAudioExposure, "dBASPL", .average, \.environmentalAudioExposure, 1),
+            (.headphoneAudioExposure, "dBASPL", .average, \.headphoneAudioExposure, 1),
+        ]
+        if #available(iOS 18.0, *) {
+            rows.append((.appleSleepingBreathingDisturbances, "count", .average, \.breathingDisturbances, 1))
+        }
+        return rows
+    }
+
+    private var allReadings: [HealthKitSync.Reading] {
+        HealthKitSync.metricTable.map(\.reading)
+            + [HealthKitSync.weightReading, HealthKitSync.bodyFatReading, HealthKitSync.bmiReading]
+    }
+
+    func testEveryReadingSuitsItsHealthKitType() throws {
+        for reading in allReadings {
+            let name = reading.identifier.rawValue
+            let type = try XCTUnwrap(HKQuantityType.quantityType(forIdentifier: reading.identifier), name)
+            XCTAssertTrue(type.is(compatibleWith: reading.unit), "\(name): \(reading.unit)")
+            XCTAssertEqual(reading.aggregation == .sum, type.aggregationStyle == .cumulative, name)
+        }
+    }
+
+    func testNoTwoReadingsShareAnIdentifierOrAField() {
+        let table = HealthKitSync.metricTable
+        XCTAssertEqual(Set(table.map(\.reading.identifier)).count, table.count)
+        // Mindful minutes and sleep are written outside the table.
+        let outside: [KeyPath<HealthMetricEntry, Double?>] = [
+            \.mindfulMinutes, \.sleepHours, \.sleepDeepHours, \.sleepRemHours, \.sleepCoreHours,
+        ]
+        let fields: [KeyPath<HealthMetricEntry, Double?>] = table.map { $0.field } + outside
+        XCTAssertEqual(Set(fields).count, fields.count)
+    }
+
+    func testEachReadingIsStoredInItsFieldAndScale() throws {
+        let rows = expectedRows
+        XCTAssertEqual(Set(HealthKitSync.metricTable.map(\.reading.identifier)), Set(rows.map(\.identifier)))
+        for row in rows {
+            let metric = try XCTUnwrap(HealthKitSync.metricTable.first { $0.reading.identifier == row.identifier })
+            XCTAssertEqual(metric.reading.unit, HKUnit(from: row.unit), row.identifier.rawValue)
+            XCTAssertEqual(metric.reading.aggregation, row.aggregation, row.identifier.rawValue)
+        }
+
+        // Binary fractions, so scaling by 100 compares exactly.
+        let quantities = Dictionary(uniqueKeysWithValues: rows.enumerated().map {
+            ($1.identifier, [(date: t0, value: Double($0 + 1) / 128)])
+        })
+        let night = SleepEngine.Night(date: t0, totalHours: 7, deepHours: 1, remHours: 2, coreHours: 4)
+        let imported = HealthKitSync.buildImport(
+            quantities: quantities, mindful: [(date: t0, value: 12)],
+            sleep: .init(nights: [night], vacatedHours: [t0: 1.5]), now: t0)
+
+        XCTAssertEqual(imported.metrics.count, 1)
+        let entry = try XCTUnwrap(imported.metrics.first)
+        XCTAssertEqual(entry.date, DateFormatting.dateString(t0))
+        for (index, row) in rows.enumerated() {
+            XCTAssertEqual(entry[keyPath: row.field], Double(index + 1) / 128 * row.scale, row.identifier.rawValue)
+        }
+        XCTAssertEqual(entry.mindfulMinutes, 12)
+        XCTAssertEqual(entry.sleepHours, 7)
+        XCTAssertEqual(entry.sleepDeepHours, 1)
+        XCTAssertEqual(entry.sleepRemHours, 2)
+        XCTAssertEqual(entry.sleepCoreHours, 4)
+        XCTAssertEqual(imported.vacatedSleep, [DateFormatting.dateString(t0): 1.5])
+    }
+
+    func testBodyReadingsAreStoredWithTheirUnitsAndScale() {
+        XCTAssertEqual(HealthKitSync.weightReading.identifier, .bodyMass)
+        XCTAssertEqual(HealthKitSync.weightReading.unit, HKUnit(from: "lb"))
+        XCTAssertEqual(HealthKitSync.weightReading.aggregation, .average)
+        XCTAssertEqual(HealthKitSync.bodyFatReading.identifier, .bodyFatPercentage)
+        XCTAssertEqual(HealthKitSync.bodyFatReading.unit, HKUnit(from: "%"))
+        XCTAssertEqual(HealthKitSync.bmiReading.identifier, .bodyMassIndex)
+        XCTAssertEqual(HealthKitSync.bmiReading.unit, HKUnit(from: "count"))
+
+        var data = AppData.empty
+        XCTAssertTrue(HealthKitSync.applyBodyReadings(
+            weight: (150, t0), bodyFat: (0.25, t0), bmi: (23, t0), to: &data))
+        XCTAssertEqual(data.bodyEntries.count, 1)
+        XCTAssertEqual(data.bodyEntries.first?.weightLbs, 150)
+        XCTAssertEqual(data.bodyEntries.first?.bodyFatPct, 25)
+        XCTAssertEqual(data.profile.lifestyle.bmi, 23)
+        XCTAssertFalse(HealthKitSync.applyBodyReadings(
+            weight: (150, t0), bodyFat: (0.25, t0), bmi: (23, t0), to: &data))
+    }
+
+    func testAverageSleepNeedsThreeNightsAndUsesTheLatestThirty() throws {
+        func average(_ hours: [Double]) throws -> Double? {
+            let nights = try hours.enumerated().map { index, total in
+                let date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: index - hours.count, to: t0))
+                return SleepEngine.Night(date: date, totalHours: total, deepHours: 0, remHours: 0, coreHours: total)
+            }
+            return HealthKitSync.buildImport(
+                quantities: [:], mindful: [], sleep: .init(nights: nights), now: t0).avgSleep
+        }
+        XCTAssertNil(try average([8, 8]))
+        XCTAssertEqual(try average([7, 8, 9]), 8)
+        XCTAssertEqual(try average([2, 2, 2] + Array(repeating: 8, count: 30)), 8)
+    }
+
+    func testImportedExerciseFeedsTheWeeklyMinutes() throws {
+        let days = try (0..<3).map { offset in
+            (date: try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -offset, to: t0)), value: 31.0)
+        }
+        let imported = HealthKitSync.buildImport(
+            quantities: [.appleExerciseTime: days], mindful: [], sleep: .init(), now: t0)
+        XCTAssertEqual(imported.weeklyMinutes, 90)
+        XCTAssertEqual(imported.metrics.map(\.date), imported.metrics.map(\.date).sorted())
+        XCTAssertEqual(imported.metrics.count, 3)
     }
 }
 #endif
