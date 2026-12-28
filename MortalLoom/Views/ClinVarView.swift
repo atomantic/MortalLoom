@@ -71,7 +71,10 @@ struct ClinVarView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if !vm.clinvarStatus.synced {
+                if !vm.hasCheckedClinVar {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                } else if !vm.clinvarStatus.synced {
                     clinvarDownloadPrompt
                 } else if vm.isSyncingClinVar {
                     clinvarSyncingView
