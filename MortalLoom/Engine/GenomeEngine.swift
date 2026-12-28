@@ -77,13 +77,13 @@ struct MarkerResult: Sendable {
 // MARK: - ClinVar Types
 
 struct ClinVarEntry: Codable, Sendable {
-    var gene: String
+    let gene: String
     let severity: String       // pathogenic, risk_factor, drug_response, protective
-    var conditions: [String]
+    let conditions: [String]
     let reviewStars: Int
     let significance: String
     let submissions: Int       // ClinVar's NumberSubmitters
-    var alt: String            // the classified letter (A, C, G or T), on GRCh37's plus strand
+    let alt: String            // the classified letter (A, C, G or T), on GRCh37's plus strand
 
     // Compact coding keys for on-disk storage
     enum CodingKeys: String, CodingKey {
@@ -104,12 +104,12 @@ struct ClinVarHit: Sendable {
     let rsid: String
     let genotype: String       // "A/G", or "A" where the file gives a single letter
     let entry: ClinVarEntry
-    /// The user also carries another variant listed before this one at the same rsid,
-    /// so this one needs a finding key of its own.
-    var isAdditionalAllele = false
+    /// Not the first variant the index lists at this rsid, so its finding key names the letter.
+    /// Taken from the index, so the key does not depend on what else the user carries.
+    var isLaterAllele = false
 
     /// How many of the user's letters are the classified one.
-    var copies: Int { genotype.filter { String($0) == entry.alt }.count }
+    var copies: Int { genotype.count { String($0) == entry.alt } }
 
     var copiesLabel: String { "\(copies) \(copies == 1 ? "copy" : "copies") of \(entry.alt)" }
 
@@ -370,15 +370,13 @@ enum GenomeEngine {
             guard let rawGenotype = lookup[rsid], let letters = readBases(rawGenotype) else { continue }
             let genotype = letters.map(String.init).joined(separator: "/")
 
-            var isAdditional = false
-            for entry in entries where genotype.contains(entry.alt) {
+            for (position, entry) in entries.enumerated() where letters.contains(where: { String($0) == entry.alt }) {
                 hits.append(ClinVarHit(
                     rsid: rsid,
                     genotype: genotype,
                     entry: entry,
-                    isAdditionalAllele: isAdditional
+                    isLaterAllele: position > 0
                 ))
-                isAdditional = true
             }
         }
 

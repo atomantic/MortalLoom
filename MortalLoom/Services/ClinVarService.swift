@@ -44,7 +44,7 @@ enum ClinVarService {
         var maxDownloadBytes = 2 << 30       // 2 GiB compressed
         var maxDecompressedBytes = 32 << 30  // 32 GiB of TSV
         var maxLineBytes = 1 << 20           // 1 MiB per TSV line
-        var maxIndexEntries = 1_000_000      // distinct variants held in memory
+        var maxIndexEntries = 1_000_000      // distinct rsids held in memory
     }
 
     // MARK: - File Paths
@@ -209,7 +209,7 @@ enum ClinVarService {
             stream.pointee.src_ptr = source
             stream.pointee.src_size = deflate.count
 
-            var alleles: [Int: Allele] = [:]  // by AlleleID, which both assembly rows share
+            var index: ClinVarIndex = [:]
             var severities: [String: String?] = [:]  // by significance text, which repeats across rows
             var columns: [Column?] = []  // which column to read at each position, from the header
             var fields = [Range<Int>?](repeating: nil, count: Column.allCases.count)
@@ -228,10 +228,10 @@ enum ClinVarService {
                 if lineCount == 1 {
                     columns = parseHeader(String(decoding: line, as: UTF8.self))
                 } else {
-                    line.withUnsafeBufferPointer { processRow($0, columns: columns, fields: &fields, severities: &severities, alleles: &alleles) }
+                    line.withUnsafeBufferPointer { processRow($0, columns: columns, fields: &fields, severities: &severities, index: &index) }
                 }
                 line.removeAll(keepingCapacity: true)
-                guard alleles.count <= limits.maxIndexEntries else { throw ClinVarError.parseError }
+                guard index.count <= limits.maxIndexEntries else { throw ClinVarError.parseError }
 
                 if lineCount % 500_000 == 0 {
                     onProgress("Processed \(lineCount / 1_000_000)M lines...")
@@ -284,7 +284,7 @@ enum ClinVarService {
                 throw ClinVarError.parseError
             }
 
-            return buildIndex(alleles)
+            return index
         }
     }
 
@@ -327,11 +327,10 @@ enum ClinVarService {
 
     /// The columns the index reads.
     private enum Column: Int, CaseIterable {
-        case alleleID, rsid, type, significance, assembly, origin, gene, phenotypes, reviewStatus, submitters, alternate
+        case rsid, type, significance, assembly, origin, gene, phenotypes, reviewStatus, submitters, alternate
 
         var header: String {
             switch self {
-            case .alleleID: "AlleleID"
             case .rsid: "RS# (dbSNP)"
             case .type: "Type"
             case .significance: "ClinicalSignificance"
@@ -413,12 +412,6 @@ enum ClinVarService {
         return "risk_factor"
     }
 
-    /// One ClinVar allele while the file is being read.
-    private struct Allele {
-        let rsid: String
-        var entry: ClinVarEntry
-    }
-
     private static let bases = Array("ACGT".utf8)
 
     private static func processRow(
@@ -426,7 +419,7 @@ enum ClinVarService {
         columns: [Column?],
         fields: inout [Range<Int>?],
         severities: inout [String: String?],
-        alleles: inout [Int: Allele]
+        index: inout ClinVarIndex
     ) {
         locateFields(in: line, columns: columns, fields: &fields)
         func field(_ column: Column) -> Field? {
@@ -446,10 +439,9 @@ enum ClinVarService {
               type.lazy.map({ UInt8(ascii: "A")...UInt8(ascii: "Z") ~= $0 ? $0 | 0x20 : $0 })
                   .elementsEqual("single nucleotide variant".utf8) else { return }
 
-        // Assembly filter
-        let assembly = field(.assembly)
-        if let asm = assembly,
-           !asm.isEmpty && !asm.elementsEqual("GRCh37".utf8) && !asm.elementsEqual("GRCh38".utf8) { return }
+        // Only the GRCh37 row: consumer DNA files use that build, and a few positions have
+        // another letter in GRCh38. Each variant is then counted once, not once per assembly.
+        guard let assembly = field(.assembly), assembly.elementsEqual("GRCh37".utf8) else { return }
 
         // Origin filter
         if let origin = field(.origin),
@@ -471,16 +463,6 @@ enum ClinVarService {
         }
         guard let severity = classified else { return }
 
-        guard let alleleID = Int(string(field(.alleleID))) else { return }
-        // The other assembly's row of an allele already read adds only its letter, and only
-        // GRCh37's counts: consumer DNA files use that build, and a few positions differ
-        if alleles[alleleID] != nil {
-            if assembly?.elementsEqual("GRCh37".utf8) == true {
-                alleles[alleleID]?.entry.alt = string(altField)
-            }
-            return
-        }
-
         let rawRsid = string(rsidField)
         let rsid = rawRsid.hasPrefix("rs") ? rawRsid : "rs\(rawRsid)"
         let reviewStatus = string(field(.reviewStatus))
@@ -495,7 +477,7 @@ enum ClinVarService {
                 .filter { !$0.isEmpty && $0 != "not specified" && $0 != "not provided" }
         ).sorted()  // the first condition is part of a finding's saved key, so keep the order stable
 
-        alleles[alleleID] = Allele(rsid: rsid, entry: ClinVarEntry(
+        add(ClinVarEntry(
             gene: string(field(.gene)),
             severity: severity,
             conditions: Array(conditions.prefix(5)),
@@ -503,31 +485,18 @@ enum ClinVarService {
             significance: rawSig,
             submissions: Int(string(field(.submitters))) ?? 1,
             alt: string(altField)
-        ))
+        ), to: &index[rsid, default: []])
     }
 
-    /// One entry per rsid and letter. Where ClinVar lists the same change twice, the
-    /// pathogenic record wins, then the better reviewed one.
-    private static func buildIndex(_ alleles: [Int: Allele]) -> ClinVarIndex {
-        var index: ClinVarIndex = [:]
+    /// One entry per letter at an rsid. Where ClinVar has two records of the same change,
+    /// the pathogenic one is kept whole, then the better reviewed one, so conditions are
+    /// never shown under another record's classification.
+    private static func add(_ entry: ClinVarEntry, to entries: inout [ClinVarEntry]) {
         func rank(_ entry: ClinVarEntry) -> (Int, Int) {
             (entry.severity == "pathogenic" ? 1 : 0, entry.reviewStars)
         }
-
-        for alleleID in alleles.keys.sorted() {
-            guard let allele = alleles[alleleID] else { continue }
-            let entry = allele.entry
-            guard let i = index[allele.rsid]?.firstIndex(where: { $0.alt == entry.alt }),
-                  let existing = index[allele.rsid]?[i] else {
-                index[allele.rsid, default: []].append(entry)
-                continue
-            }
-            var best = rank(entry) > rank(existing) ? entry : existing
-            if best.gene.isEmpty { best.gene = existing.gene.isEmpty ? entry.gene : existing.gene }
-            best.conditions = Array(Set(existing.conditions + entry.conditions).sorted().prefix(8))
-            index[allele.rsid]?[i] = best
-        }
-        return index
+        guard let i = entries.firstIndex(where: { $0.alt == entry.alt }) else { return entries.append(entry) }
+        if rank(entry) > rank(entries[i]) { entries[i] = entry }
     }
 
     // MARK: - Delete
