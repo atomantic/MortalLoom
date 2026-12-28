@@ -50,6 +50,68 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertTrue(data.alcoholDrinks.isEmpty)
     }
 
+    func testConcurrentAlcoholQuickAddsEachCount() async {
+        let preset = AlcoholPreset(name: "IPA", oz: 12, abv: 6)
+        async let first = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
+        async let second = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
+        let saved = await [first, second]
+        XCTAssertEqual(saved, [true, true])
+        var data = await DataStore.shared.getData()
+        XCTAssertEqual(data.alcoholDrinks.map(\.count), [2])
+
+        // From an existing count of 1, two more taps both land.
+        for index in data.alcoholDrinks.indices { data.alcoholDrinks[index].count = 1 }
+        await DataStore.shared.setInMemory(data)
+        async let third = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
+        async let fourth = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
+        _ = await (third, fourth)
+        data = await DataStore.shared.getData()
+        XCTAssertEqual(data.alcoholDrinks.map(\.count), [3])
+
+        await DataStore.shared.logAlcoholPreset(AlcoholPreset(name: "Stout", oz: 12, abv: 6), date: "2026-01-01")
+        await DataStore.shared.logAlcoholPreset(preset, date: "2026-01-02")
+        data = await DataStore.shared.getData()
+        XCTAssertEqual(data.alcoholDrinks.map(\.count), [3, 1, 1])
+    }
+
+    func testConcurrentNicotineQuickAddsEachCount() async {
+        let preset = NicotinePreset(name: "Zyn 6mg", mgPerUnit: 6)
+        async let first = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
+        async let second = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
+        let saved = await [first, second]
+        XCTAssertEqual(saved, [true, true])
+        var data = await DataStore.shared.getData()
+        XCTAssertEqual(data.nicotineEntries.map(\.count), [2])
+
+        // From an existing count of 1, two more taps both land.
+        for index in data.nicotineEntries.indices { data.nicotineEntries[index].count = 1 }
+        await DataStore.shared.setInMemory(data)
+        async let third = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
+        async let fourth = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
+        _ = await (third, fourth)
+        data = await DataStore.shared.getData()
+        XCTAssertEqual(data.nicotineEntries.map(\.count), [3])
+
+        await DataStore.shared.logNicotinePreset(NicotinePreset(name: "Zyn 3mg", mgPerUnit: 3), date: "2026-01-01")
+        await DataStore.shared.logNicotinePreset(preset, date: "2026-01-02")
+        data = await DataStore.shared.getData()
+        XCTAssertEqual(data.nicotineEntries.map(\.count), [3, 1, 1])
+    }
+
+    func testRefusedQuickAddReportsFailure() async {
+        var invalid = AppData.empty
+        invalid.profile.levTargetAge = 0 // `save` refuses this store
+        await DataStore.shared.setInMemory(invalid)
+
+        let drinkSaved = await DataStore.shared.logAlcoholPreset(AlcoholPreset.defaults[0], date: "2026-01-01")
+        let entrySaved = await DataStore.shared.logNicotinePreset(NicotinePreset.defaults[0], date: "2026-01-01")
+        XCTAssertFalse(drinkSaved)
+        XCTAssertFalse(entrySaved)
+        let data = await DataStore.shared.getData()
+        XCTAssertTrue(data.alcoholDrinks.isEmpty)
+        XCTAssertTrue(data.nicotineEntries.isEmpty)
+    }
+
     func testUpdateUnknownAlcoholDrinkIsNoOp() async {
         await DataStore.shared.addAlcoholDrink(AlcoholDrink(name: "IPA", oz: 12, abv: 6, date: "2026-01-01"))
         // An edit targeting an id that isn't present must not append a phantom row.
