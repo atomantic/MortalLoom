@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// Genome file import state. An import outlives the view model that started it
+/// (the model is dropped when the Genome page is left), so the next model needs
+/// to see it: to block a second import, wait before deleting and show errors.
+@MainActor
+@Observable
+final class GenomeImportState {
+    static let shared = GenomeImportState()
+    fileprivate var task: Task<Void, Never>?
+    fileprivate var error: String?
+    /// Bumped for each saved import, so other models drop the older genome.
+    fileprivate var savedCount = 0
+}
+
 /// Owns the Genome screen's data loading, scan orchestration, ClinVar sync,
 /// genome-action state, and the filter/priority derivation the three tabs
 /// render. Extracted from `GenomeView` (issue #24) so each tab —
@@ -29,10 +42,15 @@ final class GenomeViewModel {
     private(set) var allGenomeVariants: [GenomeVariant] = []
     private(set) var totalVariantCount: Int = 0
     private(set) var genomeBuild: String?
-    var importError: String?
+    private let imports = GenomeImportState.shared
+    var importError: String? {
+        get { imports.error }
+        set { imports.error = newValue }
+    }
+    var isImporting: Bool { imports.task != nil }
+    private var seenImportCount = GenomeImportState.shared.savedCount
     /// Something remains to delete, even if no variants could be loaded.
     private(set) var hasStoredGenomeData = false
-    private var importTask: Task<Void, Never>?
     /// Bumped whenever the genome state is replaced, so an older `load()` that
     /// is still parsing discards its result.
     private var genomeGeneration = 0
@@ -154,8 +172,9 @@ final class GenomeViewModel {
         allGoals = data.goals
         allHabits = data.habits
         lifestyle = data.profile.lifestyle
-        if removalMarker != data.genomeDataRemovedAt {
+        if removalMarker != data.genomeDataRemovedAt || seenImportCount != imports.savedCount {
             removalMarker = data.genomeDataRemovedAt
+            seenImportCount = imports.savedCount
             clearGenomeState()
         }
         recomputePriorities()
@@ -201,7 +220,7 @@ final class GenomeViewModel {
 
     func deleteGenomeData() async {
         // Let a pending import finish writing so it cannot land afterwards.
-        await importTask?.value
+        await imports.task?.value
         let result = await DataStore.shared.clearGenomeData()
         guard result != .refused else {
             importError = "Genome data was not removed. MortalLoom couldn’t safely save its data."
@@ -585,68 +604,94 @@ final class GenomeViewModel {
     func handleFileImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            guard let url = urls.first else { return }
-            guard url.startAccessingSecurityScopedResource() else {
-                importError = "Could not access the selected file. Check file permissions."
-                return
-            }
-            defer { url.stopAccessingSecurityScopedResource() }
-
-            let data: Data
-            do {
-                data = try Data(contentsOf: url)
-            } catch {
-                importError = "Could not read file: \(error.localizedDescription)"
-                return
-            }
-
-            if GenomeParser.isZipFile(data) {
-                importError = "This appears to be a .zip file. Please extract it first, then import the .txt file inside."
-                return
-            }
-
-            guard let content = String(data: data, encoding: .utf8)
-                    ?? String(data: data, encoding: .ascii) else {
-                importError = "Could not decode file contents. Expected a UTF-8 text file."
-                return
-            }
-
-            // Strip BOM if present
-            let cleaned = content.hasPrefix("\u{FEFF}") ? String(content.dropFirst()) : content
-
-            let parseResult = GenomeParser.parse(cleaned)
-
-            if parseResult.variants.isEmpty {
-                importError = "No valid variants found. Expected tab-separated 23andMe or AncestryDNA format with rsID, chromosome, position, and genotype columns."
-            } else {
-                importError = nil
-                let marker = removalMarker
-                importTask = Task {
-                    switch await DataStore.shared.saveGenomeFile(cleaned, removalMarker: marker) {
-                    case .saved: break
-                    case .failed:
-                        importError = "MortalLoom couldn’t save the genome file. Free up storage and try again."
-                        return
-                    case .superseded:
-                        importError = "Genome data was removed while this file was importing. Import it again to keep it."
-                        await load()
-                        return
-                    }
-                    // A reset since the write has already deleted this import.
-                    guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
-                    genomeGeneration += 1
-                    hasStoredGenomeData = true
-                    totalVariantCount = parseResult.variants.count
-                    genomeBuild = parseResult.build
-                    allGenomeVariants = parseResult.variants
-                    genomeVariants = Array(parseResult.variants.prefix(1000))
-                    runMarkerScan()
-                }
+            guard !isImporting, let url = urls.first else { return }
+            importError = nil
+            let marker = removalMarker
+            // Assigned before the read starts, so a deletion waits for all of it.
+            imports.task = Task {
+                await importGenome(from: url, removalMarker: marker)
+                imports.task = nil
             }
 
         case .failure(let error):
             importError = "Failed to select file: \(error.localizedDescription)"
         }
+    }
+
+    private func importGenome(from url: URL, removalMarker marker: Int?) async {
+        let read = await Task.detached(priority: .userInitiated) { () -> GenomeFileRead in
+            guard url.startAccessingSecurityScopedResource() else {
+                return .failed("Could not access the selected file. Check file permissions.")
+            }
+            defer { url.stopAccessingSecurityScopedResource() }
+            do {
+                return Self.parseGenomeFile(try Data(contentsOf: url))
+            } catch {
+                return .failed("Could not read file: \(error.localizedDescription)")
+            }
+        }.value
+
+        let content: String
+        let parseResult: GenomeParseResult
+        switch read {
+        case .failed(let message):
+            importError = message
+            return
+        case .parsed(let text, let result):
+            content = text
+            parseResult = result
+        }
+
+        switch await DataStore.shared.saveGenomeFile(content, removalMarker: marker) {
+        case .saved: break
+        case .failed:
+            importError = "MortalLoom couldn’t save the genome file. Free up storage and try again."
+            return
+        case .superseded:
+            importError = "Genome data was removed while this file was importing. Import it again to keep it."
+            await load()
+            return
+        }
+        // A reset since the write has already deleted this import.
+        guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
+        imports.savedCount += 1
+        seenImportCount = imports.savedCount
+        genomeGeneration += 1
+        hasStoredGenomeData = true
+        totalVariantCount = parseResult.variants.count
+        genomeBuild = parseResult.build
+        allGenomeVariants = parseResult.variants
+        genomeVariants = Array(parseResult.variants.prefix(1000))
+        runMarkerScan()
+        // Tell a Genome page opened since this import started.
+        NotificationCenter.default.post(name: .dataDidSync, object: nil)
+    }
+
+    enum GenomeFileRead: Sendable {
+        case parsed(content: String, result: GenomeParseResult)
+        case failed(String)
+    }
+
+    /// Zip check, decode and parse. Call off the main actor: a consumer DNA
+    /// export takes seconds.
+    nonisolated static func parseGenomeFile(_ data: Data) -> GenomeFileRead {
+        if GenomeParser.isZipFile(data) {
+            return .failed("This appears to be a .zip file. Please extract it first, then import the .txt file inside.")
+        }
+
+        guard let content = String(data: data, encoding: .utf8)
+                ?? String(data: data, encoding: .ascii) else {
+            return .failed("Could not decode file contents. Expected a UTF-8 text file.")
+        }
+
+        // Strip BOM if present
+        let cleaned = content.hasPrefix("\u{FEFF}") ? String(content.dropFirst()) : content
+
+        let parseResult = GenomeParser.parse(cleaned)
+        if parseResult.variants.isEmpty {
+            return .failed("No valid variants found. Expected tab-separated 23andMe or AncestryDNA format with rsID, chromosome, position, and genotype columns.")
+        }
+        return .parsed(content: cleaned, result: parseResult)
     }
 
     // MARK: - Marker Scan Logic
