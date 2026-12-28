@@ -197,7 +197,7 @@ final class ClinVarServiceTests: XCTestCase {
         let summary = result.mapValues { entries in
             entries.map { entry in
                 [entry.severity, entry.conditions.joined(separator: "+"),
-                 String(entry.reviewStars), String(entry.submissions)]
+                 String(entry.reviewStars), String(entry.submissions ?? -1)]
             }
         }
 
@@ -340,11 +340,14 @@ final class ClinVarServiceTests: XCTestCase {
 
     func testAFileWithoutTheLetterColumnIsRejected() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
         let oldHeader = "#AlleleID\tType\tClinicalSignificance\tRS# (dbSNP)"
         try gzip(oldHeader + "\n1\tsingle nucleotide variant\tPathogenic\t1").write(to: file)
         let response = try XCTUnwrap(HTTPURLResponse(url: file, statusCode: 200, httpVersion: nil, headerFields: nil))
 
-        XCTAssertThrowsError(try ClinVarService.indexDownload(at: file, response: response) { _ in })
+        XCTAssertThrowsError(try ClinVarService.indexDownload(at: file, response: response) { _ in }) {
+            guard case ClinVarError.parseError = $0 else { return XCTFail("\($0)") }
+        }
     }
 
     // MARK: - Malformed payloads

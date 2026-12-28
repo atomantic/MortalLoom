@@ -1737,8 +1737,8 @@ extension GenomeEngine {
             category: .cancerBreast,
             description: "Ashkenazi Jewish founder mutation in BRCA1 (5382insC). FDA-approved 23andMe test. Carriers have substantially elevated lifetime breast and ovarian cancer risk. High-penetrance pathogenic variant.",
             implications: [
-                .beneficial: "D/D \u{2014} no insertion detected. Standard population-level risk.",
-                .majorConcern: "D/I \u{2014} insertion carrier. Very high lifetime risk for breast and ovarian cancer. Genetic counseling strongly recommended."
+                .beneficial: "D/D \u{2014} the tested insertion was not detected. This does not rule out other BRCA variants.",
+                .majorConcern: "D/I or I/I \u{2014} insertion detected (one or two copies). Very high lifetime risk for breast and ovarian cancer. Genetic counseling strongly recommended."
             ],
             rules: [
                 MarkerRule(genotypes: ["D/D"], status: .beneficial),

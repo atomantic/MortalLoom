@@ -428,8 +428,8 @@ struct ClinVarView: View {
                     Text(hit.copiesLabel)
                         .font(.caption2)
                         .foregroundColor(.textSecondary)
-                    if hit.entry.submissions > 1 {
-                        Text("\(hit.entry.submissions) submitters")
+                    if let submissions = hit.entry.submissions, submissions > 1 {
+                        Text("\(submissions) submitters")
                             .font(.caption2)
                             .foregroundColor(.textMuted)
                     }

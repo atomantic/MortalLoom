@@ -483,20 +483,34 @@ enum ClinVarService {
             conditions: Array(conditions.prefix(5)),
             reviewStars: reviewStars[reviewStatus] ?? 0,
             significance: rawSig,
-            submissions: Int(string(field(.submitters))) ?? 1,
+            submissions: Int(string(field(.submitters))),
             alt: string(altField)
         ), to: &index[rsid, default: []])
     }
 
     /// One entry per letter at an rsid. Where ClinVar has two records of the same change,
     /// the pathogenic one is kept whole, then the better reviewed one, so conditions are
-    /// never shown under another record's classification.
+    /// never shown under another record's classification. Equal records pool conditions.
     private static func add(_ entry: ClinVarEntry, to entries: inout [ClinVarEntry]) {
         func rank(_ entry: ClinVarEntry) -> (Int, Int) {
             (entry.severity == "pathogenic" ? 1 : 0, entry.reviewStars)
         }
         guard let i = entries.firstIndex(where: { $0.alt == entry.alt }) else { return entries.append(entry) }
-        if rank(entry) > rank(entries[i]) { entries[i] = entry }
+        let kept = entries[i]
+        if rank(entry) > rank(kept) {
+            entries[i] = entry
+        } else if rank(entry) == rank(kept) && entry.significance == kept.significance {
+            // Same classification and rating: neither condition list outranks the other.
+            entries[i] = ClinVarEntry(
+                gene: kept.gene,
+                severity: kept.severity,
+                conditions: Array(Set(kept.conditions + entry.conditions).sorted().prefix(5)),
+                reviewStars: kept.reviewStars,
+                significance: kept.significance,
+                submissions: [kept.submissions, entry.submissions].compactMap { $0 }.max(),
+                alt: kept.alt
+            )
+        }
     }
 
     // MARK: - Delete

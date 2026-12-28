@@ -82,7 +82,7 @@ struct ClinVarEntry: Codable, Sendable {
     let conditions: [String]
     let reviewStars: Int
     let significance: String
-    let submissions: Int       // ClinVar's NumberSubmitters
+    let submissions: Int?      // ClinVar's NumberSubmitters, nil when the source has none
     let alt: String            // the classified letter (A, C, G or T), on GRCh37's plus strand
 
     // Compact coding keys for on-disk storage
