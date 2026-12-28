@@ -60,7 +60,7 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertEqual(data.alcoholDrinks.map(\.count), [2])
 
         // From an existing count of 1, two more taps both land.
-        data.alcoholDrinks[0].count = 1
+        for index in data.alcoholDrinks.indices { data.alcoholDrinks[index].count = 1 }
         await DataStore.shared.setInMemory(data)
         async let third = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
         async let fourth = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
@@ -84,7 +84,7 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertEqual(data.nicotineEntries.map(\.count), [2])
 
         // From an existing count of 1, two more taps both land.
-        data.nicotineEntries[0].count = 1
+        for index in data.nicotineEntries.indices { data.nicotineEntries[index].count = 1 }
         await DataStore.shared.setInMemory(data)
         async let third = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
         async let fourth = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
