@@ -230,36 +230,33 @@ enum GoalEngine {
 
         let sorted = goal.checkIns.sorted { $0.date < $1.date }
         guard let firstDate = DateFormatting.dateFromString(sorted.first?.date ?? ""),
-              let lastDate = DateFormatting.dateFromString(sorted.last?.date ?? "") else {
+              let lastDate = DateFormatting.dateFromString(sorted.last?.date ?? ""),
+              let createdDate = DateFormatting.dateFromString(goal.createdDate) else {
             return noProjection(goal: goal, now: now)
-        }
-
-        let daysBetween = max(1, Calendar.current.dateComponents([.day], from: firstDate, to: lastDate).day ?? 1)
-
-        // A flat or lower latest value (honest "no change", corrected estimate)
-        // says nothing about pace, so fall back to progress since creation.
-        let gained = (sorted.last?.progressPct ?? 0) - (sorted.first?.progressPct ?? 0)
-
-        let effectiveDays: Int
-        let effectiveProgress: Double
-        if sorted.count == 1 || gained <= 0 {
-            guard let created = DateFormatting.dateFromString(goal.createdDate) else {
-                return noProjection(goal: goal, now: now)
-            }
-            effectiveDays = max(1, Calendar.current.dateComponents([.day], from: created, to: lastDate).day ?? 1)
-            effectiveProgress = progress
-        } else {
-            effectiveDays = daysBetween
-            effectiveProgress = gained
         }
 
         // Missed check-ins extend the effective timeline. Callers that know
         // the hierarchy pass in an override so parent goals inherit credit
         // from recent sub-goal check-ins.
         let daysSinceLastCheckIn = daysSinceLastCheckInOverride ?? goal.daysSinceLastCheckIn
-        let totalElapsed = effectiveDays + max(0, daysSinceLastCheckIn - goal.checkInIntervalDays)
+        let overdueDays = max(0, daysSinceLastCheckIn - goal.checkInIntervalDays)
 
-        let ratePerDay = max(0.001, effectiveProgress / Double(totalElapsed))
+        func pace(_ gain: Double, since start: Date) -> Double {
+            let days = Calendar.current.dateComponents([.day], from: start, to: lastDate).day ?? 1
+            return gain / Double(max(1, days) + overdueDays)
+        }
+
+        // Take the faster of the lifetime pace and the check-in window pace.
+        // Neither falls as the latest value rises, so reporting more progress
+        // never projects a later date. A check-in dated before the goal was
+        // created moves the lifetime start back to it.
+        let gained = (sorted.last?.progressPct ?? 0) - (sorted.first?.progressPct ?? 0)
+        let ratePerDay = max(
+            0.001,
+            pace(progress, since: min(createdDate, firstDate)),
+            pace(gained, since: firstDate)
+        )
+
         let daysToComplete = Int(ceil(remaining / ratePerDay))
         let projectedDate = Calendar.current.date(byAdding: .day, value: daysToComplete, to: now)
 
