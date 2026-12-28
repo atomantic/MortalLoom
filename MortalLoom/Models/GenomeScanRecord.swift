@@ -16,6 +16,11 @@ struct GenomeScanRecord: Codable, Sendable {
     /// Bump whenever curated marker rules change, so saved counts are redone.
     static let currentRulesRevision = 2
 
+    /// `scannedAt` of a record whose genome file has since been replaced. It
+    /// is older than any real scan, so the next one is saved even if its
+    /// findings match, also after an app restart.
+    static let awaitingRescan = Date(timeIntervalSince1970: 0)
+
     struct CategoryRisk: Codable, Sendable, Equatable {
         let beneficial: Int
         let typical: Int

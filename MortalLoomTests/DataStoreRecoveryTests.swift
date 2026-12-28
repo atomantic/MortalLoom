@@ -1748,6 +1748,13 @@ final class DataStoreRecoveryTests: XCTestCase {
                                                onlyIfResultsChanged: true)
         let changed = await f.store.getData().genomeScanRecord
         XCTAssertEqual(changed?.scannedAt, Date(timeIntervalSince1970: 40))
+
+        // A new genome file is re-recorded even when its findings match.
+        await f.store.saveGenomeFile("new import", removalMarker: marker)
+        _ = await f.store.saveGenomeScanRecord(record(at: 50, haplotype: "e3/e3"), removalMarker: marker,
+                                               onlyIfResultsChanged: true)
+        let reimported = await f.store.getData().genomeScanRecord
+        XCTAssertEqual(reimported?.scannedAt, Date(timeIntervalSince1970: 50))
     }
 
     func testImportingAnOlderExportKeepsTheDeletion() async throws {
