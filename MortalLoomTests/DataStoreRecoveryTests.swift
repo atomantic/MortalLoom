@@ -1130,6 +1130,47 @@ final class DataStoreRecoveryTests: XCTestCase {
         }
     }
 
+    func testMergeKeepsTheLaterOfTwoScansWithoutAConflict() throws {
+        func data(at time: TimeInterval, revision: Int? = nil) -> AppData {
+            var data = AppData.empty
+            data.genomeScanRecord = GenomeScanRecord(scannedAt: Date(timeIntervalSince1970: time),
+                                                     apoeHaplotype: nil, apoeStatus: nil,
+                                                     categoryRisks: [:], rulesRevision: revision)
+            return data
+        }
+        let base = data(at: 0), earlier = data(at: 10), later = data(at: 20)
+        let recounted = data(at: 20, revision: 1)
+        for (winner, local, cloud) in [(later, earlier, later), (later, later, earlier),
+                                       (recounted, recounted, later), (recounted, later, recounted)] {
+            let bytes = try SharedStoreDocument.merge(base: SharedStoreDocument.encoded(base),
+                                                      local: SharedStoreDocument.encoded(local),
+                                                      cloud: SharedStoreDocument.encoded(cloud))
+            let merged = try JSONDecoder().decode(AppData.self, from: bytes)
+            XCTAssertEqual(merged.genomeScanRecord?.scannedAt, winner.genomeScanRecord?.scannedAt)
+            XCTAssertEqual(merged.genomeScanRecord?.rulesRevision, winner.genomeScanRecord?.rulesRevision)
+        }
+    }
+
+    func testRecountDoesNotReplaceAScanSavedSinceItStarted() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        func record(at time: TimeInterval, revision: Int? = nil) -> GenomeScanRecord {
+            GenomeScanRecord(scannedAt: Date(timeIntervalSince1970: time), apoeHaplotype: nil,
+                             apoeStatus: nil, categoryRisks: [:], rulesRevision: revision)
+        }
+        let marker = await f.store.getData().genomeDataRemovedAt
+        _ = await f.store.saveGenomeScanRecord(record(at: 20), removalMarker: marker)
+        let saved = await f.store.saveGenomeScanRecord(record(at: 30), removalMarker: marker,
+                                                       replacing: record(at: 10))
+        XCTAssertFalse(saved)
+        _ = await f.store.saveGenomeScanRecord(record(at: 20, revision: 1), removalMarker: marker)
+        let recountedTwice = await f.store.saveGenomeScanRecord(record(at: 20), removalMarker: marker,
+                                                                replacing: record(at: 20))
+        XCTAssertFalse(recountedTwice)
+        let current = await f.store.getData().genomeScanRecord
+        XCTAssertEqual(current?.scannedAt, record(at: 20).scannedAt)
+    }
+
     func testImportingAnOlderExportKeepsTheDeletion() async throws {
         let f = try await makeGenomeFixture()
         defer { try? FileManager.default.removeItem(at: f.dir) }

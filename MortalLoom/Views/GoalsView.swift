@@ -21,6 +21,8 @@ struct GoalsView: View {
     @State private var addHabitPillar: Goal?
     /// Habit tapped on a pillar dashboard, opened for editing.
     @State private var editingHabit: Habit?
+    /// Goal chosen from a card menu's Delete, awaiting confirmation.
+    @State private var confirmDelete: Goal?
 
     @State private var hierarchyItems: [GoalEngine.HierarchyItem] = []
     @State private var collapsedIds: Set<UUID> = []
@@ -185,6 +187,20 @@ struct GoalsView: View {
                     saveAndReload { await DataStore.shared.removeHabit(id: habit.id) }
                 }
             )
+        }
+        .alert("Delete goal?", isPresented: Binding(
+            get: { confirmDelete != nil },
+            set: { if !$0 { confirmDelete = nil } }
+        )) {
+            Button("Delete", role: .destructive) {
+                if let g = confirmDelete {
+                    saveAndReload { await DataStore.shared.removeGoal(id: g.id) }
+                }
+                confirmDelete = nil
+            }
+            Button("Cancel", role: .cancel) { confirmDelete = nil }
+        } message: {
+            Text("This removes \u{201C}\(confirmDelete?.title ?? "this goal")\u{201D} and its check-ins, reflections and milestones.")
         }
         .task { await loadData() }
         .onAppear { isVisible = true }
@@ -725,7 +741,7 @@ struct GoalsView: View {
         }
         Divider()
         Button(role: .destructive) {
-            saveAndReload { await DataStore.shared.removeGoal(id: goal.id) }
+            confirmDelete = goal
         } label: {
             Label("Delete", systemImage: "trash")
         }

@@ -841,6 +841,30 @@ final class DateFormattingTests: XCTestCase {
         XCTAssertNil(DateFormatting.dateFromString(""))
     }
 
+    func testDateFormattingFollowsTimeZoneChangeAfterFirstUse() {
+        let originalTZ = getenv("TZ").map { String(cString: $0) }
+        defer {
+            if let originalTZ { setenv("TZ", originalTZ, 1) } else { unsetenv("TZ") }
+            NSTimeZone.resetSystemTimeZone()
+        }
+
+        // Initialize the shared formatters before the time zone changes.
+        _ = DateFormatting.todayString()
+
+        let previous = TimeZone.current.identifier
+        let target = previous == "Pacific/Kiritimati" ? "Pacific/Pago_Pago" : "Pacific/Kiritimati"
+        setenv("TZ", target, 1)
+        NSTimeZone.resetSystemTimeZone()
+
+        let now = Date()
+        let localDay = Calendar.current.startOfDay(for: now)
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
+        let expected = String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+        XCTAssertEqual(DateFormatting.todayString(), expected)
+        XCTAssertEqual(DateFormatting.dateString(localDay), expected)
+        XCTAssertEqual(DateFormatting.dateFromString(DateFormatting.dateString(localDay)), localDay)
+    }
+
     func testFormatDuration() {
         XCTAssertEqual(DateFormatting.formatDuration(3), "3d")
         XCTAssertEqual(DateFormatting.formatDuration(14), "2w")

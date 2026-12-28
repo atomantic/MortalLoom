@@ -34,7 +34,7 @@ final class GenomeActionLibraryTests: XCTestCase {
 
     /// A consumer genotype alone never decides treatment (#273), so these results defer to a doctor.
     func testHomozygousResultsDoNotPrescribeTreatment() throws {
-        for (rsid, genotype) in [("rs1800562", "A/A"), ("rs6025", "T/T"), ("rs1801133", "T/T")] {
+        for (rsid, genotype) in [("rs1800562", "A/A"), ("rs6025", "T/T"), ("rs1801133", "A/A")] {
             let marker = try XCTUnwrap(GenomeEngine.allCuratedMarkers.first { $0.rsid == rsid })
             let rule = try XCTUnwrap(marker.rules.first { $0.genotypes.contains(genotype) })
             XCTAssertEqual(rule.status, .majorConcern, rsid)

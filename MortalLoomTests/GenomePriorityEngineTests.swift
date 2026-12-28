@@ -727,7 +727,8 @@ final class OverviewGenomePriorityTests: XCTestCase {
             scannedAt: scannedAt,
             apoeHaplotype: "\u{03B5}3/\u{03B5}4",
             apoeStatus: .concern,
-            categoryRisks: [:]
+            categoryRisks: [:],
+            rulesRevision: GenomeScanRecord.currentRulesRevision
         )
         return data
     }

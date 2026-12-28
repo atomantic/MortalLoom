@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import MortalLoom
 
 @MainActor
@@ -40,6 +41,40 @@ final class OverviewViewModelTests: XCTestCase {
         XCTAssertEqual(vm.cachedHealthScore, 0, line: line)
         XCTAssertTrue(vm.cachedNormalPoints.isEmpty, line: line)
         XCTAssertTrue(vm.cachedLevPoints.isEmpty, line: line)
+    }
+
+    func testScanRecordFromOlderMarkerRulesIsRecounted() async {
+        let saved = OSAllocatedUnfairLock<[GenomeScanRecord]>(initialState: [])
+        let summary = GenomeEngine.fullScan(
+            variants: [GenomeVariant(rsID: "rs1801133", chromosome: "1", position: "11856378", genotype: "AA")],
+            markers: GenomeEngine.allCuratedMarkers
+        )
+        let vm = OverviewViewModel(
+            loadClinVarSyncedAt: { nil },
+            runGenomeScan: { _, _ in (summary, [], nil) },
+            reconcileStagnationAlerts: { _, _ in },
+            saveScanRecord: { record, _, _ in
+                saved.withLock { $0.append(record) }
+                return true
+            }
+        )
+        var data = makeData(birthDate: birthDate)
+        data.genomeScanRecord = GenomeScanRecord(
+            scannedAt: Date(timeIntervalSince1970: 0),
+            apoeHaplotype: nil,
+            apoeStatus: nil,
+            categoryRisks: [:]
+        )
+
+        vm.apply(data: data)
+        await vm.loadGenomeInputsIfNeeded()
+        await vm.waitForInFlightGenomeLoad()
+        await vm.loadGenomeInputsIfNeeded()
+        await vm.waitForInFlightGenomeLoad()
+
+        XCTAssertEqual(saved.withLock { $0 }.count, 1)
+        XCTAssertEqual(vm.data.genomeScanRecord?.rulesRevision, GenomeScanRecord.currentRulesRevision)
+        XCTAssertEqual(vm.data.genomeScanRecord?.categoryRisks["methylation"]?.majorConcern, 1)
     }
 
     func testGoalDerivedValuesDoNotDependOnBirthDate() {

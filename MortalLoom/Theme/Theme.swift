@@ -60,13 +60,14 @@ enum DateFormatting {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .current
+        f.timeZone = .autoupdatingCurrent
         return f
     }()
 
     private static let displayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateStyle = .medium
+        f.timeZone = .autoupdatingCurrent
         return f
     }()
 

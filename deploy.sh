@@ -127,9 +127,16 @@ echo "📦 Build number: $CURRENT_BUILD → $NEW_BUILD"
 DEPLOY_SUCCESS=false
 rollback_build_bump() {
     if [ "$DEPLOY_SUCCESS" = "false" ]; then
-        echo "↩️  Rolling back build number bump (deploy did not complete)..."
-        cp "$ORIG_PROJECT_YML" project.yml 2>/dev/null || true
-        cp "$ORIG_PBXPROJ" "$PROJECT/project.pbxproj" 2>/dev/null || true
+        # UPLOADED_ONE is defined later in the script, so default it here.
+        if [ "${UPLOADED_ONE:-false}" = "true" ]; then
+            # App Store Connect already has this build number; keep the bump so the next deploy uses a new one.
+            echo "⚠️  Build $NEW_BUILD was already uploaded, so the build number bump is kept."
+            echo "   Commit project.yml and $PROJECT/project.pbxproj before the next deploy."
+        else
+            echo "↩️  Rolling back build number bump (deploy did not complete)..."
+            cp "$ORIG_PROJECT_YML" project.yml 2>/dev/null || true
+            cp "$ORIG_PBXPROJ" "$PROJECT/project.pbxproj" 2>/dev/null || true
+        fi
     fi
     rm -f "$ORIG_PROJECT_YML" "$ORIG_PBXPROJ"
 }
