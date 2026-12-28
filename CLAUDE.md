@@ -22,6 +22,7 @@ xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_macOS \
 
 # Parallel runs: a dedicated simulator per run (the trap deletes it when the run ends, pass or fail)
 # Each parallel run needs its own checkout or worktree: the script's DerivedData path is fixed per checkout.
+# Replace iOS-26-5 with an installed runtime from `xcrun simctl list runtimes` (identifier after "SimRuntime.").
 (
   UDID="$(xcrun simctl create "MortalLoom Test $$" com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-5)" || exit 1
   trap 'xcrun simctl delete "$UDID"' EXIT
