@@ -311,6 +311,43 @@ final class AppDataMergeTests: XCTestCase {
         }
     }
 
+    func testTypingTheImportedValueAgainIsStillAnEdit() throws {
+        let base = withSharedValues(4, imported: true, over: importBase)
+        var retyped = base
+        retyped.profile.lifestyle.sleepHoursFromHealthKit = nil
+        var imported = base
+        XCTAssertTrue(imported.profile.lifestyle.applyHealthImport(sleepHours: 8))
+        assertConflict(base: base, local: retyped, cloud: imported, "typed here")
+        assertConflict(base: base, local: imported, cloud: retyped, "typed on the other device")
+        XCTAssertEqual(try merge(base: base, local: retyped, cloud: base).profile, retyped.profile)
+        XCTAssertEqual(try merge(base: base, local: base, cloud: retyped).profile, retyped.profile)
+    }
+
+    func testDifferentImportsKeepOneWholeReading() throws {
+        let start = importBase
+        func day(_ systolic: Double, _ diastolic: Double, sleep: Double, deep: Double) -> AppData {
+            var data = start
+            data.healthMetrics[0].bloodPressureSystolic = systolic
+            data.healthMetrics[0].bloodPressureDiastolic = diastolic
+            data.healthMetrics[0].recordImportedBloodPressure()
+            data.healthMetrics[0].sleepHours = sleep
+            data.healthMetrics[0].sleepDeepHours = deep
+            return data
+        }
+        let base = day(120, 80, sleep: 6, deep: 1)
+        let local = day(130, 85, sleep: 8, deep: 2)
+        // The cloud changed only one value of each reading.
+        let cloud = day(120, 75, sleep: 7, deep: 1)
+        XCTAssertEqual(try merge(base: base, local: local, cloud: cloud).healthMetrics, cloud.healthMetrics)
+
+        // Keeping the cloud's reading must not drop the half typed here.
+        var typed = local
+        typed.healthMetrics[0].bloodPressureSystolic = 142
+        assertConflict(base: base, local: typed, cloud: cloud, "systolic typed here")
+        typed.healthMetrics[0].bloodPressureSystolic = nil
+        assertConflict(base: base, local: typed, cloud: cloud, "systolic cleared here")
+    }
+
     func testClearingATypedOrImportedBloodPressureIsNotAnImport() {
         let base = withSharedValues(4, imported: true, over: importBase)
         var cleared = base

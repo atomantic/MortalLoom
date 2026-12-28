@@ -271,43 +271,66 @@ enum SharedStoreDocument: Codable, Equatable {
             && path[2] != "id" && path[2] != "date"
     }
 
-    /// Values that both forms and Health imports write, by containing object,
-    /// each with the sibling key that shows an import wrote it: either `true`
-    /// or a copy of the imported value.
-    private static let importRecords: [[String]: [String: String]] = [
+    /// A value that Health imports write. `record` is the sibling key that
+    /// shows an import wrote it: either `true` or a copy of the imported value.
+    /// Nil if nothing else writes the value.
+    private typealias ImportedField = (value: String, record: String?)
+
+    /// Imported values by containing object. Each list is one reading, whose
+    /// values make sense only together. A value that can also be typed must be
+    /// listed here with its record, or a merge would drop typed edits.
+    private static let importedReadings: [[String]: [[ImportedField]]] = [
         ["profile", "lifestyle"]: [
-            "sleepHoursPerNight": "sleepHoursFromHealthKit",
-            "exerciseMinutesPerWeek": "exerciseMinutesFromHealthKit",
-            "bmi": "bmiFromHealthKit"
+            [("sleepHoursPerNight", "sleepHoursFromHealthKit")],
+            [("exerciseMinutesPerWeek", "exerciseMinutesFromHealthKit")],
+            [("bmi", "bmiFromHealthKit")]
         ],
         ["bodyEntries", "*"]: [
-            "weightLbs": "weightFromHealthKit",
-            "bodyFatPct": "bodyFatFromHealthKit"
+            [("weightLbs", "weightFromHealthKit")],
+            [("bodyFatPct", "bodyFatFromHealthKit")]
         ],
         ["healthMetrics", "*"]: [
-            "bloodPressureSystolic": "systolicFromHealthKit",
-            "bloodPressureDiastolic": "diastolicFromHealthKit"
+            [("bloodPressureSystolic", "systolicFromHealthKit"), ("bloodPressureDiastolic", "diastolicFromHealthKit")],
+            [("sleepHours", nil), ("sleepDeepHours", nil), ("sleepRemHours", nil), ("sleepCoreHours", nil)]
         ]
     ]
 
-    /// The side whose value and import record to keep. Two imports that differ
+    /// The side to take each value and its record from. Two imports that differ
     /// aren't a conflict, since both read Apple Health and nobody typed either
-    /// value: keep the cloud's. A typed value on either side needs review.
-    private static func importableSource(
-        _ value: String, record: String, base: [String: Self], local: [String: Self], remote: [String: Self]
-    ) throws -> [String: Self] {
-        func stored(_ fields: [String: Self]) -> Self? { fields[value] == .null ? nil : fields[value] }
-        func isImported(_ fields: [String: Self]) -> Bool {
-            guard let number = stored(fields), number.number != nil, let record = fields[record] else { return false }
-            return record == .boolean(true) || record == number
+    /// value: keep the cloud's whole reading. A value typed or cleared by the
+    /// user on either side needs review.
+    private static func readingSources(
+        _ reading: [ImportedField], base: [String: Self], local: [String: Self], remote: [String: Self]
+    ) throws -> [[String: Self]] {
+        func stored(_ field: ImportedField, _ side: [String: Self]) -> Self? {
+            side[field.value] == .null ? nil : side[field.value]
         }
-        if stored(local) == stored(remote) {
-            return isImported(remote) && !isImported(local) ? local : remote
+        func isImported(_ field: ImportedField, _ side: [String: Self]) -> Bool {
+            let value = stored(field, side)
+            guard let key = field.record else { return value == nil || value?.number != nil }
+            guard let value, value.number != nil, let record = side[key] else { return false }
+            return record == .boolean(true) || record == value
         }
-        if stored(local) == stored(base) { return remote }
-        if stored(remote) == stored(base) { return local }
-        guard isImported(local), isImported(remote) else { throw Conflict() }
-        return remote
+        // Typing the imported value again removes its record, so it is an edit.
+        func isUnchanged(_ field: ImportedField, _ side: [String: Self]) -> Bool {
+            stored(field, side) == stored(field, base) && (isImported(field, side) || !isImported(field, base))
+        }
+        var importsDiffer = false
+        let sources = try reading.map { field in
+            if stored(field, local) == stored(field, remote) {
+                return isImported(field, remote) && !isImported(field, local) ? local : remote
+            }
+            if isUnchanged(field, local) { return remote }
+            if isUnchanged(field, remote) { return local }
+            guard isImported(field, local), isImported(field, remote) else { throw Conflict() }
+            importsDiffer = true
+            return remote
+        }
+        guard importsDiffer else { return sources }
+        guard reading.allSatisfy({
+            isUnchanged($0, local) || isImported($0, local) || stored($0, local) == stored($0, remote)
+        }) else { throw Conflict() }
+        return reading.map { _ in remote }
     }
 
     private static func isTopLevelHealthMetricRow(_ path: [String]) -> Bool {
@@ -502,7 +525,7 @@ enum SharedStoreDocument: Codable, Equatable {
                 if normalizedRemote == normalizedBase || normalizedLocal == normalizedRemote { return local }
                 // Only Health imports write these measurements, so a difference
                 // is never a lost edit. Blood pressure can be typed and doesn't
-                // get here: `importRecords` settles it with its row.
+                // get here: `importedReadings` settles it with its row.
                 if [normalizedLocal, normalizedRemote].allSatisfy({ $0 == nil || $0?.number != nil }) { return remote }
             }
         }
@@ -518,13 +541,16 @@ enum SharedStoreDocument: Codable, Equatable {
         if let left = local?.fields, let right = remote?.fields, base == nil || base?.fields != nil {
             let previous = base?.fields ?? [:]
             var merged: [String: Self] = [:]
-            let importable = importRecords[path] ?? [:]
-            for (value, record) in importable {
-                let source = try importableSource(value, record: record, base: previous, local: left, remote: right)
-                merged[value] = source[value]
-                merged[record] = source[record]
+            var settled: Set<String> = []
+            for reading in importedReadings[path] ?? [] {
+                let sources = try readingSources(reading, base: previous, local: left, remote: right)
+                for (field, source) in zip(reading, sources) {
+                    for key in [field.value, field.record].compactMap({ $0 }) {
+                        merged[key] = source[key]
+                        settled.insert(key)
+                    }
+                }
             }
-            let settled = Set(importable.keys).union(importable.values)
             for field in Set(previous.keys).union(left.keys).union(right.keys).subtracting(settled) {
                 merged[field] = try mergeValue(previous[field], left[field], right[field], path: path + [field])
             }
