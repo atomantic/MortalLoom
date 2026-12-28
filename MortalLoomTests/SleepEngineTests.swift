@@ -729,4 +729,20 @@ final class SleepEngineTests: XCTestCase {
         XCTAssertEqual(result.nights.map(\.totalHours), [8])
         XCTAssertEqual(result.vacatedDates, [])
     }
+
+    func testOverlapAcrossTheCutoffBetweenSourcesIsNotCountedOnTwoDates() {
+        let short = SleepEngine.Sample(start: date(5, 2, 17), end: date(5, 2, 17, 45), stage: .unspecified, source: "a")
+        let long = SleepEngine.Sample(start: date(5, 2, 17), end: date(5, 2, 18, 30), stage: .unspecified, source: "b")
+        let result = nights([short, long])
+        XCTAssertEqual(result.nights.map(\.date), [date(5, 3)])
+        XCTAssertEqual(result.nights.first?.totalHours, 1.5)
+    }
+
+    func testTheLastDayOfTheRangeIsNeverVacated() {
+        // Imported at 23:00 by a device that hasn't received this morning's sleep.
+        let tonight = samples(from: date(5, 2, 22), to: date(5, 2, 23))
+        let result = SleepEngine.nights(from: tonight, within: date(5, 1)...date(5, 2, 23), calendar: calendar)
+        XCTAssertEqual(result.nights, [])
+        XCTAssertEqual(result.vacatedDates, [])
+    }
 }

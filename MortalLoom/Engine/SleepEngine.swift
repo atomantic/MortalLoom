@@ -33,7 +33,9 @@ enum SleepEngine {
         var nights: [Night] = []
         /// Days that samples end on but that have no night of their own: all
         /// their sleep belongs to the next date. Grouping by end day used to
-        /// store it on these.
+        /// store it on these. Never the last day of the range: the night those
+        /// samples belong to isn't imported yet, and another device may have
+        /// saved that day's sleep from data this one hasn't received.
         var vacatedDates: [Date] = []
     }
 
@@ -45,6 +47,7 @@ enum SleepEngine {
     /// the longest one with deep or REM sleep, else the longest.
     static func nights(from samples: [Sample], within range: ClosedRange<Date>, calendar: Calendar) -> Nights {
         let firstDay = calendar.startOfDay(for: range.lowerBound)
+        let lastDay = calendar.startOfDay(for: range.upperBound)
         func isInRange(_ day: Date) -> Bool { day >= firstDay && day <= range.upperBound }
 
         func night(endingAt end: Date) -> Date {
@@ -57,21 +60,19 @@ enum SleepEngine {
         let asleep = samples.filter { $0.end > $0.start }
         let endDays = Set(asleep.map { calendar.startOfDay(for: $0.end) })
         var byNight: [Date: [Sample]] = [:]
-        // One source's overlapping samples stay together, on the night the last
-        // of them ends, so the cutoff can't count shared time on two dates.
-        for sourceSamples in Dictionary(grouping: asleep, by: \.source).values {
-            var run: [Sample] = []
-            var runEnd = Date.distantPast
-            for sample in sourceSamples.sorted(by: { $0.start < $1.start }) {
-                if sample.start >= runEnd, !run.isEmpty {
-                    byNight[night(endingAt: runEnd), default: []] += run
-                    run = []
-                }
-                run.append(sample)
-                runEnd = max(runEnd, sample.end)
+        // Overlapping samples, from any source, stay together on the night the
+        // last of them ends, so the cutoff can't count shared time on two dates.
+        var run: [Sample] = []
+        var runEnd = Date.distantPast
+        for sample in asleep.sorted(by: { $0.start < $1.start }) {
+            if sample.start >= runEnd, !run.isEmpty {
+                byNight[night(endingAt: runEnd), default: []] += run
+                run = []
             }
-            byNight[night(endingAt: runEnd), default: []] += run
+            run.append(sample)
+            runEnd = max(runEnd, sample.end)
         }
+        if !run.isEmpty { byNight[night(endingAt: runEnd), default: []] += run }
 
         let nights = byNight.filter { isInRange($0.key) }.compactMap { date, samples -> Night? in
             let sources = Dictionary(grouping: samples, by: \.source)
@@ -94,7 +95,7 @@ enum SleepEngine {
         }
         return Nights(
             nights: nights.sorted { $0.date < $1.date },
-            vacatedDates: endDays.filter { isInRange($0) && byNight[$0] == nil }.sorted()
+            vacatedDates: endDays.filter { isInRange($0) && $0 < lastDay && byNight[$0] == nil }.sorted()
         )
     }
 
