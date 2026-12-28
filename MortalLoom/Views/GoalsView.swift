@@ -88,7 +88,7 @@ struct GoalsView: View {
                     await saveAndReloadResult { await DataStore.shared.addGoal(newGoal) }
                 },
                 onAddChild: { newChild in
-                    saveAndReload { await DataStore.shared.addGoal(newChild) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newChild) }
                 }
             )
         }
@@ -104,7 +104,7 @@ struct GoalsView: View {
                     saveAndReload { await DataStore.shared.removeGoal(id: goal.id) }
                 },
                 onAddChild: { newChild in
-                    saveAndReload { await DataStore.shared.addGoal(newChild) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newChild) }
                 }
             )
         }
@@ -163,7 +163,7 @@ struct GoalsView: View {
                     await saveAndReloadResult { await DataStore.shared.addGoal(newGoal) }
                 },
                 onAddChild: { newChild in
-                    saveAndReload { await DataStore.shared.addGoal(newChild) }
+                    await saveAndReloadResult { await DataStore.shared.addGoal(newChild) }
                 }
             )
         }
@@ -544,6 +544,7 @@ struct GoalsView: View {
             goal: goal, deathDate: vm.deathClock?.deathDate, healthyCognitiveDate: vm.cognitiveDeadline
         )
         let goalNeedsCheckIn = vm.effectiveNeedsCheckInIds.contains(goal.id)
+        let isSnoozed = goal.isDeferred()
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -614,7 +615,7 @@ struct GoalsView: View {
                         infoChip(icon: "clock", text: DateFormatting.formatDuration(days))
                     }
 
-                    if projection.slippageDays > 0 {
+                    if projection.slippageDays > 0 && !isSnoozed {
                         infoChip(icon: "exclamationmark.triangle", text: "+\(DateFormatting.formatDuration(projection.slippageDays))", color: .warning)
                     }
 
@@ -643,9 +644,9 @@ struct GoalsView: View {
                 Spacer()
             }
 
-            if !isLifelong && projection.exceedsLifespan {
+            if !isLifelong && !isSnoozed && projection.exceedsLifespan {
                 lifespanWarning("At your current pace, this goal extends beyond your expected lifespan. Prioritize it now or accept it may not happen.")
-            } else if !isLifelong && projection.exceedsCognitiveYears {
+            } else if !isLifelong && !isSnoozed && projection.exceedsCognitiveYears {
                 lifespanWarning("This goal's timeline extends past your estimated healthy cognitive years. Consider accelerating progress or breaking it into smaller achievable goals.")
             }
         }

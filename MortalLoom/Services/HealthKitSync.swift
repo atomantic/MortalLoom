@@ -18,6 +18,99 @@ final class HealthKitSync {
     /// The import currently running, if any; later callers await it instead of starting another.
     private var inFlight: Task<Void, Never>?
 
+    /// How one Apple Health quantity is read.
+    struct Reading: Sendable {
+        let identifier: HKQuantityTypeIdentifier
+        let unit: HKUnit
+        let aggregation: HealthKitService.StatAggregation
+        /// Multiplies the value read in `unit` into the stored one.
+        var scale: Double = 1
+    }
+
+    /// A daily quantity and the `HealthMetricEntry` field that stores it.
+    struct Metric: Sendable {
+        let reading: Reading
+        let field: WritableKeyPath<HealthMetricEntry, Double?> & Sendable
+
+        init(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit,
+             _ aggregation: HealthKitService.StatAggregation,
+             into field: WritableKeyPath<HealthMetricEntry, Double?> & Sendable, scale: Double = 1) {
+            reading = Reading(identifier: identifier, unit: unit, aggregation: aggregation, scale: scale)
+            self.field = field
+        }
+    }
+
+    /// HealthKit returns percentages as 0-1 fractions; they are stored as 0-100.
+    nonisolated private static let percentScale: Double = 100
+
+    nonisolated static let weightReading = Reading(identifier: .bodyMass, unit: .pound(), aggregation: .average)
+    nonisolated static let bodyFatReading = Reading(
+        identifier: .bodyFatPercentage, unit: .percent(), aggregation: .average, scale: percentScale)
+    nonisolated static let bmiReading = Reading(identifier: .bodyMassIndex, unit: .count(), aggregation: .average)
+
+    /// Every daily quantity imported into `HealthMetricEntry`. Sleep and
+    /// mindful minutes are category samples, so they are read separately.
+    nonisolated static let metricTable: [Metric] = {
+        let perMinute = HKUnit.count().unitDivided(by: .minute())
+        let metersPerSecond = HKUnit.meter().unitDivided(by: .second())
+        let kilometer = HKUnit.meterUnit(with: .kilo)
+        let audioLevel = HKUnit.decibelAWeightedSoundPressureLevel()
+
+        var table: [Metric] = [
+            // Heart and respiratory
+            Metric(.heartRateVariabilitySDNN, .secondUnit(with: .milli), .average, into: \.hrv),
+            Metric(.heartRate, perMinute, .average, into: \.heartRate),
+            Metric(.restingHeartRate, perMinute, .average, into: \.restingHeartRate),
+            Metric(.heartRateRecoveryOneMinute, perMinute, .average, into: \.cardioRecovery),
+            Metric(.walkingHeartRateAverage, perMinute, .average, into: \.walkingHRAverage),
+            Metric(.oxygenSaturation, .percent(), .average, into: \.oxygenSaturation, scale: percentScale),
+            Metric(.respiratoryRate, perMinute, .average, into: \.respiratoryRate),
+            Metric(.vo2Max, HKUnit(from: "mL/min*kg"), .average, into: \.vo2Max),
+            Metric(.bloodPressureSystolic, .millimeterOfMercury(), .average, into: \.bloodPressureSystolic),
+            Metric(.bloodPressureDiastolic, .millimeterOfMercury(), .average, into: \.bloodPressureDiastolic),
+
+            // Activity
+            Metric(.stepCount, .count(), .sum, into: \.steps),
+            Metric(.activeEnergyBurned, .kilocalorie(), .sum, into: \.activeEnergy),
+            Metric(.basalEnergyBurned, .kilocalorie(), .sum, into: \.basalEnergy),
+            Metric(.appleExerciseTime, .minute(), .sum, into: \.exerciseMinutes),
+            Metric(.appleStandTime, .minute(), .sum, into: \.standMinutes),
+            Metric(.flightsClimbed, .count(), .sum, into: \.flightsClimbed),
+            Metric(.distanceWalkingRunning, kilometer, .sum, into: \.walkingDistance),
+            Metric(.distanceCycling, kilometer, .sum, into: \.distanceCycling),
+            Metric(.physicalEffort, HKUnit.kilocalorie().unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .hour())),
+                   .average, into: \.physicalEffort),
+
+            // Gait
+            Metric(.walkingSpeed, metersPerSecond, .average, into: \.walkingSpeed),
+            Metric(.walkingStepLength, .meter(), .average, into: \.walkingStepLength),
+            Metric(.walkingAsymmetryPercentage, .percent(), .average, into: \.walkingAsymmetry, scale: percentScale),
+            Metric(.walkingDoubleSupportPercentage, .percent(), .average, into: \.walkingDoubleSupport, scale: percentScale),
+            Metric(.stairAscentSpeed, metersPerSecond, .average, into: \.stairSpeedUp),
+            Metric(.stairDescentSpeed, metersPerSecond, .average, into: \.stairSpeedDown),
+            Metric(.appleWalkingSteadiness, .percent(), .average, into: \.walkingSteadiness, scale: percentScale),
+
+            // Body, metabolic, sleep, substance, environment
+            Metric(.leanBodyMass, .pound(), .average, into: \.leanBodyMass),
+            Metric(.bloodGlucose, HKUnit.gramUnit(with: .milli).unitDivided(by: .literUnit(with: .deci)),
+                   .average, into: \.bloodGlucose),
+            Metric(.bodyTemperature, .degreeFahrenheit(), .average, into: \.bodyTemperature),
+            Metric(.appleSleepingWristTemperature, .degreeCelsius(), .average, into: \.wristTemperature),
+            Metric(.numberOfAlcoholicBeverages, .count(), .sum, into: \.hkAlcoholicBeverages),
+            Metric(.timeInDaylight, .minute(), .sum, into: \.daylightMinutes),
+            Metric(.environmentalAudioExposure, audioLevel, .average, into: \.environmentalAudioExposure),
+            Metric(.headphoneAudioExposure, audioLevel, .average, into: \.headphoneAudioExposure),
+        ]
+        if #available(iOS 18.0, *) {
+            // Native unit is the dimensionless HKUnit.count() — the raw
+            // per-sample value already represents events per hour. The
+            // earlier .count()/.hour() form added a time dimension and
+            // raised an NSException inside HKQuantity.doubleValue(for:).
+            table.append(Metric(.appleSleepingBreathingDisturbances, .count(), .average, into: \.breathingDisturbances))
+        }
+        return table
+    }()
+
     /// Runs body metrics -> weight history -> health metrics, strictly sequentially
     /// (they read-modify-write the same AppData; see #28). Never runs two imports
     /// concurrently: a caller arriving mid-import awaits the running one. With
@@ -68,41 +161,93 @@ final class HealthKitSync {
         // `await hk.…` is a suspension point; doing them up front means the
         // read-modify-write below runs without one, so it can't be clobbered by
         // a concurrent sync's stale snapshot (issue #28).
-        let weight = await hk.latestValue(for: .bodyMass, unit: .pound())
-        let bodyFat = await hk.latestValue(for: .bodyFatPercentage, unit: .percent())
-        let bmi = await hk.latestValue(for: .bodyMassIndex, unit: .count())
+        let weight = await latest(Self.weightReading)
+        let bodyFat = await latest(Self.bodyFatReading)
+        let bmi = await latest(Self.bmiReading)
 
         return await DataStore.shared.mutate { data -> (persist: Bool, result: Bool) in
-            var changed = false
-
-            if let weight {
-                changed = Self.applyLatest(weight.value, on: weight.date, to: &data.bodyEntries,
-                                           value: \.weightLbs, source: \.weightFromHealthKit)
-            }
-            if let bodyFat {
-                let updated = Self.applyLatest(bodyFat.value * 100, on: bodyFat.date, to: &data.bodyEntries,
-                                               value: \.bodyFatPct, source: \.bodyFatFromHealthKit)
-                changed = changed || updated
-            }
-
-            // Sync BMI into lifestyle profile if available
-            if let result = bmi, data.profile.lifestyle.bmi != result.value {
-                data.profile.lifestyle.bmi = result.value
-                changed = true
-            }
-
+            let changed = Self.applyBodyReadings(weight: weight, bodyFat: bodyFat, bmi: bmi, to: &data)
             return (persist: changed, result: changed)
         }
     }
 
-    /// How far back a saved import has replaced the partial first days that
-    /// earlier versions wrote over complete history (#231). A date rather than a
-    /// flag, so older days that iCloud delivers later are repaired too.
-    nonisolated static let historyRepairedFromKey = "healthKitPartialDayRepairedFrom"
-    /// When a saved repair first fell short of the oldest stored day.
-    nonisolated static let historyRepairShortSinceKey = "healthKitPartialDayRepairShortSince"
-    /// The oldest stored day that timer is waiting on.
-    nonisolated static let historyRepairShortForKey = "healthKitPartialDayRepairShortFor"
+    private func latest(_ reading: Reading) async -> (value: Double, date: Date)? {
+        await hk.latestValue(for: reading.identifier, unit: reading.unit)
+    }
+
+    /// Apply the latest body samples, given in their readings' units.
+    nonisolated static func applyBodyReadings(
+        weight: (value: Double, date: Date)?, bodyFat: (value: Double, date: Date)?,
+        bmi: (value: Double, date: Date)?, to data: inout AppData
+    ) -> Bool {
+        var changed = false
+
+        if let weight {
+            changed = applyLatest(weight.value * weightReading.scale, on: weight.date, to: &data.bodyEntries,
+                                  value: \.weightLbs, source: \.weightFromHealthKit)
+        }
+        if let bodyFat {
+            let updated = applyLatest(bodyFat.value * bodyFatReading.scale, on: bodyFat.date, to: &data.bodyEntries,
+                                      value: \.bodyFatPct, source: \.bodyFatFromHealthKit)
+            changed = changed || updated
+        }
+
+        // Sync BMI into lifestyle profile if available
+        if let bmi, data.profile.lifestyle.bmi != bmi.value * bmiReading.scale {
+            data.profile.lifestyle.bmi = bmi.value * bmiReading.scale
+            changed = true
+        }
+
+        return changed
+    }
+
+    /// A one-time reimport of stored history. It records how far back a saved
+    /// import has rewritten it, as a date rather than a flag, so older days that
+    /// iCloud delivers later are repaired too.
+    struct HistoryRepair: Sendable {
+        let repairedFromKey: String
+        /// When a saved repair first fell short of the oldest stored day.
+        let shortSinceKey: String
+        /// The oldest stored day that timer is waiting on.
+        let shortForKey: String
+
+        /// Partial first days that earlier versions wrote over complete history (#231).
+        static let partialDays = HistoryRepair(
+            repairedFromKey: "healthKitPartialDayRepairedFrom",
+            shortSinceKey: "healthKitPartialDayRepairShortSince",
+            shortForKey: "healthKitPartialDayRepairShortFor")
+        /// Sleep that earlier versions split at midnight or counted once per source (#241).
+        static let sleepNights = HistoryRepair(
+            repairedFromKey: "healthKitSleepNightRepairedFrom",
+            shortSinceKey: "healthKitSleepNightRepairShortSince",
+            shortForKey: "healthKitSleepNightRepairShortFor")
+
+        func isNeeded(earliestStored: Date, defaults: UserDefaults) -> Bool {
+            (defaults.object(forKey: repairedFromKey) as? Date).map { earliestStored < $0 } ?? true
+        }
+
+        /// Call after a saved import whose window reached every stored day. The
+        /// repair is recorded once the fetched data did too (or the grace ran out).
+        func record(windowStart: Date, oldestStored: Date?, oldestFetched: Date?,
+                    defaults: UserDefaults, now: Date) {
+            // Nil when access is denied or the device locked: nothing was repaired.
+            guard let oldestFetched, isNeeded(earliestStored: windowStart, defaults: defaults) else { return }
+            // Older history that arrives mid-wait gets a grace period of its own.
+            let waitingFor = defaults.object(forKey: shortForKey) as? Date
+            let sameWait = oldestStored.flatMap { oldest in waitingFor.map { oldest >= $0 } } ?? false
+            let shortSince = (sameWait ? defaults.object(forKey: shortSinceKey) as? Date : nil) ?? now
+            if oldestStored.map({ oldestFetched <= $0 }) ?? true
+                || now.timeIntervalSince(shortSince) >= historyRepairGrace {
+                defaults.set(windowStart, forKey: repairedFromKey)
+                defaults.removeObject(forKey: shortSinceKey)
+                defaults.removeObject(forKey: shortForKey)
+            } else {
+                defaults.set(shortSince, forKey: shortSinceKey)
+                defaults.set(oldestStored, forKey: shortForKey)
+            }
+        }
+    }
+
     /// How long to wait for Health to supply older days (a new phone may still
     /// be downloading them) before accepting that it no longer has them.
     nonisolated static let historyRepairGrace: TimeInterval = 14 * 24 * 60 * 60
@@ -122,17 +267,13 @@ final class HealthKitSync {
         metrics.compactMap { DateFormatting.dateFromString($0.date) }.min()
     }
 
-    nonisolated static func needsHistoryRepair(earliestStored: Date, defaults: UserDefaults) -> Bool {
-        (defaults.object(forKey: historyRepairedFromKey) as? Date).map { earliestStored < $0 } ?? true
-    }
-
     /// Pull historical weight data for the last 90 days.
     private func syncWeightHistory() async -> Bool? {
         guard hk.isAvailable, hk.authorizationRequestCompleted else { return nil }
 
         let (from, to) = Self.importWindow(now: Date())
 
-        let weightData = await hk.dailyStats(for: .bodyMass, unit: .pound(), aggregation: .average, from: from, to: to)
+        let weightData = await dailyStats(Self.weightReading, from: from, to: to)
         guard !weightData.isEmpty else { return false }
 
         // Apply atomically — fetch is already done, so the read-modify-write
@@ -190,6 +331,17 @@ final class HealthKitSync {
         return changed
     }
 
+    /// The last 30 recorded nights of the ordinary 90-day window, needing three:
+    /// a history repair fetches far older nights that must not stand in.
+    nonisolated static func averageSleepHours(
+        _ nights: [SleepEngine.Night], now: Date, calendar: Calendar = .current
+    ) -> Double? {
+        let start = importWindow(now: now, calendar: calendar).from
+        let recent = nights.filter { $0.date >= start }.suffix(30)
+        guard recent.count >= 3 else { return nil }
+        return (recent.map(\.totalHours).reduce(0, +) / Double(recent.count) * 10).rounded() / 10
+    }
+
     /// Match Lifestyle's three-day minimum in the last seven calendar days.
     /// Round to the slider's step to avoid writes for minute-to-minute drift.
     nonisolated static func weeklyExerciseMinutes(
@@ -207,136 +359,78 @@ final class HealthKitSync {
         guard hk.isAvailable, hk.authorizationRequestCompleted else { return nil }
 
         let earliestStored = Self.earliestMetricDate(await DataStore.shared.getData().healthMetrics)
-        let repairFrom = earliestStored.flatMap {
-            Self.needsHistoryRepair(earliestStored: $0, defaults: .standard) ? $0 : nil
+        func repairStart(_ repair: HistoryRepair) -> Date? {
+            earliestStored.flatMap { repair.isNeeded(earliestStored: $0, defaults: .standard) ? $0 : nil }
         }
-        let (from, to) = Self.importWindow(now: Date(), repairingFrom: repairFrom)
-        // Sleep is grouped by the day it ends, so the first day needs the
-        // samples that began the evening before.
-        let sleepFrom = Calendar.current.date(byAdding: .day, value: -1, to: from) ?? from
+        let (from, to) = Self.importWindow(now: Date(), repairingFrom: repairStart(.partialDays))
+        // Sleep has its own repair, which may reach further back than the rest.
+        let sleepFrom = min(from, Self.importWindow(now: to, repairingFrom: repairStart(.sleepNights)).from)
 
-        // Fetch all metric types in parallel
-        async let hrvData = hk.dailyStats(for: .heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), aggregation: .average, from: from, to: to)
-        async let hrData = hk.dailyStats(for: .heartRate, unit: .count().unitDivided(by: .minute()), aggregation: .average, from: from, to: to)
-        async let rhrData = hk.dailyStats(for: .restingHeartRate, unit: .count().unitDivided(by: .minute()), aggregation: .average, from: from, to: to)
-        async let stepsData = hk.dailyStats(for: .stepCount, unit: .count(), aggregation: .sum, from: from, to: to)
-        async let activeEnergyData = hk.dailyStats(for: .activeEnergyBurned, unit: .kilocalorie(), aggregation: .sum, from: from, to: to)
-        async let exerciseData = hk.dailyStats(for: .appleExerciseTime, unit: .minute(), aggregation: .sum, from: from, to: to)
-        async let flightsData = hk.dailyStats(for: .flightsClimbed, unit: .count(), aggregation: .sum, from: from, to: to)
-        async let vo2Data = hk.dailyStats(for: .vo2Max, unit: HKUnit(from: "mL/min*kg"), aggregation: .average, from: from, to: to)
-        async let spo2Data = hk.dailyStats(for: .oxygenSaturation, unit: .percent(), aggregation: .average, from: from, to: to)
-        async let respData = hk.dailyStats(for: .respiratoryRate, unit: .count().unitDivided(by: .minute()), aggregation: .average, from: from, to: to)
-        async let sleepStageData = hk.dailySleepStages(from: sleepFrom, to: to)
+        async let sleepStages = hk.dailySleepStages(from: sleepFrom, to: to)
+        async let mindfulMinutes = hk.dailyMindfulMinutes(from: from, to: to)
 
-        // Cardio recovery, gait, activity, environment
-        async let cardioRecoveryData = hk.dailyStats(for: .heartRateRecoveryOneMinute, unit: .count().unitDivided(by: .minute()), aggregation: .average, from: from, to: to)
-        async let walkingSpeedData = hk.dailyStats(for: .walkingSpeed, unit: HKUnit.meter().unitDivided(by: .second()), aggregation: .average, from: from, to: to)
-        async let walkingDistanceData = hk.dailyStats(for: .distanceWalkingRunning, unit: .meterUnit(with: .kilo), aggregation: .sum, from: from, to: to)
-        async let walkingAsymmetryData = hk.dailyStats(for: .walkingAsymmetryPercentage, unit: .percent(), aggregation: .average, from: from, to: to)
-        async let walkingDoubleSupportData = hk.dailyStats(for: .walkingDoubleSupportPercentage, unit: .percent(), aggregation: .average, from: from, to: to)
-        async let stairUpData = hk.dailyStats(for: .stairAscentSpeed, unit: HKUnit.meter().unitDivided(by: .second()), aggregation: .average, from: from, to: to)
-        async let stairDownData = hk.dailyStats(for: .stairDescentSpeed, unit: HKUnit.meter().unitDivided(by: .second()), aggregation: .average, from: from, to: to)
-        async let walkingHRData = hk.dailyStats(for: .walkingHeartRateAverage, unit: .count().unitDivided(by: .minute()), aggregation: .average, from: from, to: to)
-        async let standData = hk.dailyStats(for: .appleStandTime, unit: .minute(), aggregation: .sum, from: from, to: to)
-        async let basalEnergyData = hk.dailyStats(for: .basalEnergyBurned, unit: .kilocalorie(), aggregation: .sum, from: from, to: to)
-        async let daylightData = hk.dailyStats(for: .timeInDaylight, unit: .minute(), aggregation: .sum, from: from, to: to)
-
-        // Previously requested but not synced
-        async let cyclingData = hk.dailyStats(for: .distanceCycling, unit: .meterUnit(with: .kilo), aggregation: .sum, from: from, to: to)
-        async let stepLengthData = hk.dailyStats(for: .walkingStepLength, unit: .meter(), aggregation: .average, from: from, to: to)
-        async let leanMassData = hk.dailyStats(for: .leanBodyMass, unit: .pound(), aggregation: .average, from: from, to: to)
-        async let envAudioData = hk.dailyStats(for: .environmentalAudioExposure, unit: .decibelAWeightedSoundPressureLevel(), aggregation: .average, from: from, to: to)
-        async let headphoneAudioData = hk.dailyStats(for: .headphoneAudioExposure, unit: .decibelAWeightedSoundPressureLevel(), aggregation: .average, from: from, to: to)
-
-        // New longevity-relevant types
-        async let bpSystolicData = hk.dailyStats(for: .bloodPressureSystolic, unit: .millimeterOfMercury(), aggregation: .average, from: from, to: to)
-        async let bpDiastolicData = hk.dailyStats(for: .bloodPressureDiastolic, unit: .millimeterOfMercury(), aggregation: .average, from: from, to: to)
-        async let glucoseData = hk.dailyStats(for: .bloodGlucose, unit: HKUnit.gramUnit(with: .milli).unitDivided(by: .literUnit(with: .deci)), aggregation: .average, from: from, to: to)
-        async let bodyTempData = hk.dailyStats(for: .bodyTemperature, unit: .degreeFahrenheit(), aggregation: .average, from: from, to: to)
-        async let wristTempData = hk.dailyStats(for: .appleSleepingWristTemperature, unit: .degreeCelsius(), aggregation: .average, from: from, to: to)
-        async let hkAlcoholData = hk.dailyStats(for: .numberOfAlcoholicBeverages, unit: .count(), aggregation: .sum, from: from, to: to)
-        async let steadinessData = hk.dailyStats(for: .appleWalkingSteadiness, unit: .percent(), aggregation: .average, from: from, to: to)
-        async let physicalEffortData = hk.dailyStats(for: .physicalEffort, unit: HKUnit.kilocalorie().unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .hour())), aggregation: .average, from: from, to: to)
-        async let mindfulData = hk.dailyMindfulMinutes(from: from, to: to)
-        async let breathingDisturbanceData: [(date: Date, value: Double)] = {
-            if #available(iOS 18.0, *) {
-                // Native unit is the dimensionless HKUnit.count() — the raw
-                // per-sample value already represents events per hour. The
-                // earlier .count()/.hour() form added a time dimension and
-                // raised an NSException inside HKQuantity.doubleValue(for:).
-                return await hk.dailyStats(for: .appleSleepingBreathingDisturbances, unit: .count(), aggregation: .average, from: from, to: to)
+        // Every quantity in the table is read concurrently.
+        let quantities = await withTaskGroup(
+            of: (HKQuantityTypeIdentifier, [(date: Date, value: Double)]).self
+        ) { group in
+            for metric in Self.metricTable {
+                group.addTask {
+                    (metric.reading.identifier, await self.dailyStats(metric.reading, from: from, to: to))
+                }
             }
-            return []
-        }()
+            var results: [HKQuantityTypeIdentifier: [(date: Date, value: Double)]] = [:]
+            for await (identifier, data) in group {
+                results[identifier] = data
+            }
+            return results
+        }
+        let sleep = await sleepStages
+        let mindful = await mindfulMinutes
 
-        // Collect all results
-        let hrv = await hrvData
-        let hr = await hrData
-        let rhr = await rhrData
-        let steps = await stepsData
-        let energy = await activeEnergyData
-        let exercise = await exerciseData
-        let flights = await flightsData
-        let vo2 = await vo2Data
-        let spo2 = await spo2Data
-        let resp = await respData
-        let sleepStages = await sleepStageData.filter { $0.date >= from }
+        // Derive the lifestyle-profile patches from the already-fetched data so
+        // the metric upsert AND both profile patches can be applied in ONE
+        // atomic read-modify-write. Previously the upsert and each patch did
+        // their own getData()→mutate→save round trips across separate actor
+        // hops, any of which could interleave with the body sync or an iCloud
+        // reload and lose changes (issue #28).
+        let imported = Self.buildImport(quantities: quantities, mindful: mindful, sleep: sleep, now: to)
 
-        let cardioRecovery = await cardioRecoveryData
-        let walkSpeed = await walkingSpeedData
-        let walkDist = await walkingDistanceData
-        let walkAsym = await walkingAsymmetryData
-        let walkDS = await walkingDoubleSupportData
-        let stairUp = await stairUpData
-        let stairDown = await stairDownData
-        let walkHR = await walkingHRData
-        let stand = await standData
-        let basalE = await basalEnergyData
-        let daylight = await daylightData
+        return await Self.saveImport(imported.metrics, vacatedSleep: imported.vacatedSleep,
+                                     avgSleep: imported.avgSleep, weeklyMinutes: imported.weeklyMinutes,
+                                     windowStart: from, sleepWindowStart: sleepFrom,
+                                     store: .shared, defaults: .standard)
+    }
 
-        // Previously requested but not synced
-        let cycling = await cyclingData
-        let stepLength = await stepLengthData
-        let leanMass = await leanMassData
-        let envAudio = await envAudioData
-        let headphoneAudio = await headphoneAudioData
+    private func dailyStats(_ reading: Reading, from: Date, to: Date) async -> [(date: Date, value: Double)] {
+        await hk.dailyStats(for: reading.identifier, unit: reading.unit,
+                            aggregation: reading.aggregation, from: from, to: to)
+    }
 
-        // New longevity types
-        let bpSystolic = await bpSystolicData
-        let bpDiastolic = await bpDiastolicData
-        let glucose = await glucoseData
-        let bodyTemp = await bodyTempData
-        let wristTemp = await wristTempData
-        let hkAlcohol = await hkAlcoholData
-        let steadiness = await steadinessData
-        let physicalEffort = await physicalEffortData
-        let mindful = await mindfulData
-        let breathingDisturbances = await breathingDisturbanceData
-
-        // Build a date-keyed dictionary of all metrics
+    /// Turn fetched readings into what `saveImport` commits. `quantities` holds
+    /// each `metricTable` row's daily values, still in the row's unit.
+    nonisolated static func buildImport(
+        quantities: [HKQuantityTypeIdentifier: [(date: Date, value: Double)]],
+        mindful: [(date: Date, value: Double)], sleep: SleepEngine.Nights,
+        now: Date, calendar: Calendar = .current
+    ) -> (metrics: [HealthMetricEntry], vacatedSleep: [String: Double], avgSleep: Double?, weeklyMinutes: Int?) {
         var byDate: [String: HealthMetricEntry] = [:]
 
-        func merge(_ data: [(date: Date, value: Double)], into path: WritableKeyPath<HealthMetricEntry, Double?>, transform: ((Double) -> Double)? = nil) {
+        func merge(_ data: [(date: Date, value: Double)], into path: WritableKeyPath<HealthMetricEntry, Double?>, scale: Double = 1) {
             for item in data {
                 let dateStr = DateFormatting.dateString(item.date)
                 var entry = byDate[dateStr] ?? HealthMetricEntry(date: dateStr)
-                entry[keyPath: path] = transform?(item.value) ?? item.value
+                entry[keyPath: path] = item.value * scale
                 byDate[dateStr] = entry
             }
         }
 
-        merge(hrv, into: \.hrv)
-        merge(hr, into: \.heartRate)
-        merge(rhr, into: \.restingHeartRate)
-        merge(steps, into: \.steps)
-        merge(energy, into: \.activeEnergy)
-        merge(exercise, into: \.exerciseMinutes)
-        merge(flights, into: \.flightsClimbed)
-        merge(vo2, into: \.vo2Max)
-        merge(resp, into: \.respiratoryRate)
+        for metric in metricTable {
+            merge(quantities[metric.reading.identifier] ?? [], into: metric.field, scale: metric.reading.scale)
+        }
+        merge(mindful, into: \.mindfulMinutes)
 
         // Sleep stages — merge total + breakdown
-        for stage in sleepStages {
+        for stage in sleep.nights {
             let dateStr = DateFormatting.dateString(stage.date)
             var entry = byDate[dateStr] ?? HealthMetricEntry(date: dateStr)
             entry.sleepHours = stage.totalHours
@@ -346,78 +440,38 @@ final class HealthKitSync {
             byDate[dateStr] = entry
         }
 
-        // Cardio recovery, gait, activity, environment
-        merge(cardioRecovery, into: \.cardioRecovery)
-        merge(walkSpeed, into: \.walkingSpeed)
-        merge(walkDist, into: \.walkingDistance)
-        merge(stairUp, into: \.stairSpeedUp)
-        merge(stairDown, into: \.stairSpeedDown)
-        merge(walkHR, into: \.walkingHRAverage)
-        merge(stand, into: \.standMinutes)
-        merge(basalE, into: \.basalEnergy)
-        merge(daylight, into: \.daylightMinutes)
-
-        // Previously requested but not synced
-        merge(cycling, into: \.distanceCycling)
-        merge(stepLength, into: \.walkingStepLength)
-        merge(leanMass, into: \.leanBodyMass)
-        merge(envAudio, into: \.environmentalAudioExposure)
-        merge(headphoneAudio, into: \.headphoneAudioExposure)
-
-        // New longevity types
-        merge(bpSystolic, into: \.bloodPressureSystolic)
-        merge(bpDiastolic, into: \.bloodPressureDiastolic)
-        merge(glucose, into: \.bloodGlucose)
-        merge(bodyTemp, into: \.bodyTemperature)
-        merge(wristTemp, into: \.wristTemperature)
-        merge(hkAlcohol, into: \.hkAlcoholicBeverages)
-        merge(physicalEffort, into: \.physicalEffort)
-        merge(mindful, into: \.mindfulMinutes)
-        merge(breathingDisturbances, into: \.breathingDisturbances)
-
-        // HealthKit returns these as 0-1 fractions; convert to 0-100 percentages
-        let toPercent: (Double) -> Double = { $0 * 100 }
-        merge(walkAsym, into: \.walkingAsymmetry, transform: toPercent)
-        merge(walkDS, into: \.walkingDoubleSupport, transform: toPercent)
-        merge(spo2, into: \.oxygenSaturation, transform: toPercent)
-        merge(steadiness, into: \.walkingSteadiness, transform: toPercent)
-
-        // Derive the lifestyle-profile patches from the already-fetched data so
-        // the metric upsert AND both profile patches can be applied in ONE
-        // atomic read-modify-write. Previously the upsert and each patch did
-        // their own getData()→mutate→save round trips across separate actor
-        // hops, any of which could interleave with the body sync or an iCloud
-        // reload and lose changes (issue #28).
-
-        let newMetrics = byDate.values.sorted { $0.date < $1.date }
-
-        // Sync 30-day average sleep hours into lifestyle profile (HealthKit as source of truth)
-        let recentSleepNights = sleepStages.filter { $0.totalHours > 0 }.suffix(30)
-        let avgSleep: Double? = recentSleepNights.count >= 3
-            ? (recentSleepNights.map(\.totalHours).reduce(0, +) / Double(recentSleepNights.count) * 10).rounded() / 10
-            : nil
-
-        let weeklyMinutes = Self.weeklyExerciseMinutes(byDate, through: to)
-
-        return await Self.saveImport(newMetrics, avgSleep: avgSleep, weeklyMinutes: weeklyMinutes,
-                                     windowStart: from, store: .shared, defaults: .standard)
+        return (
+            metrics: byDate.values.sorted { $0.date < $1.date },
+            vacatedSleep: Dictionary(uniqueKeysWithValues: sleep.vacatedHours.map { (DateFormatting.dateString($0.key), $0.value) }),
+            // 30-day average sleep for the lifestyle profile (HealthKit as source of truth)
+            avgSleep: averageSleepHours(sleep.nights, now: now, calendar: calendar),
+            weeklyMinutes: weeklyExerciseMinutes(byDate, through: now)
+        )
     }
 
-    /// Commit fetched metrics and the profile values derived from them. The
-    /// history repair is recorded only when the save was not refused, the window
-    /// reached every stored day, and the fetched data did too (or the grace ran out).
+    /// Commit fetched metrics and the profile values derived from them. Each
+    /// history repair is recorded only when the save was not refused and its
+    /// window reached every stored day.
     static func saveImport(
-        _ newMetrics: [HealthMetricEntry], avgSleep: Double?, weeklyMinutes: Int?,
-        windowStart: Date, store: DataStore, defaults: UserDefaults, now: Date = Date()
+        _ newMetrics: [HealthMetricEntry], vacatedSleep: [String: Double] = [:],
+        avgSleep: Double?, weeklyMinutes: Int?,
+        windowStart: Date, sleepWindowStart: Date? = nil,
+        store: DataStore, defaults: UserDefaults, now: Date = Date()
     ) async -> Bool? {
-        guard !newMetrics.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
+        guard !newMetrics.isEmpty || !vacatedSleep.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
+        let sleepStart = sleepWindowStart ?? windowStart
 
-        // Nil when access is denied or the device locked: nothing was repaired.
         let oldestFetched = earliestMetricDate(newMetrics)
-        let outcome = await store.mutate { data -> (persist: Bool, result: (changed: Bool, windowCovers: Bool, oldestStored: Date?)) in
+        let oldestFetchedSleep = [
+            earliestMetricDate(newMetrics.filter { $0.sleepHours != nil }),
+            vacatedSleep.keys.compactMap { DateFormatting.dateFromString($0) }.min(),
+        ].compactMap { $0 }.min()
+
+        let outcome = await store.mutate { data -> (persist: Bool, result: (changed: Bool, oldestStored: Date?, oldestSleep: Date?)) in
             // Read here: iCloud may have delivered older days during the fetch.
             let oldestStored = earliestMetricDate(data.healthMetrics)
-            let windowCovers = oldestStored.map { $0 >= windowStart } ?? true
+            let oldestSleep = earliestMetricDate(data.healthMetrics.filter { $0.sleepHours != nil })
+            let sleepCleared = data.clearSleep(matching: vacatedSleep)
             let metricsChanged = data.upsertHealthMetrics(newMetrics)
 
             var profileChanged = false
@@ -430,27 +484,20 @@ final class HealthKitSync {
                 profileChanged = true
             }
 
-            let changed = metricsChanged || profileChanged
-            return (persist: changed, result: (changed, windowCovers, oldestStored))
+            let changed = sleepCleared || metricsChanged || profileChanged
+            return (persist: changed, result: (changed, oldestStored, oldestSleep))
         }
 
-        if let outcome, outcome.windowCovers, let oldestFetched,
-           needsHistoryRepair(earliestStored: windowStart, defaults: defaults) {
-            // Older history that arrives mid-wait gets a grace period of its own.
-            let waitingFor = defaults.object(forKey: historyRepairShortForKey) as? Date
-            let sameWait = outcome.oldestStored.flatMap { oldest in waitingFor.map { oldest >= $0 } } ?? false
-            let shortSince = (sameWait ? defaults.object(forKey: historyRepairShortSinceKey) as? Date : nil) ?? now
-            if outcome.oldestStored.map({ oldestFetched <= $0 }) ?? true
-                || now.timeIntervalSince(shortSince) >= historyRepairGrace {
-                defaults.set(windowStart, forKey: historyRepairedFromKey)
-                defaults.removeObject(forKey: historyRepairShortSinceKey)
-                defaults.removeObject(forKey: historyRepairShortForKey)
-            } else {
-                defaults.set(shortSince, forKey: historyRepairShortSinceKey)
-                defaults.set(outcome.oldestStored, forKey: historyRepairShortForKey)
-            }
+        guard let outcome else { return nil }
+        if outcome.oldestStored.map({ $0 >= windowStart }) ?? true {
+            HistoryRepair.partialDays.record(windowStart: windowStart, oldestStored: outcome.oldestStored,
+                                             oldestFetched: oldestFetched, defaults: defaults, now: now)
         }
-        return outcome?.changed
+        if outcome.oldestSleep.map({ $0 >= sleepStart }) ?? true {
+            HistoryRepair.sleepNights.record(windowStart: sleepStart, oldestStored: outcome.oldestSleep,
+                                             oldestFetched: oldestFetchedSleep, defaults: defaults, now: now)
+        }
+        return outcome.changed
     }
 }
 #endif

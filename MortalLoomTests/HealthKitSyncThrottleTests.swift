@@ -1,3 +1,4 @@
+import HealthKit
 import XCTest
 @testable import MortalLoom
 
@@ -165,18 +166,18 @@ extension HealthKitSyncThrottleTests {
         }
         var result = await run([full], from: start, into: refusing)
         XCTAssertNil(result)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
 
         // Nothing fetched, only recent data fetched, then a window that misses a stored day.
         let recent = HealthMetricEntry(date: DateFormatting.dateString(later))
         _ = await run([], from: start, into: store)
         _ = await run([recent], from: start, into: store)
         _ = await run([recent], from: later, into: store)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
 
         result = await run([full], from: start, into: store)
         XCTAssertEqual(result, true)
-        XCTAssertEqual(defaults.object(forKey: HealthKitSync.historyRepairedFromKey) as? Date, start)
+        XCTAssertEqual(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey) as? Date, start)
         let repaired = await store.getData().healthMetrics.first { $0.date == stored.date }
         XCTAssertEqual(repaired?.steps, 9_000)
 
@@ -185,18 +186,18 @@ extension HealthKitSyncThrottleTests {
         let empty = DataStore(fixtureURLs: (dir.appendingPathComponent("empty.json"), nil))
         _ = await empty.ensureLoaded()
         _ = await run([recent], from: later, into: empty)
-        XCTAssertTrue(HealthKitSync.needsHistoryRepair(earliestStored: start, defaults: defaults))
-        XCTAssertFalse(HealthKitSync.needsHistoryRepair(earliestStored: later, defaults: defaults))
+        XCTAssertTrue(HealthKitSync.HistoryRepair.partialDays.isNeeded(earliestStored: start, defaults: defaults))
+        XCTAssertFalse(HealthKitSync.HistoryRepair.partialDays.isNeeded(earliestStored: later, defaults: defaults))
 
         // Health never supplies the oldest day: give up only after the grace period.
         defaults.removePersistentDomain(forName: suite)
         _ = await run([recent], from: start, into: store)
         _ = await run([recent], from: start, into: store, daysLater: 13)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
         _ = await run([recent], from: start, into: refusing, daysLater: 15)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
         _ = await run([recent], from: start, into: store, daysLater: 15)
-        XCTAssertEqual(defaults.object(forKey: HealthKitSync.historyRepairedFromKey) as? Date, start)
+        XCTAssertEqual(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey) as? Date, start)
 
         // A wait already under way doesn't cut short the one for older history.
         defaults.removePersistentDomain(forName: suite)
@@ -204,7 +205,77 @@ extension HealthKitSyncThrottleTests {
         let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -30, to: start))
         await store.upsertHealthMetrics([HealthMetricEntry(date: DateFormatting.dateString(older), steps: 5)])
         _ = await run([recent], from: older, into: store, daysLater: 20)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
+    }
+
+    func testAverageSleepIgnoresNightsOlderThanTheOrdinaryWindow() throws {
+        let calendar = try losAngeles()
+        let now = try date(2026, 5, 1, hour: 21, in: calendar)
+        func night(_ month: Int, _ day: Int, _ hours: Double) throws -> SleepEngine.Night {
+            .init(date: try date(2026, month, day, hour: 0, in: calendar),
+                  totalHours: hours, deepHours: 0, remHours: 0, coreHours: hours)
+        }
+        let old = try [night(1, 1, 4), night(1, 2, 4), night(1, 3, 4)]
+        let recent = try [night(4, 1, 7), night(4, 2, 8), night(4, 3, 9)]
+
+        XCTAssertNil(HealthKitSync.averageSleepHours(old + recent.prefix(2), now: now, calendar: calendar))
+        XCTAssertEqual(HealthKitSync.averageSleepHours(old + recent, now: now, calendar: calendar), 8)
+    }
+
+    @MainActor
+    func testSleepRepairRunsAgainAfterARefusedSaveAndClearsMisdatedSleep() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let suite = "HealthKitSleepRepair-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let local = dir.appendingPathComponent("local.json")
+        try Data("unreadable".utf8).write(to: local)
+        let refusing = DataStore(fixtureURLs: (local, nil))
+        let url = dir.appendingPathComponent("good.json")
+        let store = DataStore(fixtureURLs: (url, nil))
+        _ = await store.ensureLoaded()
+
+        // Old grouping: the hours before midnight landed on the previous date.
+        await store.upsertHealthMetrics([
+            HealthMetricEntry(date: "2025-03-04", steps: 100, sleepHours: 1.5, sleepDeepHours: 1),
+            HealthMetricEntry(date: "2025-03-05", sleepHours: 6.5),
+        ])
+
+        // A value the samples can't account for came from somewhere else.
+        var other = await store.getData()
+        XCTAssertFalse(other.clearSleep(matching: ["2025-03-04": 7]))
+        XCTAssertEqual(other.healthMetrics.first { $0.date == "2025-03-04" }?.sleepHours, 1.5)
+        let start = try XCTUnwrap(DateFormatting.dateFromString("2025-03-04"))
+        let sleepRepair = HealthKitSync.HistoryRepair.sleepNights
+
+        func run(into target: DataStore) async -> Bool? {
+            await HealthKitSync.saveImport(
+                [HealthMetricEntry(date: "2025-03-05", sleepHours: 8)], vacatedSleep: ["2025-03-04": 1.5],
+                avgSleep: nil, weeklyMinutes: nil, windowStart: start.addingTimeInterval(200 * 86_400),
+                sleepWindowStart: start, store: target, defaults: defaults, now: t0)
+        }
+        var result = await run(into: refusing)
+        XCTAssertNil(result)
+        XCTAssertTrue(sleepRepair.isNeeded(earliestStored: start, defaults: defaults))
+
+        result = await run(into: store)
+        XCTAssertEqual(result, true)
+        XCTAssertFalse(sleepRepair.isNeeded(earliestStored: start, defaults: defaults))
+        // The other repair's window missed these days, so it stays pending.
+        XCTAssertTrue(HealthKitSync.HistoryRepair.partialDays.isNeeded(earliestStored: start, defaults: defaults))
+        // Read back from disk: the cleared values must not survive the save.
+        let reopened = DataStore(fixtureURLs: (url, nil))
+        _ = await reopened.ensureLoaded()
+        let saved = await reopened.getData().healthMetrics
+        let vacated = saved.first { $0.date == "2025-03-04" }
+        XCTAssertNil(vacated?.sleepHours)
+        XCTAssertNil(vacated?.sleepDeepHours)
+        XCTAssertEqual(vacated?.steps, 100)
+        XCTAssertEqual(saved.first { $0.date == "2025-03-05" }?.sleepHours, 8)
     }
 
     private func losAngeles() throws -> Calendar {
@@ -215,6 +286,160 @@ extension HealthKitSyncThrottleTests {
 
     private func date(_ year: Int, _ month: Int, _ day: Int, hour: Int, in calendar: Calendar) throws -> Date {
         try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)))
+    }
+}
+
+/// Issue #252: how each Apple Health reading maps to a stored metric.
+extension HealthKitSyncThrottleTests {
+    private typealias Row = (identifier: HKQuantityTypeIdentifier, unit: String,
+                             aggregation: HealthKitService.StatAggregation,
+                             field: KeyPath<HealthMetricEntry, Double?>, scale: Double)
+
+    /// Written out independently of `metricTable`: a unit that is compatible but
+    /// wrong (km for m), a swapped field or a dropped percent scale fails here.
+    private var expectedRows: [Row] {
+        var rows: [Row] = [
+            (.heartRateVariabilitySDNN, "ms", .average, \.hrv, 1),
+            (.heartRate, "count/min", .average, \.heartRate, 1),
+            (.restingHeartRate, "count/min", .average, \.restingHeartRate, 1),
+            (.heartRateRecoveryOneMinute, "count/min", .average, \.cardioRecovery, 1),
+            (.walkingHeartRateAverage, "count/min", .average, \.walkingHRAverage, 1),
+            (.oxygenSaturation, "%", .average, \.oxygenSaturation, 100),
+            (.respiratoryRate, "count/min", .average, \.respiratoryRate, 1),
+            (.vo2Max, "mL/min*kg", .average, \.vo2Max, 1),
+            (.bloodPressureSystolic, "mmHg", .average, \.bloodPressureSystolic, 1),
+            (.bloodPressureDiastolic, "mmHg", .average, \.bloodPressureDiastolic, 1),
+            (.stepCount, "count", .sum, \.steps, 1),
+            (.activeEnergyBurned, "kcal", .sum, \.activeEnergy, 1),
+            (.basalEnergyBurned, "kcal", .sum, \.basalEnergy, 1),
+            (.appleExerciseTime, "min", .sum, \.exerciseMinutes, 1),
+            (.appleStandTime, "min", .sum, \.standMinutes, 1),
+            (.flightsClimbed, "count", .sum, \.flightsClimbed, 1),
+            (.distanceWalkingRunning, "km", .sum, \.walkingDistance, 1),
+            (.distanceCycling, "km", .sum, \.distanceCycling, 1),
+            (.physicalEffort, "kcal/(kg*hr)", .average, \.physicalEffort, 1),
+            (.walkingSpeed, "m/s", .average, \.walkingSpeed, 1),
+            (.walkingStepLength, "m", .average, \.walkingStepLength, 1),
+            (.walkingAsymmetryPercentage, "%", .average, \.walkingAsymmetry, 100),
+            (.walkingDoubleSupportPercentage, "%", .average, \.walkingDoubleSupport, 100),
+            (.stairAscentSpeed, "m/s", .average, \.stairSpeedUp, 1),
+            (.stairDescentSpeed, "m/s", .average, \.stairSpeedDown, 1),
+            (.appleWalkingSteadiness, "%", .average, \.walkingSteadiness, 100),
+            (.leanBodyMass, "lb", .average, \.leanBodyMass, 1),
+            (.bloodGlucose, "mg/dL", .average, \.bloodGlucose, 1),
+            (.bodyTemperature, "degF", .average, \.bodyTemperature, 1),
+            (.appleSleepingWristTemperature, "degC", .average, \.wristTemperature, 1),
+            (.numberOfAlcoholicBeverages, "count", .sum, \.hkAlcoholicBeverages, 1),
+            (.timeInDaylight, "min", .sum, \.daylightMinutes, 1),
+            (.environmentalAudioExposure, "dBASPL", .average, \.environmentalAudioExposure, 1),
+            (.headphoneAudioExposure, "dBASPL", .average, \.headphoneAudioExposure, 1),
+        ]
+        if #available(iOS 18.0, *) {
+            rows.append((.appleSleepingBreathingDisturbances, "count", .average, \.breathingDisturbances, 1))
+        }
+        return rows
+    }
+
+    private var allReadings: [HealthKitSync.Reading] {
+        HealthKitSync.metricTable.map(\.reading)
+            + [HealthKitSync.weightReading, HealthKitSync.bodyFatReading, HealthKitSync.bmiReading]
+    }
+
+    func testEveryReadingSuitsItsHealthKitType() throws {
+        for reading in allReadings {
+            let name = reading.identifier.rawValue
+            let type = try XCTUnwrap(HKQuantityType.quantityType(forIdentifier: reading.identifier), name)
+            XCTAssertTrue(type.is(compatibleWith: reading.unit), "\(name): \(reading.unit)")
+            XCTAssertEqual(reading.aggregation == .sum, type.aggregationStyle == .cumulative, name)
+        }
+    }
+
+    func testNoTwoReadingsShareAnIdentifierOrAField() {
+        let table = HealthKitSync.metricTable
+        XCTAssertEqual(Set(table.map(\.reading.identifier)).count, table.count)
+        // Mindful minutes and sleep are written outside the table.
+        let outside: [KeyPath<HealthMetricEntry, Double?>] = [
+            \.mindfulMinutes, \.sleepHours, \.sleepDeepHours, \.sleepRemHours, \.sleepCoreHours,
+        ]
+        let fields: [KeyPath<HealthMetricEntry, Double?>] = table.map { $0.field } + outside
+        XCTAssertEqual(Set(fields).count, fields.count)
+    }
+
+    func testEachReadingIsStoredInItsFieldAndScale() throws {
+        let rows = expectedRows
+        XCTAssertEqual(Set(HealthKitSync.metricTable.map(\.reading.identifier)), Set(rows.map(\.identifier)))
+        for row in rows {
+            let metric = try XCTUnwrap(HealthKitSync.metricTable.first { $0.reading.identifier == row.identifier })
+            XCTAssertEqual(metric.reading.unit, HKUnit(from: row.unit), row.identifier.rawValue)
+            XCTAssertEqual(metric.reading.aggregation, row.aggregation, row.identifier.rawValue)
+        }
+
+        // Binary fractions, so scaling by 100 compares exactly.
+        let quantities = Dictionary(uniqueKeysWithValues: rows.enumerated().map {
+            ($1.identifier, [(date: t0, value: Double($0 + 1) / 128)])
+        })
+        let night = SleepEngine.Night(date: t0, totalHours: 7, deepHours: 1, remHours: 2, coreHours: 4)
+        let imported = HealthKitSync.buildImport(
+            quantities: quantities, mindful: [(date: t0, value: 12)],
+            sleep: .init(nights: [night], vacatedHours: [t0: 1.5]), now: t0)
+
+        XCTAssertEqual(imported.metrics.count, 1)
+        let entry = try XCTUnwrap(imported.metrics.first)
+        XCTAssertEqual(entry.date, DateFormatting.dateString(t0))
+        for (index, row) in rows.enumerated() {
+            XCTAssertEqual(entry[keyPath: row.field], Double(index + 1) / 128 * row.scale, row.identifier.rawValue)
+        }
+        XCTAssertEqual(entry.mindfulMinutes, 12)
+        XCTAssertEqual(entry.sleepHours, 7)
+        XCTAssertEqual(entry.sleepDeepHours, 1)
+        XCTAssertEqual(entry.sleepRemHours, 2)
+        XCTAssertEqual(entry.sleepCoreHours, 4)
+        XCTAssertEqual(imported.vacatedSleep, [DateFormatting.dateString(t0): 1.5])
+    }
+
+    func testBodyReadingsAreStoredWithTheirUnitsAndScale() {
+        XCTAssertEqual(HealthKitSync.weightReading.identifier, .bodyMass)
+        XCTAssertEqual(HealthKitSync.weightReading.unit, HKUnit(from: "lb"))
+        XCTAssertEqual(HealthKitSync.weightReading.aggregation, .average)
+        XCTAssertEqual(HealthKitSync.bodyFatReading.identifier, .bodyFatPercentage)
+        XCTAssertEqual(HealthKitSync.bodyFatReading.unit, HKUnit(from: "%"))
+        XCTAssertEqual(HealthKitSync.bmiReading.identifier, .bodyMassIndex)
+        XCTAssertEqual(HealthKitSync.bmiReading.unit, HKUnit(from: "count"))
+
+        var data = AppData.empty
+        XCTAssertTrue(HealthKitSync.applyBodyReadings(
+            weight: (150, t0), bodyFat: (0.25, t0), bmi: (23, t0), to: &data))
+        XCTAssertEqual(data.bodyEntries.count, 1)
+        XCTAssertEqual(data.bodyEntries.first?.weightLbs, 150)
+        XCTAssertEqual(data.bodyEntries.first?.bodyFatPct, 25)
+        XCTAssertEqual(data.profile.lifestyle.bmi, 23)
+        XCTAssertFalse(HealthKitSync.applyBodyReadings(
+            weight: (150, t0), bodyFat: (0.25, t0), bmi: (23, t0), to: &data))
+    }
+
+    func testAverageSleepNeedsThreeNightsAndUsesTheLatestThirty() throws {
+        func average(_ hours: [Double]) throws -> Double? {
+            let nights = try hours.enumerated().map { index, total in
+                let date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: index - hours.count, to: t0))
+                return SleepEngine.Night(date: date, totalHours: total, deepHours: 0, remHours: 0, coreHours: total)
+            }
+            return HealthKitSync.buildImport(
+                quantities: [:], mindful: [], sleep: .init(nights: nights), now: t0).avgSleep
+        }
+        XCTAssertNil(try average([8, 8]))
+        XCTAssertEqual(try average([7, 8, 9]), 8)
+        XCTAssertEqual(try average([2, 2, 2] + Array(repeating: 8, count: 30)), 8)
+    }
+
+    func testImportedExerciseFeedsTheWeeklyMinutes() throws {
+        let days = try (0..<3).map { offset in
+            (date: try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -offset, to: t0)), value: 31.0)
+        }
+        let imported = HealthKitSync.buildImport(
+            quantities: [.appleExerciseTime: days], mindful: [], sleep: .init(), now: t0)
+        XCTAssertEqual(imported.weeklyMinutes, 90)
+        XCTAssertEqual(imported.metrics.map(\.date), imported.metrics.map(\.date).sorted())
+        XCTAssertEqual(imported.metrics.count, 3)
     }
 }
 #endif

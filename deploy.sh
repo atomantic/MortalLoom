@@ -61,8 +61,6 @@ BUILD_DIR="$SCRIPT_DIR/build"
 SCHEME_IOS="MortalLoom_iOS"
 SCHEME_MACOS="MortalLoom_macOS"
 SCHEME_WATCH="MortalLoom_watchOS"
-SCHEME_TEST="MortalLoom_iOS"
-TEST_BUNDLE="MortalLoomTests_iOS"
 APP_NAME="MortalLoom"
 
 AVAILABLE_SCHEMES=$(xcodebuild -project "$PROJECT" -list 2>/dev/null || true)
@@ -147,46 +145,8 @@ xcodegen generate
 
 if ! $SKIP_TESTS; then
     echo "🧪 Running tests..."
-    DESTINATION=$(
-        SIMINFO=$(xcrun simctl list devices available -j | python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-preferred = ['iPhone 17 Pro', 'iPhone 17', 'iPhone 16 Pro', 'iPhone 16', 'iPhone 15']
-for name in preferred:
-    for runtime, devices in data.get('devices', {}).items():
-        if 'iOS' not in runtime:
-            continue
-        parts = runtime.replace('com.apple.CoreSimulator.SimRuntime.iOS-', '').split('-')
-        os_ver = '.'.join(parts)
-        for d in devices:
-            if d.get('isAvailable') and d.get('name') == name:
-                print(f'{name},{os_ver}'); sys.exit(0)
-for runtime, devices in data.get('devices', {}).items():
-    if 'iOS' not in runtime:
-        continue
-    parts = runtime.replace('com.apple.CoreSimulator.SimRuntime.iOS-', '').split('-')
-    os_ver = '.'.join(parts)
-    for d in devices:
-        if d.get('isAvailable') and 'iPhone' in d.get('name', ''):
-            print(f\"{d['name']},{os_ver}\"); sys.exit(0)
-" 2>/dev/null)
-        SIM_NAME="${SIMINFO%%,*}"
-        SIM_OS="${SIMINFO##*,}"
-        if [ -n "$SIM_NAME" ] && [ -n "$SIM_OS" ]; then
-            echo "platform=iOS Simulator,name=$SIM_NAME,OS=$SIM_OS"
-        else
-            echo "platform=iOS Simulator,name=iPhone 16,OS=18.6"
-        fi
-    )
-    echo "📱 Test destination: $DESTINATION"
-    if ! xcodebuild test \
-        -project "$PROJECT" \
-        -scheme "$SCHEME_TEST" \
-        -only-testing:"$TEST_BUNDLE" \
-        -destination "$DESTINATION" \
-        -configuration Debug \
-        CODE_SIGNING_ALLOWED=NO \
-        -quiet; then
+    # Preserve the existing full iOS unit gate for every selected release platform.
+    if ! ./scripts/test-native.sh --ios --project-ready; then
         echo "❌ iOS unit tests failed — deployment stopped before archiving." >&2
         exit 1
     fi

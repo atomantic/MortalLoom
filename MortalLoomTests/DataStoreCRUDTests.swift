@@ -50,6 +50,68 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertTrue(data.alcoholDrinks.isEmpty)
     }
 
+    func testConcurrentAlcoholQuickAddsEachCount() async {
+        let preset = AlcoholPreset(name: "IPA", oz: 12, abv: 6)
+        async let first = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
+        async let second = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
+        let saved = await [first, second]
+        XCTAssertEqual(saved, [true, true])
+        var data = await DataStore.shared.getData()
+        XCTAssertEqual(data.alcoholDrinks.map(\.count), [2])
+
+        // From an existing count of 1, two more taps both land.
+        for index in data.alcoholDrinks.indices { data.alcoholDrinks[index].count = 1 }
+        await DataStore.shared.setInMemory(data)
+        async let third = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
+        async let fourth = DataStore.shared.logAlcoholPreset(preset, date: "2026-01-01")
+        _ = await (third, fourth)
+        data = await DataStore.shared.getData()
+        XCTAssertEqual(data.alcoholDrinks.map(\.count), [3])
+
+        await DataStore.shared.logAlcoholPreset(AlcoholPreset(name: "Stout", oz: 12, abv: 6), date: "2026-01-01")
+        await DataStore.shared.logAlcoholPreset(preset, date: "2026-01-02")
+        data = await DataStore.shared.getData()
+        XCTAssertEqual(data.alcoholDrinks.map(\.count), [3, 1, 1])
+    }
+
+    func testConcurrentNicotineQuickAddsEachCount() async {
+        let preset = NicotinePreset(name: "Zyn 6mg", mgPerUnit: 6)
+        async let first = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
+        async let second = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
+        let saved = await [first, second]
+        XCTAssertEqual(saved, [true, true])
+        var data = await DataStore.shared.getData()
+        XCTAssertEqual(data.nicotineEntries.map(\.count), [2])
+
+        // From an existing count of 1, two more taps both land.
+        for index in data.nicotineEntries.indices { data.nicotineEntries[index].count = 1 }
+        await DataStore.shared.setInMemory(data)
+        async let third = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
+        async let fourth = DataStore.shared.logNicotinePreset(preset, date: "2026-01-01")
+        _ = await (third, fourth)
+        data = await DataStore.shared.getData()
+        XCTAssertEqual(data.nicotineEntries.map(\.count), [3])
+
+        await DataStore.shared.logNicotinePreset(NicotinePreset(name: "Zyn 3mg", mgPerUnit: 3), date: "2026-01-01")
+        await DataStore.shared.logNicotinePreset(preset, date: "2026-01-02")
+        data = await DataStore.shared.getData()
+        XCTAssertEqual(data.nicotineEntries.map(\.count), [3, 1, 1])
+    }
+
+    func testRefusedQuickAddReportsFailure() async {
+        var invalid = AppData.empty
+        invalid.profile.levTargetAge = 0 // `save` refuses this store
+        await DataStore.shared.setInMemory(invalid)
+
+        let drinkSaved = await DataStore.shared.logAlcoholPreset(AlcoholPreset.defaults[0], date: "2026-01-01")
+        let entrySaved = await DataStore.shared.logNicotinePreset(NicotinePreset.defaults[0], date: "2026-01-01")
+        XCTAssertFalse(drinkSaved)
+        XCTAssertFalse(entrySaved)
+        let data = await DataStore.shared.getData()
+        XCTAssertTrue(data.alcoholDrinks.isEmpty)
+        XCTAssertTrue(data.nicotineEntries.isEmpty)
+    }
+
     func testUpdateUnknownAlcoholDrinkIsNoOp() async {
         await DataStore.shared.addAlcoholDrink(AlcoholDrink(name: "IPA", oz: 12, abv: 6, date: "2026-01-01"))
         // An edit targeting an id that isn't present must not append a phantom row.
@@ -479,6 +541,47 @@ final class DataStoreCRUDTests: XCTestCase {
         XCTAssertEqual(persisted.profile, draft)
         XCTAssertEqual(persisted.goals, [goal])
         XCTAssertEqual(try Data(contentsOf: local), try Data(contentsOf: cloud))
+    }
+
+    func testUpdateGoalsSavesAllOrNoneAndRetriesOnceAfterCloudRefusal() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let waiting = dir.appendingPathComponent("waiting")
+        let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: {
+            FileManager.default.fileExists(atPath: waiting.path) ? .notDownloaded : .current
+        })
+        var seeded = AppData.empty
+        seeded.goals = [Goal(title: "North Star"), Goal(title: "Pillar")]
+        let initial = try JSONEncoder().encode(seeded)
+        try initial.write(to: cloud)
+        let originals = await store.getData().goals
+        var drafts = originals
+        drafts[0].checkIns.append(GoalCheckIn(progressPct: 0, note: "Monthly rethink"))
+        drafts[1].status = .abandoned
+
+        try Data().write(to: waiting)
+        let refused = await store.updateGoals(drafts, replacing: originals)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(try Data(contentsOf: local), initial)
+        XCTAssertEqual(try Data(contentsOf: cloud), initial)
+
+        try FileManager.default.removeItem(at: waiting)
+        let saved = await store.updateGoals(drafts, replacing: originals)
+        XCTAssertTrue(saved)
+        let persisted = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: cloud))
+        XCTAssertEqual(persisted.goals, drafts)
+
+        // One goal that can't be merged holds back the others.
+        var next = drafts
+        next[0].title = "Renamed"
+        let missing = Goal(title: "Deleted elsewhere")
+        let partial = await store.updateGoals(next + [missing], replacing: drafts + [missing])
+        XCTAssertFalse(partial)
+        let after = await store.getData()
+        XCTAssertEqual(after.goals, drafts)
     }
 
     func testSaveProfileAndCountdownMode() async {

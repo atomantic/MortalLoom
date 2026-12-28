@@ -839,6 +839,42 @@ final class DateFormattingTests: XCTestCase {
     func testInvalidDate() {
         XCTAssertNil(DateFormatting.dateFromString("not-a-date"))
         XCTAssertNil(DateFormatting.dateFromString(""))
+        XCTAssertNil(DateFormatting.dateFromString("2026-02-30"))
+        XCTAssertNil(DateFormatting.dateFromString("2026-13-45"))
+        XCTAssertNil(DateFormatting.dateFromString("2026-+3-01"))
+    }
+
+    func testDatesSkippedByMidnightClockChangeParseAndRoundTrip() {
+        let originalTZ = getenv("TZ").map { String(cString: $0) }
+        defer {
+            if let originalTZ { setenv("TZ", originalTZ, 1) } else { unsetenv("TZ") }
+            NSTimeZone.resetSystemTimeZone()
+        }
+
+        // Expected value is the first instant that exists on that local day (the end of the skipped 00:00).
+        let cases: [(zone: String, day: String, firstInstantUTC: String)] = [
+            ("America/Santiago", "2026-09-06", "2026-09-06T04:00:00Z"),
+            ("Africa/Cairo", "2026-04-24", "2026-04-23T22:00:00Z"),
+            ("America/Sao_Paulo", "1987-10-25", "1987-10-25T03:00:00Z"),
+        ]
+        let utc = ISO8601DateFormatter()
+        for (zone, day, instant) in cases {
+            setenv("TZ", zone, 1)
+            NSTimeZone.resetSystemTimeZone()
+            let date = DateFormatting.dateFromString(day)
+            XCTAssertEqual(date, utc.date(from: instant), "\(day) in \(zone) should resolve to its first valid instant")
+            if let date {
+                XCTAssertEqual(DateFormatting.dateString(date), day, "\(day) in \(zone) should round trip")
+            }
+        }
+    }
+
+    func testOrdinaryDatesStillParseToMidnight() {
+        let date = DateFormatting.dateFromString("2026-03-15")
+        XCTAssertNotNil(date)
+        if let date {
+            XCTAssertEqual(date, Calendar.current.startOfDay(for: date))
+        }
     }
 
     func testDateFormattingFollowsTimeZoneChangeAfterFirstUse() {
@@ -1209,6 +1245,41 @@ final class GoalEngineTests: XCTestCase {
         XCTAssertNotNil(projection.daysToCompletion)
         XCTAssertGreaterThan(projection.weeklyProgressRate, 0)
         XCTAssertEqual(projection.urgencyLevel, .onTrack)
+    }
+
+    private func projectCheckIns(_ checkIns: [(daysAgo: Int, pct: Double)]) -> GoalEngine.GoalProjection {
+        func day(_ ago: Int) -> String {
+            DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -ago, to: now)!)
+        }
+        var goal = Goal(title: "Flat", createdDate: day(30))
+        goal.checkIns = checkIns.map { GoalCheckIn(date: day($0.daysAgo), progressPct: $0.pct) }
+        return GoalEngine.project(
+            goal: goal, deathDate: deathDate, healthyCognitiveDate: cognitiveDate,
+            now: now, daysSinceLastCheckInOverride: 0
+        )
+    }
+
+    func testProjectionRepeatCheckInAtSameProgressUsesCreatedDatePace() {
+        let projection = projectCheckIns([(7, 50), (0, 50)])
+        // 50% over the 30 days since creation => 30 days left.
+        XCTAssertEqual(projection.daysToCompletion, 30)
+        XCTAssertFalse(projection.exceedsLifespan)
+        XCTAssertFalse(projection.exceedsCognitiveYears)
+        XCTAssertEqual(projection.urgencyLevel, .onTrack)
+    }
+
+    func testProjectionLongFlatPeriodSlowsProjectedDate() {
+        let earlier = projectCheckIns([(20, 50), (15, 50)])
+        let later = projectCheckIns([(20, 50), (0, 50)])
+        XCTAssertEqual(earlier.daysToCompletion, 15)
+        XCTAssertEqual(later.daysToCompletion, 30)
+    }
+
+    func testProjectionLowerLatestValueUsesCreatedDatePace() {
+        let projection = projectCheckIns([(7, 60), (0, 50)])
+        XCTAssertEqual(projection.daysToCompletion, 30)
+        XCTAssertFalse(projection.exceedsLifespan)
+        XCTAssertFalse(projection.exceedsCognitiveYears)
     }
 
     func testProjectionSlippage() {
@@ -3185,6 +3256,23 @@ final class RecommendationEngineTests: XCTestCase {
         XCTAssertNil(uploadRec.targetGenomeFindingKey)
     }
 
+    func testAddEpigeneticRecommendationTargetsBioAgeTab() {
+        let recs = RecommendationEngine.generate(
+            lifestyle: optimalLifestyle,
+            alcoholRisk: .low,
+            hasGenomeData: true,
+            hasEpigeneticData: false,
+            hasBloodTests: true
+        )
+        guard let epiRec = recs.first(where: { $0.id == "add-epigenetic" }) else {
+            XCTFail("add-epigenetic recommendation missing")
+            return
+        }
+        XCTAssertEqual(epiRec.targetPage, AppPage.genome.rawValue)
+        XCTAssertEqual(epiRec.targetGenomeTab, .bioAge)
+        XCTAssertNil(epiRec.targetGenomeFindingKey)
+    }
+
     func testGenomeRecommendationsPopulateFindingKeyAndGenomeTab() {
         let apoe = APOEResult(
             haplotype: "\u{03B5}3/\u{03B5}4",
@@ -3202,7 +3290,7 @@ final class RecommendationEngineTests: XCTestCase {
                 conditions: ["Familial Hypercholesterolemia"],
                 reviewStars: 4,
                 significance: "Pathogenic",
-                submissions: 5
+                submissions: 5, alt: "G"
             )
         )
         let summary = GenomeScanSummary(
@@ -4604,5 +4692,28 @@ final class SheetScrollProgressTests: XCTestCase {
         XCTAssertEqual(percent(at: 230), 75)
         XCTAssertEqual(percent(at: 480), 100)
         XCTAssertEqual(percent(at: 520), 100) // bottom rubber-banding
+    }
+}
+
+/// Issue #224: screens reload when the calendar day changes.
+final class DayChangeRefreshTests: XCTestCase {
+    func testPostsDataDidSyncOnceForANewDayWhenReady() {
+        let center = NotificationCenter()
+        let posted = XCTNSNotificationExpectation(name: .dataDidSync, object: nil, notificationCenter: center)
+        posted.assertForOverFulfill = true
+        XCTAssertTrue(DayChangeRefresh.run(lastDay: "2026-03-01", today: "2026-03-02",
+                                           isReady: true, notifications: center))
+        wait(for: [posted], timeout: 1)
+    }
+
+    func testPostsNothingForSameDayOrBeforeStoreIsReady() {
+        let center = NotificationCenter()
+        let posted = XCTNSNotificationExpectation(name: .dataDidSync, object: nil, notificationCenter: center)
+        posted.isInverted = true
+        XCTAssertFalse(DayChangeRefresh.run(lastDay: "2026-03-02", today: "2026-03-02",
+                                            isReady: true, notifications: center))
+        XCTAssertFalse(DayChangeRefresh.run(lastDay: "2026-03-01", today: "2026-03-02",
+                                            isReady: false, notifications: center))
+        wait(for: [posted], timeout: 0.1)
     }
 }

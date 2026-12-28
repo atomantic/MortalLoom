@@ -34,6 +34,12 @@ Use only the disposable account and fictional data from this test. Keep the expo
 - [ ] **Ambiguous copies.** With both apps closed, rename the main file again and put a more recently modified, different test export under another numbered name. Verify no automatic creation. On the phone, choose **Recovery → Review iCloud Copies…**, inspect the counts and cancel. Return the original filename on the Mac. The notice should disappear on the phone without a tap.
 - [ ] **Clean device.** Repeat the rename with a clean sandbox on the receiving device. Verify no onboarding or automatic writes. Select **Review iCloud Copies…**, choose the expected test copy and confirm **Use This Copy**. Verify the main file returns, the chosen original remains intact and no export or file picker was required.
 
+## Restore from a device backup
+
+Use a second test iPhone, or erase the test phone, signed in to account **A**. Keep the exports above.
+
+- [ ] **Restored copy waits for iCloud.** Note the goals on both devices, then back up the phone with a Finder backup or iCloud Backup. Add a goal `QA After Backup` on Mac and let it upload. Restore the backup to the erased or second phone, open MortalLoom as soon as it appears and leave it active. It must not report a different account. It may show **Checking iCloud copies** first, and then opens without a tap once the file arrives. Expect `QA After Backup`, no onboarding, no edit that reverts the Mac and no `MortalLoom 2.json` or conflict in the container. **Settings → Browse iCloud Recovery Copies…** should list the older restored copy as **Earlier local copy**. Do not choose **Restore This Device’s Copy…** during this check. Record whether the waiting screen appeared. Mark **Blocked** if the file arrived before the first launch.
+
 ## Genome deletion
 
 Use only a synthetic variant file and the disposable test account. Run Reset All Data last.

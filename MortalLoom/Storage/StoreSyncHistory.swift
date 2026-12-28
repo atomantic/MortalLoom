@@ -41,10 +41,41 @@ struct StoreSyncHistory {
         try fm.removeItemIfPresent(at: legacyOwner)
     }
 
+    /// The history of the account that owns the local copy, which stays
+    /// reachable while signed out. Nil for a store that never synced.
+    static func localOwner(in directory: URL) throws -> StoreSyncHistory? {
+        try migrateLegacyOwnerIfNeeded(in: directory)
+        do {
+            let scope = try String(contentsOf: ownerURL(forHistoryDirectory: directory), encoding: .utf8)
+            return StoreSyncHistory(directory: directory, scope: scope)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
+    }
+
     func matchesLocalOwner() throws -> Bool {
-        try Self.migrateLegacyOwnerIfNeeded(in: directory)
-        do { return try String(contentsOf: owner, encoding: .utf8) == scope }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return true }
+        try Self.localOwner(in: directory).map { $0.scope == scope } ?? true
+    }
+
+    /// True when the owner marker names this account but nothing records what
+    /// it synced, as after a device restore: backups keep the marker and omit
+    /// this directory. A pending marker for any bytes is this device's own
+    /// record, such as an interrupted first upload.
+    func hasOwnerWithoutSyncRecord() throws -> Bool {
+        try Self.localOwner(in: directory)?.scope == scope
+            && lastVerified() == nil
+            && Self.existingData(at: pending) == nil
+    }
+
+    /// True if an edit on top of `bytes` can be queued for a three-way merge.
+    /// Throws rather than answering no when the history can't be read.
+    func canQueueEdit(over bytes: Data) throws -> Bool {
+        try Self.existingData(at: baseline) == bytes
+            || Self.existingData(at: pending) == Data(SharedStoreDocument.signature(bytes).utf8)
+    }
+
+    /// Nil only for a file that is confirmed absent; other read failures throw.
+    static func existingData(at url: URL) throws -> Data? {
+        do { return try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
     }
 
     func lastVerified() -> Data? { verified(at: baseline) }

@@ -22,10 +22,9 @@ enum ClinVarService {
     /// `ISO8601DateFormatter` is thread-safe in practice (Apple NSHipster docs, OSS tests).
     nonisolated(unsafe) private static let iso8601Formatter = ISO8601DateFormatter()
 
+    /// Whole terms of a ClinicalSignificance value that put a variant in the index.
     private static let actionableSignificance: Set<String> = [
-        "pathogenic", "likely pathogenic", "pathogenic/likely pathogenic",
-        "risk factor", "drug response", "association", "protective", "affects",
-        "pathogenic, risk factor", "likely pathogenic, risk factor"
+        "pathogenic", "likely pathogenic", "risk factor", "drug response", "association", "protective", "affects"
     ]
 
     private static let reviewStars: [String: Int] = [
@@ -49,21 +48,29 @@ enum ClinVarService {
 
     // MARK: - File Paths
 
-    private static let indexFileName = "clinvar-index.json"
-    private static let metaFileName = "clinvar-meta.json"
+    // Renamed when the format changes, so an index another app version left in iCloud
+    // is never read as this one
+    private static let indexFileName = "clinvar-index-v3.json"
+    private static let metaFileName = "clinvar-meta-v3.json"
+    /// Older formats: without variant letters, which matched people who do not carry the variant,
+    /// then with conflicting classifications labeled pathogenic.
+    private static let legacyFileNames = [
+        "clinvar-index.json", "clinvar-meta.json", "clinvar-index-v2.json", "clinvar-meta-v2.json"
+    ]
 
-    static var indexFileURL: URL {
+    private static func newestFileURL(_ name: String, local: URL, cloud: URL?) -> URL {
         FileManager.default.newerOf(
-            cloud: DataStore.iCloudDocumentsDirectory?.appendingPathComponent(indexFileName),
-            local: DataStore.localDocumentsDirectory.appendingPathComponent(indexFileName)
+            cloud: cloud?.appendingPathComponent(name),
+            local: local.appendingPathComponent(name)
         )
     }
 
-    static var metaFileURL: URL {
-        FileManager.default.newerOf(
-            cloud: DataStore.iCloudDocumentsDirectory?.appendingPathComponent(metaFileName),
-            local: DataStore.localDocumentsDirectory.appendingPathComponent(metaFileName)
-        )
+    private static func fileURLs(_ names: [String], local: URL, cloud: URL?) -> [URL] {
+        [local, cloud].compactMap { $0 }.flatMap { directory in names.map { directory.appendingPathComponent($0) } }
+    }
+
+    private static func anyFileExists(_ urls: [URL]) -> Bool {
+        urls.contains { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     // MARK: - Status
@@ -73,20 +80,30 @@ enum ClinVarService {
         var variantCount: Int?
         var syncedAt: String?
         var downloadSizeMB: Double?
+        /// Only an index in an old format is saved, so it has to be downloaded again.
+        var outdated: Bool?
     }
 
-    static func getStatus() -> SyncStatus {
-        guard let data = try? Data(contentsOf: metaFileURL),
-              let status = try? JSONDecoder().decode(SyncStatus.self, from: data) else {
-            return SyncStatus(synced: false)
+    static func getStatus(
+        local: URL = DataStore.localDocumentsDirectory,
+        cloud: URL? = DataStore.iCloudDocumentsDirectory
+    ) -> SyncStatus {
+        guard let data = try? Data(contentsOf: newestFileURL(metaFileName, local: local, cloud: cloud)),
+              let status = try? JSONDecoder().decode(SyncStatus.self, from: data),
+              FileManager.default.fileExists(atPath: newestFileURL(indexFileName, local: local, cloud: cloud).path) else {
+            let outdated = anyFileExists(fileURLs(legacyFileNames, local: local, cloud: cloud))
+            return SyncStatus(synced: false, outdated: outdated ? true : nil)
         }
         return status
     }
 
     // MARK: - Load Index
 
-    static func loadIndex() -> [String: ClinVarEntry]? {
-        guard let data = try? Data(contentsOf: indexFileURL) else { return nil }
+    static func loadIndex(
+        local: URL = DataStore.localDocumentsDirectory,
+        cloud: URL? = DataStore.iCloudDocumentsDirectory
+    ) -> ClinVarIndex? {
+        guard let data = try? Data(contentsOf: newestFileURL(indexFileName, local: local, cloud: cloud)) else { return nil }
         return GenomeEngine.parseClinVarIndex(data: data)
     }
 
@@ -162,9 +179,10 @@ enum ClinVarService {
 
         let encoder = JSONEncoder()
         let indexData = try encoder.encode(index)
+        let variantCount = index.values.reduce(0) { $0 + $1.count }
         let meta = SyncStatus(
             synced: true,
-            variantCount: index.count,
+            variantCount: variantCount,
             syncedAt: iso8601Formatter.string(from: Date()),
             downloadSizeMB: sizeMB
         )
@@ -182,7 +200,11 @@ enum ClinVarService {
             try? metaData.write(to: cloud.appendingPathComponent(metaFileName), options: [.atomic, .completeFileProtectionUnlessOpen])
         }
 
-        onProgress("Done — \(index.count) actionable variants indexed")
+        for url in fileURLs(legacyFileNames, local: local, cloud: DataStore.iCloudDocumentsDirectory) {
+            try? FileManager.default.removeItemIfPresent(at: url)
+        }
+
+        onProgress("Done — \(variantCount) actionable variants indexed")
         return meta
     }
 
@@ -194,7 +216,7 @@ enum ClinVarService {
         response: URLResponse,
         limits: Limits = Limits(),
         onProgress: @Sendable @escaping (String) -> Void
-    ) throws -> (index: [String: ClinVarEntry], sizeMB: Double) {
+    ) throws -> (index: ClinVarIndex, sizeMB: Double) {
         defer { try? FileManager.default.removeItem(at: tempFileURL) }
 
         guard isCompleteDownload(response) else {
@@ -227,7 +249,7 @@ enum ClinVarService {
         _ data: Data,
         limits: Limits = Limits(),
         onProgress: @Sendable @escaping (String) -> Void
-    ) throws -> [String: ClinVarEntry] {
+    ) throws -> ClinVarIndex {
         // `withUnsafeBytes` is zero-based even when `data` is a slice
         try data.withUnsafeBytes { gzip in
             let deflate = gzip[try deflateRange(in: gzip)].bindMemory(to: UInt8.self)
@@ -247,8 +269,10 @@ enum ClinVarService {
             stream.pointee.src_ptr = source
             stream.pointee.src_size = deflate.count
 
-            var index: [String: ClinVarEntry] = [:]
-            var headerColumns: [String: Int] = [:]
+            var index: ClinVarIndex = [:]
+            var severities: [String: String?] = [:]  // by significance text, which repeats across rows
+            var columns: [Column?] = []  // which column to read at each position, from the header
+            var fields = [Range<Int>?](repeating: nil, count: Column.allCases.count)
             var lineCount = 0
             var line: [UInt8] = []  // bytes of the line still being assembled
             var decompressedBytes = 0
@@ -261,7 +285,11 @@ enum ClinVarService {
 
             func finishLine() throws {
                 lineCount += 1
-                processLine(String(decoding: line, as: UTF8.self), lineCount: lineCount, headerColumns: &headerColumns, index: &index)
+                if lineCount == 1 {
+                    columns = parseHeader(String(decoding: line, as: UTF8.self))
+                } else {
+                    line.withUnsafeBufferPointer { processRow($0, columns: columns, fields: &fields, severities: &severities, index: &index) }
+                }
                 line.removeAll(keepingCapacity: true)
                 guard index.count <= limits.maxIndexEntries else { throw ClinVarError.parseError }
 
@@ -353,98 +381,199 @@ enum ClinVarService {
     }
 
     // MARK: - Process Single TSV Line
+    //
+    // Most rows are rejected, so fields are located and tested as bytes, and only a row
+    // that passes the rsID, type, assembly, origin and letter filters is turned into strings.
 
-    private static func processLine(
-        _ line: String,
-        lineCount: Int,
-        headerColumns: inout [String: Int],
-        index: inout [String: ClinVarEntry]
-    ) {
-        // Parse header
-        if lineCount == 1 {
-            let headerLine = line.hasPrefix("#") ? String(line.dropFirst()) : line
-            for (i, col) in headerLine.split(separator: "\t").enumerated() {
-                headerColumns[col.trimmingCharacters(in: .whitespaces)] = i
+    /// The columns the index reads.
+    private enum Column: Int, CaseIterable {
+        case rsid, type, significance, assembly, origin, gene, phenotypes, reviewStatus, submitters, alternate
+
+        var header: String {
+            switch self {
+            case .rsid: "RS# (dbSNP)"
+            case .type: "Type"
+            case .significance: "ClinicalSignificance"
+            case .assembly: "Assembly"
+            case .origin: "Origin"
+            case .gene: "GeneSymbol"
+            case .phenotypes: "PhenotypeList"
+            case .reviewStatus: "ReviewStatus"
+            case .submitters: "NumberSubmitters"
+            case .alternate: "AlternateAlleleVCF"
             }
-            return
+        }
+    }
+
+    /// Map each position in the header to the column read there, ending at the last one needed.
+    private static func parseHeader(_ line: String) -> [Column?] {
+        let headerLine = line.hasPrefix("#") ? String(line.dropFirst()) : line
+        var positions: [String: Int] = [:]
+        for (i, col) in headerLine.split(separator: "\t").enumerated() {
+            positions[col.trimmingCharacters(in: .whitespaces)] = i
         }
 
-        let cols = line.split(separator: "\t", omittingEmptySubsequences: false).map { String($0) }
+        let needed = Column.allCases.compactMap { column in positions[column.header].map { (column, $0) } }
+        var columns = [Column?](repeating: nil, count: needed.map { $0.1 + 1 }.max() ?? 0)
+        for (column, position) in needed { columns[position] = column }
+        return columns
+    }
 
-        guard let rsCol = headerColumns["RS# (dbSNP)"],
-              rsCol < cols.count else { return }
+    private typealias Field = Slice<UnsafeBufferPointer<UInt8>>
 
-        let rawRsid = cols[rsCol].trimmingCharacters(in: .whitespaces)
-        if rawRsid.isEmpty || rawRsid == "-1" || rawRsid == "-" { return }
-        let rsid = rawRsid.hasPrefix("rs") ? rawRsid : "rs\(rawRsid)"
-
-        // Must be single nucleotide variant
-        guard let typeCol = headerColumns["Type"],
-              typeCol < cols.count,
-              cols[typeCol].trimmingCharacters(in: .whitespaces).lowercased() == "single nucleotide variant" else { return }
-
-        // Must be actionable significance
-        guard let sigCol = headerColumns["ClinicalSignificance"],
-              sigCol < cols.count else { return }
-        let rawSig = cols[sigCol].trimmingCharacters(in: .whitespaces)
-        let sigLower = rawSig.lowercased()
-        let isActionable = actionableSignificance.contains(where: { sigLower.contains($0) })
-        if !isActionable { return }
-
-        // Assembly filter
-        if let asmCol = headerColumns["Assembly"], asmCol < cols.count {
-            let asm = cols[asmCol].trimmingCharacters(in: .whitespaces)
-            if !asm.isEmpty && asm != "GRCh37" && asm != "GRCh38" { return }
+    /// Record where each needed column lies in `line`. A column the line is too short for stays nil.
+    private static func locateFields(in line: UnsafeBufferPointer<UInt8>, columns: [Column?], fields: inout [Range<Int>?]) {
+        for i in fields.indices { fields[i] = nil }
+        var start = 0
+        for column in columns {
+            let end = line[start...].firstIndex(of: UInt8(ascii: "\t")) ?? line.count
+            if let column { fields[column.rawValue] = start..<end }
+            if end == line.count { return }
+            start = end + 1
         }
+    }
+
+    /// `field` without surrounding whitespace, matching `trimmingCharacters(in: .whitespaces)`.
+    private static func trimmed(_ field: Field) -> Field {
+        var field = field
+        while field.first == UInt8(ascii: " ") { field = field.dropFirst() }
+        while field.last == UInt8(ascii: " ") { field = field.dropLast() }
+        // Only a non-ASCII edge can still be whitespace (a no-break space, say)
+        guard (field.first ?? 0) >= 0x80 || (field.last ?? 0) >= 0x80 else { return field }
+
+        let scalars = String(decoding: field, as: UTF8.self).unicodeScalars
+        func width(of whitespace: some Sequence<Unicode.Scalar>) -> Int {
+            whitespace.prefix(while: CharacterSet.whitespaces.contains).reduce(0) { $0 + UTF8.width($1) }
+        }
+        let leading = width(of: scalars)
+        guard leading < field.count else { return field.prefix(0) }
+        return field.dropFirst(leading).dropLast(width(of: scalars.reversed()))
+    }
+
+    /// Bytes match like characters only in ASCII: a combining mark joins the character before it.
+    private static func isASCII(_ bytes: some Sequence<UInt8>) -> Bool {
+        bytes.allSatisfy { $0 < 0x80 }
+    }
+
+    private static func contains(_ field: Field, _ text: String) -> Bool {
+        guard isASCII(field) else { return String(decoding: field, as: UTF8.self).contains(text) }
+        let needle = text.utf8
+        guard field.count >= needle.count else { return false }
+        return (field.startIndex...(field.endIndex - needle.count)).contains { field[$0...].starts(with: needle) }
+    }
+
+    /// The index severity for a ClinicalSignificance value, or nil if it is not actionable.
+    private static func severity(of significance: String) -> String? {
+        // Compared term by term: "conflicting classifications of pathogenicity" means labs
+        // disagree, so the words inside it must not count.
+        let terms = Set(significance.lowercased()
+            .split { ";,/".contains($0) }
+            .map { $0.trimmingCharacters(in: .whitespaces) })
+            .intersection(actionableSignificance)
+        guard !terms.isEmpty else { return nil }
+        if terms.contains("pathogenic") || terms.contains("likely pathogenic") { return "pathogenic" }
+        if terms.contains("protective") { return "protective" }
+        if terms.contains("drug response") { return "drug_response" }
+        return "risk_factor"
+    }
+
+    private static let bases = Array("ACGT".utf8)
+
+    private static func processRow(
+        _ line: UnsafeBufferPointer<UInt8>,
+        columns: [Column?],
+        fields: inout [Range<Int>?],
+        severities: inout [String: String?],
+        index: inout ClinVarIndex
+    ) {
+        locateFields(in: line, columns: columns, fields: &fields)
+        func field(_ column: Column) -> Field? {
+            fields[column.rawValue].map { trimmed(line[$0]) }
+        }
+        func string(_ field: Field?) -> String {
+            field.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        }
+
+        guard let rsidField = field(.rsid),
+              !rsidField.isEmpty,
+              !rsidField.elementsEqual("-1".utf8),
+              !rsidField.elementsEqual("-".utf8) else { return }
+
+        // Must be single nucleotide variant, in any letter case
+        guard let type = field(.type),
+              type.lazy.map({ UInt8(ascii: "A")...UInt8(ascii: "Z") ~= $0 ? $0 | 0x20 : $0 })
+                  .elementsEqual("single nucleotide variant".utf8) else { return }
+
+        // Only the GRCh37 row: consumer DNA files use that build, and a few positions have
+        // another letter in GRCh38. Each variant is then counted once, not once per assembly.
+        guard let assembly = field(.assembly), assembly.elementsEqual("GRCh37".utf8) else { return }
 
         // Origin filter
-        if let origCol = headerColumns["Origin"], origCol < cols.count {
-            let origin = cols[origCol].trimmingCharacters(in: .whitespaces)
-            if !origin.isEmpty && !origin.contains("germline") && origin != "not provided" { return }
+        if let origin = field(.origin),
+           !origin.isEmpty && !contains(origin, "germline") && !origin.elementsEqual("not provided".utf8) { return }
+
+        // Without a single letter ("na", or an ambiguity code) no reading can be matched.
+        // It can equal the reference letter: GRCh37 itself carries some variants (Factor V Leiden).
+        guard let altField = field(.alternate), altField.count == 1,
+              let alt = altField.first, bases.contains(alt) else { return }
+
+        // Must be actionable significance
+        guard let sigField = field(.significance) else { return }
+        let rawSig = string(sigField)
+        let cached = severities[rawSig]
+        let classified = cached ?? severity(of: rawSig)
+        // Bounded, because the text comes from the download
+        if cached == nil && severities.count < 1_000 && sigField.count <= 256 {
+            severities.updateValue(classified, forKey: rawSig)
         }
+        guard let severity = classified else { return }
 
-        let gene = headerColumns["GeneSymbol"].flatMap { $0 < cols.count ? cols[$0].trimmingCharacters(in: .whitespaces) : nil } ?? ""
-        let phenotype = headerColumns["PhenotypeList"].flatMap { $0 < cols.count ? cols[$0].trimmingCharacters(in: .whitespaces) : nil } ?? ""
-        let reviewStatus = headerColumns["ReviewStatus"].flatMap { $0 < cols.count ? cols[$0].trimmingCharacters(in: .whitespaces) : nil } ?? ""
-        let stars = reviewStars[reviewStatus] ?? 0
-
-        // Determine severity
-        var severity = "risk_factor"
-        if sigLower.contains("pathogenic") { severity = "pathogenic" }
-        else if sigLower.contains("protective") { severity = "protective" }
-        else if sigLower.contains("drug response") { severity = "drug_response" }
+        let rawRsid = string(rsidField)
+        let rsid = rawRsid.hasPrefix("rs") ? rawRsid : "rs\(rawRsid)"
+        let reviewStatus = string(field(.reviewStatus))
 
         // Clean conditions
-        let conditions = Array(Set(
-            phenotype.split(separator: ";").flatMap { $0.split(separator: "|") }
-                .map { $0.trimmingCharacters(in: .whitespaces) }
+        let phenotype = string(field(.phenotypes))
+        let phenotypes = isASCII(phenotype.utf8)
+            ? phenotype.utf8.split { $0 == UInt8(ascii: ";") || $0 == UInt8(ascii: "|") }.map { Substring($0) }
+            : phenotype.split { $0 == ";" || $0 == "|" }
+        let conditions = Set(
+            phenotypes.map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty && $0 != "not specified" && $0 != "not provided" }
-        ).prefix(5))
+        ).sorted()  // the first condition is part of a finding's saved key, so keep the order stable
 
-        // Keep best entry per rsid (highest stars + pathogenic preference)
-        if let existing = index[rsid] {
-            let existingIsSevere = existing.severity == "pathogenic"
-            let newIsSevere = severity == "pathogenic"
-            if !newIsSevere && existingIsSevere { return }
-            if stars < existing.reviewStars && !newIsSevere { return }
-            // Merge conditions
-            let merged = Array(Set(existing.conditions + conditions).prefix(8))
-            index[rsid] = ClinVarEntry(
-                gene: gene.isEmpty ? existing.gene : gene,
-                severity: newIsSevere ? severity : existing.severity,
-                conditions: merged,
-                reviewStars: max(stars, existing.reviewStars),
-                significance: rawSig,
-                submissions: existing.submissions + 1
-            )
-        } else {
-            index[rsid] = ClinVarEntry(
-                gene: gene,
-                severity: severity,
-                conditions: conditions,
-                reviewStars: stars,
-                significance: rawSig,
-                submissions: 1
+        add(ClinVarEntry(
+            gene: string(field(.gene)),
+            severity: severity,
+            conditions: Array(conditions.prefix(5)),
+            reviewStars: reviewStars[reviewStatus] ?? 0,
+            significance: rawSig,
+            submissions: Int(string(field(.submitters))),
+            alt: string(altField)
+        ), to: &index[rsid, default: []])
+    }
+
+    /// One entry per letter at an rsid. Where ClinVar has two records of the same change,
+    /// the pathogenic one is kept whole, then the better reviewed one, so conditions are
+    /// never shown under another record's classification. Equal records pool conditions.
+    private static func add(_ entry: ClinVarEntry, to entries: inout [ClinVarEntry]) {
+        func rank(_ entry: ClinVarEntry) -> (Int, Int) {
+            (entry.severity == "pathogenic" ? 1 : 0, entry.reviewStars)
+        }
+        guard let i = entries.firstIndex(where: { $0.alt == entry.alt }) else { return entries.append(entry) }
+        let kept = entries[i]
+        if rank(entry) > rank(kept) {
+            entries[i] = entry
+        } else if rank(entry) == rank(kept) && entry.significance == kept.significance {
+            // Same classification and rating: neither condition list outranks the other.
+            entries[i] = ClinVarEntry(
+                gene: kept.gene,
+                severity: kept.severity,
+                conditions: Array(Set(kept.conditions + entry.conditions).sorted().prefix(5)),
+                reviewStars: kept.reviewStars,
+                significance: kept.significance,
+                submissions: [kept.submissions, entry.submissions].compactMap { $0 }.max(),
+                alt: kept.alt
             )
         }
     }
@@ -452,21 +581,15 @@ enum ClinVarService {
     // MARK: - Delete
 
     private static var managedFileURLs: [URL] {
-        let local = DataStore.localDocumentsDirectory
-        var urls = [
-            local.appendingPathComponent(indexFileName),
-            local.appendingPathComponent(metaFileName)
-        ]
-        if let cloud = DataStore.iCloudDocumentsDirectory {
-            urls.append(cloud.appendingPathComponent(indexFileName))
-            urls.append(cloud.appendingPathComponent(metaFileName))
-        }
-        return urls
+        fileURLs(
+            [indexFileName, metaFileName] + legacyFileNames,
+            local: DataStore.localDocumentsDirectory,
+            cloud: DataStore.iCloudDocumentsDirectory
+        )
     }
 
     static func hasAnyFiles() -> Bool {
-        let fm = FileManager.default
-        return managedFileURLs.contains { fm.fileExists(atPath: $0.path) }
+        anyFileExists(managedFileURLs)
     }
 
     @discardableResult

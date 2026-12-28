@@ -45,7 +45,7 @@ final class GenomeReportTests: XCTestCase {
                 conditions: [condition],
                 reviewStars: 3,
                 significance: "",
-                submissions: 1
+                submissions: 1, alt: "A"
             )
         )
     }
@@ -128,7 +128,7 @@ final class GenomeReportTests: XCTestCase {
                 ],
                 reviewStars: 3,
                 significance: "",
-                submissions: 1
+                submissions: 1, alt: "A"
             )
         )
         let source = PriorityFindingSource.clinvar(hit)
@@ -155,7 +155,7 @@ final class GenomeReportTests: XCTestCase {
                 conditions: ["5-fluorouracil response"],
                 reviewStars: 3,
                 significance: "",
-                submissions: 1
+                submissions: 1, alt: "T"
             )
         )
         let aliasOnlySource = PriorityFindingSource.clinvar(aliasOnlyHit)
@@ -174,7 +174,7 @@ final class GenomeReportTests: XCTestCase {
                 conditions: ["5-fluorouracil response", "fluorouracil toxicity"],
                 reviewStars: 3,
                 significance: "",
-                submissions: 1
+                submissions: 1, alt: "T"
             )
         )
         let aliasSource = PriorityFindingSource.clinvar(aliasHit)
@@ -193,7 +193,7 @@ final class GenomeReportTests: XCTestCase {
                 conditions: ["clopidogrel response", "omeprazole response"],
                 reviewStars: 3,
                 significance: "",
-                submissions: 1
+                submissions: 1, alt: "A"
             )
         )
         let multiSource = PriorityFindingSource.clinvar(multiHit)
@@ -214,7 +214,7 @@ final class GenomeReportTests: XCTestCase {
                 conditions: [],
                 reviewStars: 2,
                 significance: "",
-                submissions: 1
+                submissions: 1, alt: "G"
             )
         )
         let source = PriorityFindingSource.clinvar(hit)
@@ -317,7 +317,7 @@ final class GenomeReportTests: XCTestCase {
             if case let .findingHeader(t, s, g) = block { return (t, s, g) } else { return nil }
         }.first
         XCTAssertEqual(header?.1, "Drug Response")
-        XCTAssertEqual(header?.2, "A/A")
+        XCTAssertEqual(header?.2, "A/A \u{00B7} 2 copies of A")
         XCTAssertTrue(header?.0.contains("CYP2C19") ?? false)
     }
 

@@ -12,7 +12,7 @@ struct GoalEditSheet: View {
     let allHabits: [Habit]
     let onSave: (Goal) async -> Bool
     let onDelete: (() -> Void)?
-    let onAddChild: ((Goal) -> Void)?
+    let onAddChild: ((Goal) async -> Bool)?
     /// Non-nil when this sheet was opened to accept a `GenomeAction` via the
     /// `.goalTemplate` bridge. The banner appears at the top, the evidence
     /// is attached on save, and the sheet treats this as a "new" form (no
@@ -62,7 +62,7 @@ struct GoalEditSheet: View {
         prefillEvidence: GeneticEvidence? = nil,
         onSave: @escaping (Goal) async -> Bool,
         onDelete: (() -> Void)? = nil,
-        onAddChild: ((Goal) -> Void)? = nil
+        onAddChild: ((Goal) async -> Bool)? = nil
     ) {
         self.goal = goal
         self.allGoals = allGoals
@@ -416,10 +416,7 @@ struct GoalEditSheet: View {
                         allHabits: allHabits,
                         defaultGoalType: childType,
                         defaultParentId: parent.id,
-                        onSave: { newChild in
-                            addChild(newChild)
-                            return true
-                        },
+                        onSave: addChild,
                         onAddChild: onAddChild
                     )
                 }

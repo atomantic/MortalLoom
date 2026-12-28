@@ -90,7 +90,25 @@ enum DateFormatting {
     }
 
     static func dateFromString(_ str: String) -> Date? {
-        isoFormatter.date(from: str)
+        isoFormatter.date(from: str) ?? dateSkippedByMidnightChange(str)
+    }
+
+    /// Some time zones move the clock forward at midnight, so 00:00 does not
+    /// exist on that day and the formatter returns nil. Build the same calendar
+    /// day at the first instant that exists, and accept it only if it reads
+    /// back as the same year, month and day (rejects 2026-02-30 and similar).
+    private static func dateSkippedByMidnightChange(_ str: String) -> Date? {
+        let parts = str.split(separator: "-", omittingEmptySubsequences: false)
+        let isDigits = { (part: Substring) in part.allSatisfy { $0.isASCII && $0.isNumber } }
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              parts.allSatisfy(isDigits),
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
+        guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day)) else { return nil }
+        let readBack = calendar.dateComponents([.year, .month, .day], from: date)
+        guard readBack.year == year, readBack.month == month, readBack.day == day else { return nil }
+        return date
     }
 
     /// Whole days elapsed since `dateStr` (an ISO "yyyy-MM-dd"). Returns 0

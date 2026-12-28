@@ -12,6 +12,9 @@ struct AppData: Codable, Sendable {
     var epigeneticTests: [EpigeneticTest]
     var bodyEntries: [BodyEntry]
     var healthMetrics: [HealthMetricEntry]
+    /// Typed readings. `healthMetrics` blood pressure comes from Health imports
+    /// (or predates this collection).
+    var bloodPressureReadings: [BloodPressureReading]
     var goals: [Goal]
     var habits: [Habit]
     var genomeScanRecord: GenomeScanRecord?
@@ -40,6 +43,7 @@ struct AppData: Codable, Sendable {
         epigeneticTests: [],
         bodyEntries: [],
         healthMetrics: [],
+        bloodPressureReadings: [],
         goals: [],
         habits: [],
         genomeScanRecord: nil,
@@ -54,6 +58,7 @@ struct AppData: Codable, Sendable {
          bloodTests: [BloodTest], bloodDonations: [BloodDonation],
          eyeExams: [EyeExam], epigeneticTests: [EpigeneticTest],
          bodyEntries: [BodyEntry] = [], healthMetrics: [HealthMetricEntry] = [],
+         bloodPressureReadings: [BloodPressureReading] = [],
          goals: [Goal] = [], habits: [Habit] = [],
          genomeScanRecord: GenomeScanRecord? = nil,
          saunaSessions: [SaunaSession] = [], saunaPresets: [SaunaPreset] = SaunaPreset.defaults,
@@ -70,6 +75,7 @@ struct AppData: Codable, Sendable {
         self.epigeneticTests = epigeneticTests
         self.bodyEntries = bodyEntries
         self.healthMetrics = healthMetrics
+        self.bloodPressureReadings = bloodPressureReadings
         self.goals = goals
         self.habits = habits
         self.genomeScanRecord = genomeScanRecord
@@ -91,7 +97,8 @@ struct AppData: Codable, Sendable {
         [goals.count, habits.count, bodyEntries.count, healthMetrics.count,
          alcoholDrinks.count, nicotineEntries.count, bloodTests.count,
          bloodDonations.count, saunaSessions.count, eyeExams.count,
-         epigeneticTests.count, genomeVisitNotes.count, genomeActionStates.count]
+         epigeneticTests.count, genomeVisitNotes.count, genomeActionStates.count,
+         bloodPressureReadings.count]
     }
 
     /// Merge incoming samples by day, retaining the stored sample's ID.
@@ -117,6 +124,25 @@ struct AppData: Codable, Sendable {
         return changed
     }
 
+    /// Remove stored sleep from days that turned out to have none, but only
+    /// where it equals what those days' samples used to add up to: anything
+    /// else came from data this device can't see. A merge can't do this, since
+    /// it keeps the old value when the new one is missing.
+    mutating func clearSleep(matching legacyHours: [String: Double]) -> Bool {
+        var changed = false
+        for index in healthMetrics.indices {
+            guard let hours = legacyHours[healthMetrics[index].date],
+                  let stored = healthMetrics[index].sleepHours, abs(stored - hours) < 0.01 else { continue }
+            let previous = healthMetrics[index]
+            healthMetrics[index].sleepHours = nil
+            healthMetrics[index].sleepDeepHours = nil
+            healthMetrics[index].sleepRemHours = nil
+            healthMetrics[index].sleepCoreHours = nil
+            if healthMetrics[index] != previous { changed = true }
+        }
+        return changed
+    }
+
     // Calendar and check-in screens use these IDs as unique dictionary keys.
     // Keep ambiguous documents intact for recovery instead of dropping a row.
     var hasUniqueGoalIDs: Bool {
@@ -131,6 +157,7 @@ struct AppData: Codable, Sendable {
         case bloodTests, bloodDonations, eyeExams, epigeneticTests, bodyEntries, healthMetrics, goals, habits
         case genomeScanRecord, saunaSessions, saunaPresets
         case genomeActionStates, genomeVisitNotes, genomeDataRemovedAt
+        case bloodPressureReadings
     }
 
     init(from decoder: Decoder) throws {
@@ -148,6 +175,7 @@ struct AppData: Codable, Sendable {
         healthMetrics = HealthMetricEntry.deduplicatedByDate(
             try c.decodeIfPresent([HealthMetricEntry].self, forKey: .healthMetrics) ?? []
         )
+        bloodPressureReadings = try c.decodeIfPresent([BloodPressureReading].self, forKey: .bloodPressureReadings) ?? []
         goals = try c.decodeIfPresent([Goal].self, forKey: .goals) ?? []
         habits = try c.decodeIfPresent([Habit].self, forKey: .habits) ?? []
         genomeScanRecord = try c.decodeIfPresent(GenomeScanRecord.self, forKey: .genomeScanRecord)

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
@@ -143,6 +144,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 #endif
 
+/// Screens cache day-based values (today's habit counts, streaks, check-in
+/// markers), so a date change has to trigger the same reload a sync does.
+enum DayChangeRefresh {
+    /// Posts nothing until the store is ready, so startup and recovery are left
+    /// alone, or if `today` was already refreshed.
+    static func run(lastDay: String, today: String, isReady: Bool,
+                    notifications: NotificationCenter = .default) -> Bool {
+        guard isReady, lastDay != today else { return false }
+        notifications.post(name: .dataDidSync, object: nil)
+        return true
+    }
+}
+
 struct ContentView: View {
     @State private var appearance = AppearanceManager.shared
     @State private var store = StoreManager.shared
@@ -168,11 +182,12 @@ struct ContentView: View {
     @State private var showRecoveryPicker = false
     @State private var recoveryMessage: String?
     @State private var recoveryReason: DataStore.RecoveryReason = .unreadable
-    @State private var hasVerifiedRecoveryCopy = false
+    @State private var recoveryOffer: DataStore.RecoverySource?
     @State private var showVerifiedRecoveryConfirmation = false
     @State private var canUseCurrentCloud = false
     @State private var showCurrentCloudConfirmation = false
     @State private var showSyncRecoveryCopies = false
+    @State private var refreshedDay = DateFormatting.todayString()
 
     private var waitingForCloud: Bool {
         startupScreen == .waiting || (startupScreen == .ready && localSession != nil)
@@ -190,6 +205,23 @@ struct ContentView: View {
             get: { selectedPage.rawValue },
             set: { selectedPage = AppPage.from(tabIndex: $0) }
         )
+    }
+
+    // Both kept out of `body`, which is at the type checker's limit on iOS.
+    /// Delivered after wake/resume too if the day changed while suspended.
+    /// The system posts it off the main thread.
+    private static var dayChanged: some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
+    }
+
+    private func handleDayChange() {
+        let today = DateFormatting.todayString()
+        guard DayChangeRefresh.run(lastDay: refreshedDay, today: today,
+                                   isReady: startupScreen == .ready) else { return }
+        refreshedDay = today
+        #if os(iOS)
+        Task { await DataStore.shared.publishWidgetSnapshot() }
+        #endif
     }
 
     var body: some View {
@@ -219,8 +251,8 @@ struct ContentView: View {
                         Task { await openDataStore(retry: true) }
                     }
                     .buttonStyle(.borderedProminent)
-                    if hasVerifiedRecoveryCopy {
-                        Button("Restore Last Verified Copy…") { showVerifiedRecoveryConfirmation = true }
+                    if recoveryOffer != nil {
+                        Button(recoveryActionTitle + "…") { showVerifiedRecoveryConfirmation = true }
                     }
                     Button("Restore from File…") { showRecoveryConfirmation = true }
                     Button(recoveryReason == .missingCloudFile ? "Review iCloud Copies…" : "Browse Recovery Copies…") {
@@ -271,12 +303,14 @@ struct ContentView: View {
         } message: {
             Text("This replaces your data with the selected backup. MortalLoom saves a separate copy of the current files before replacing them.")
         }
-        .confirmationDialog("Restore the last verified copy?", isPresented: $showVerifiedRecoveryConfirmation, titleVisibility: .visible) {
-            Button("Restore Last Verified Copy") {
+        .confirmationDialog(recoveryOffer == .lastVerified ? "Restore the last verified copy?" : "Restore this device’s copy?",
+                            isPresented: $showVerifiedRecoveryConfirmation, titleVisibility: .visible) {
+            Button(recoveryActionTitle) {
+                guard let confirmed = recoveryOffer else { return }
                 startupScreen = .checking
                 Task {
-                    guard await DataStore.shared.recoverLastKnownGood() else {
-                        recoveryMessage = "Couldn’t restore the verified copy. Check that iCloud is available, then try again."
+                    guard await DataStore.shared.recoverLastKnownGood(expecting: confirmed) else {
+                        recoveryMessage = "Couldn’t restore the copy. Check that iCloud is available, then try again."
                         await showSyncRecovery()
                         return
                     }
@@ -285,7 +319,7 @@ struct ContentView: View {
                 }
             }
         } message: {
-            Text("MortalLoom keeps the existing files separately before replacing them.")
+            Text(recoveryWarning)
         }
         .confirmationDialog("Use the current iCloud copy?", isPresented: $showCurrentCloudConfirmation, titleVisibility: .visible) {
             Button("Use Current Copy") {
@@ -349,6 +383,8 @@ struct ContentView: View {
         }
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
+            // A suspended app can miss the day-change notification.
+            if phase == .active { handleDayChange() }
             // Recompute day-dependent widget fields (overdue, check-ins) at least once per session.
             if phase == .background && startupScreen == .ready {
                 Task { await DataStore.shared.publishWidgetSnapshot() }
@@ -381,6 +417,7 @@ struct ContentView: View {
             guard waitingForCloud else { return }
             Task { await openDataStore() }
         }
+        .onReceive(Self.dayChanged) { _ in handleDayChange() }
         .onReceive(NotificationCenter.default.publisher(for: .showOnboarding)) { _ in
             guard startupScreen == .ready else { return }
             if localSession == nil {
@@ -503,7 +540,24 @@ struct ContentView: View {
         case .conflictingVersions:
             "Two devices made changes that MortalLoom couldn’t combine safely. It kept each version and paused writes. You can review the versions and choose one here."
         case .missingCloudFile:
-            "The main file is missing. MortalLoom checks for a verified match automatically. You can also review saved copies and choose one here."
+            recoveryOffer == .restoredDeviceCopy
+                ? "Your iCloud file hasn’t arrived on this device. MortalLoom keeps checking and opens when it does. You can also review iCloud copies. The copy on this device may be older."
+                : "The main file is missing. MortalLoom checks for a verified match automatically. You can also review saved copies and choose one here."
+        }
+    }
+
+    private var recoveryActionTitle: String {
+        recoveryOffer == .lastVerified ? "Restore Last Verified Copy" : "Restore This Device’s Copy"
+    }
+
+    private var recoveryWarning: String {
+        switch recoveryOffer {
+        case .restoredDeviceCopy:
+            "Only do this if the iCloud file is gone. This creates it from a copy that may lack recent changes, and can conflict with a file that hasn’t arrived yet."
+        case .unverifiedDeviceCopy:
+            "MortalLoom can’t verify this device’s copy against iCloud. The app keeps the existing files separately before replacing them."
+        case .lastVerified, nil:
+            "MortalLoom keeps the existing files separately before replacing them."
         }
     }
 
@@ -514,7 +568,7 @@ struct ContentView: View {
         if recoveryReason == .accountChanged {
             await NotificationService.shared.clearGoalAndDeliveredNotifications()
         }
-        hasVerifiedRecoveryCopy = await DataStore.shared.canRecoverLastKnownGood()
+        recoveryOffer = await DataStore.shared.recoveryOffer()
         canUseCurrentCloud = await DataStore.shared.canAcceptCurrentCloudForRecovery()
         startupScreen = .recovery
         if recoveryCanEndByItself { ICloudMonitor.shared.start() }
