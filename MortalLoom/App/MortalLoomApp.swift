@@ -183,6 +183,7 @@ struct ContentView: View {
     @State private var recoveryMessage: String?
     @State private var recoveryReason: DataStore.RecoveryReason = .unreadable
     @State private var hasVerifiedRecoveryCopy = false
+    @State private var recoversDeviceCopy = false
     @State private var showVerifiedRecoveryConfirmation = false
     @State private var canUseCurrentCloud = false
     @State private var showCurrentCloudConfirmation = false
@@ -247,7 +248,9 @@ struct ContentView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     if hasVerifiedRecoveryCopy {
-                        Button("Restore Last Verified Copy…") { showVerifiedRecoveryConfirmation = true }
+                        Button(recoversDeviceCopy ? "Restore This Device’s Copy…" : "Restore Last Verified Copy…") {
+                            showVerifiedRecoveryConfirmation = true
+                        }
                     }
                     Button("Restore from File…") { showRecoveryConfirmation = true }
                     Button(recoveryReason == .missingCloudFile ? "Review iCloud Copies…" : "Browse Recovery Copies…") {
@@ -298,12 +301,13 @@ struct ContentView: View {
         } message: {
             Text("This replaces your data with the selected backup. MortalLoom saves a separate copy of the current files before replacing them.")
         }
-        .confirmationDialog("Restore the last verified copy?", isPresented: $showVerifiedRecoveryConfirmation, titleVisibility: .visible) {
-            Button("Restore Last Verified Copy") {
+        .confirmationDialog(recoversDeviceCopy ? "Restore this device’s copy?" : "Restore the last verified copy?",
+                            isPresented: $showVerifiedRecoveryConfirmation, titleVisibility: .visible) {
+            Button(recoversDeviceCopy ? "Restore This Device’s Copy" : "Restore Last Verified Copy") {
                 startupScreen = .checking
                 Task {
                     guard await DataStore.shared.recoverLastKnownGood() else {
-                        recoveryMessage = "Couldn’t restore the verified copy. Check that iCloud is available, then try again."
+                        recoveryMessage = "Couldn’t restore the copy. Check that iCloud is available, then try again."
                         await showSyncRecovery()
                         return
                     }
@@ -312,7 +316,7 @@ struct ContentView: View {
                 }
             }
         } message: {
-            Text("MortalLoom keeps the existing files separately before replacing them.")
+            Text(verifiedRecoveryWarning)
         }
         .confirmationDialog("Use the current iCloud copy?", isPresented: $showCurrentCloudConfirmation, titleVisibility: .visible) {
             Button("Use Current Copy") {
@@ -519,8 +523,16 @@ struct ContentView: View {
         case .historyUnavailable:
             "MortalLoom couldn’t save a verified recovery copy. Check your available storage before trying again."
         case .missingCloudFile:
-            "The main file is missing. MortalLoom checks for a verified match automatically. You can also review saved copies and choose one here."
+            recoversDeviceCopy
+                ? "Your iCloud file hasn’t arrived on this device. MortalLoom keeps checking and opens when it does. The copy on this device may be older."
+                : "The main file is missing. MortalLoom checks for a verified match automatically. You can also review saved copies and choose one here."
         }
+    }
+
+    private var verifiedRecoveryWarning: String {
+        recoversDeviceCopy
+            ? "Only do this if the iCloud file is gone. This creates it from a copy that may lack recent changes, and can conflict with a file that hasn’t arrived yet."
+            : "MortalLoom keeps the existing files separately before replacing them."
     }
 
     private func showSyncRecovery() async {
@@ -531,6 +543,7 @@ struct ContentView: View {
             await NotificationService.shared.clearGoalAndDeliveredNotifications()
         }
         hasVerifiedRecoveryCopy = await DataStore.shared.canRecoverLastKnownGood()
+        recoversDeviceCopy = await DataStore.shared.recoveryUsesDeviceCopy()
         canUseCurrentCloud = await DataStore.shared.canAcceptCurrentCloudForRecovery()
         startupScreen = .recovery
         if recoveryReason == .missingCloudFile { ICloudMonitor.shared.start() }
