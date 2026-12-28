@@ -70,17 +70,25 @@ enum SubstanceEngine {
         let cutoff = DateFormatting.dateString(daysAgo: 7, from: now)
         let recentDrinks = drinks.filter { $0.date >= cutoff }
 
-        let weeklyStd = recentDrinks.reduce(0.0) { $0 + $1.standardDrinks }
+        // Round away binary floating-point noise so a day of exactly N standard
+        // drinks (e.g. three 12 oz 5% beers) doesn't compare as more than N.
+        func rounded(_ value: Double) -> Double { (value * 1_000_000).rounded() / 1_000_000 }
+
+        let weeklyStd = rounded(recentDrinks.reduce(0.0) { $0 + $1.standardDrinks })
         let grouped = Dictionary(grouping: recentDrinks, by: \.date)
-        let dailyMax = grouped.values.map { dayDrinks in
+        let dailyMax = rounded(grouped.values.map { dayDrinks in
             dayDrinks.reduce(0.0) { $0 + $1.standardDrinks }
-        }.max() ?? 0
+        }.max() ?? 0)
 
         let isFemale = sex == .female
+        // Moderate drinking per day (Dietary Guidelines for Americans 2020–2025).
         let dailyThreshold: Double = isFemale ? 1.0 : 2.0
+        // NIAAA heavy drinking: more than these on any day (4+ women, 5+ men)
+        // or per week (8+ women, 15+ men).
+        let heavyDailyLimit: Double = isFemale ? 3.0 : 4.0
         let weeklyThreshold: Double = isFemale ? 7.0 : 14.0
 
-        if weeklyStd > weeklyThreshold || dailyMax > (dailyThreshold * 2) {
+        if weeklyStd > weeklyThreshold || dailyMax > heavyDailyLimit {
             return .high
         } else if weeklyStd > weeklyThreshold * 0.7 || dailyMax > dailyThreshold {
             return .moderate
