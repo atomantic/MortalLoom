@@ -6,19 +6,28 @@
 # Generate Xcode project (required after project.yml changes)
 xcodegen generate
 
-# Build iOS (adjust simulator name/OS to one installed locally: `xcrun simctl list devices available`)
+# Build iOS (the `name=` must match an iPhone installed locally: `xcrun simctl list devices available`)
 xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
   -destination 'platform=iOS Simulator,name=iPhone 17' \
-  -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
+  -configuration Debug -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO -quiet
 
 # Build macOS
 xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_macOS \
-  -destination 'platform=macOS' -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
+  -destination 'platform=macOS' -configuration Debug -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO -quiet
 
 # Run tests (existing full iOS gate, optional macOS or focused unit suites)
 ./scripts/test-native.sh --ios
 ./scripts/test-native.sh --macos
 ./scripts/test-native.sh --ios --only-testing MortalLoomTests_iOS/SomeTestSuite
+
+# Parallel runs: a dedicated simulator per run (the trap deletes it when the run ends, pass or fail)
+# Each parallel run needs its own checkout or worktree: the script's DerivedData path is fixed per checkout.
+# Replace iOS-26-5 with an installed runtime from `xcrun simctl list runtimes` (identifier after "SimRuntime.").
+(
+  UDID="$(xcrun simctl create "MortalLoom Test $$" com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-5)" || exit 1
+  trap 'xcrun simctl delete "$UDID"' EXIT
+  ./scripts/test-native.sh --ios --simulator-id "$UDID"
+)
 
 # Deploy to TestFlight
 ./deploy.sh              # all platforms (iOS + macOS), same as --all
@@ -33,6 +42,8 @@ parallel Xcode tests. It uses checkout-local DerivedData, limits Xcode jobs,
 and delegates to an optional installed slashdo host-wide lane; see README for
 simulator selection and fallback. Regenerate the tracked project first when
 project.yml changes. Run the complete required unit suite before shipping.
+
+`scripts/test-native.sh` takes no DerivedData flag: it always uses its own checkout-local `.build/TestDerivedData/{ios,macos}`. The `xcodebuild build` commands above pass `-derivedDataPath .build/DerivedData` (`.build/` is gitignored). Only delete simulators you created yourself, and never use one already booted by another run.
 
 ## Product Vision
 

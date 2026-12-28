@@ -2879,6 +2879,24 @@ final class LEVEngineEdgeCaseTests: XCTestCase {
         XCTAssertEqual(le.total, 79.1)
     }
 
+    func testGenomeScanRecordSameResultsIgnoresScanDate() {
+        func record(at time: TimeInterval, haplotype: String? = "e3/e4",
+                    status: GenomeMarkerStatus? = .concern, concern: Int = 1) -> GenomeScanRecord {
+            GenomeScanRecord(
+                scannedAt: Date(timeIntervalSince1970: time),
+                apoeHaplotype: haplotype,
+                apoeStatus: status,
+                categoryRisks: ["cardiovascular": .init(beneficial: 0, typical: 1, concern: concern, majorConcern: 0)]
+            )
+        }
+        let saved = record(at: 10)
+
+        XCTAssertTrue(saved.hasSameResults(as: record(at: 20)))
+        XCTAssertFalse(saved.hasSameResults(as: record(at: 10, haplotype: "e3/e3")))
+        XCTAssertFalse(saved.hasSameResults(as: record(at: 10, status: .typical)))
+        XCTAssertFalse(saved.hasSameResults(as: record(at: 10, concern: 2)))
+    }
+
     func testGenomeScanRecordFromSummary() {
         let marker = CuratedMarker(
             rsid: "rs123",
