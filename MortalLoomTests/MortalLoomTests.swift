@@ -1846,11 +1846,11 @@ final class SubstanceEngineTests: XCTestCase {
 
     func testRollingAverageMinutesCountsOnlyInWindow() {
         let now = DateFormatting.dateFromString("2024-01-10")!
-        // 7-day cutoff is 2024-01-03 (inclusive). The cutoff-day session is IN;
+        // 7-day cutoff is 2024-01-04 (inclusive). The cutoff-day session is IN;
         // the older one is OUT. Divisor is the window span (7), not entry count.
         let sessions = [
             SaunaSession(saunaType: .infrared, temperatureF: 140, durationMinutes: 30, date: "2024-01-08"),
-            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 20, date: "2024-01-03"),
+            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 20, date: "2024-01-04"),
             SaunaSession(saunaType: .infrared, temperatureF: 150, durationMinutes: 60, date: "2023-12-20"),
         ]
         let avg = SubstanceEngine.rollingAverageMinutes(sessions: sessions, days: 7, now: now)
