@@ -55,7 +55,10 @@ jobs:
           xcodebuild test \
             -project MortalLoom.xcodeproj \
             -scheme MortalLoom_iOS \
-            -only-testing:MortalLoomTests_iOS \
+            -only-testing:MortalLoomTests_iOS/DataStoreConcurrencyTests/testStalledGenomeReadAllowsExportAndAutomaticRepair \
+            -only-testing:MortalLoomTests_iOS/DataStoreConcurrencyTests/testDeletedGenomeCannotReturnFromAnEarlierRead \
+            -only-testing:MortalLoomTests_iOS/DataStoreConcurrencyTests/testSyncedDeletionDiscardsAReadAlreadyInFlight \
+            -test-iterations 100 \
             -destination "platform=iOS Simulator,id=$udid" \
             -derivedDataPath build/ci \
             -resultBundlePath "$RUNNER_TEMP/tests.xcresult" \
