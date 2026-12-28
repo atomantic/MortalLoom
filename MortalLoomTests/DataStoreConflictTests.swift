@@ -409,6 +409,35 @@ final class DataStoreConflictTests: XCTestCase {
         XCTAssertEqual(result, ["Shared", "Removable", "Offline", "Online", "Queued"])
     }
 
+    func testAcceptingKeepsEveryVersionOfALargeConflict() async throws {
+        let (offline, online) = try await makeDevices()
+        var others: [Data] = []
+        for number in 1...12 {
+            await online.store.addGoal(Goal(title: "Online \(number)"))
+            others.append(try online.cloudBytes())
+        }
+        let current = try offline.cloudBytes()
+        try offline.deliverConflict(current: current, others: others)
+        _ = await offline.store.reloadIfNeeded()
+        await assertRecovery(offline.store)
+
+        let offered = await offline.store.canAcceptCurrentCloudForRecovery()
+        XCTAssertTrue(offered)
+        let accepted = await offline.store.acceptCurrentCloudForRecovery()
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(offline.archivedConflicts(), Set(others + [current]))
+    }
+
+    func testAConflictWithoutListedVersionsCannotBeAccepted() async throws {
+        let (offline, _) = try await makeDevices()
+        offline.state.withLock { $0.status = .conflicted }
+        _ = await offline.store.reloadIfNeeded()
+        let asked = await offline.store.reviewConflict()
+        XCTAssertTrue(asked)
+        let offered = await offline.store.canAcceptCurrentCloudForRecovery()
+        XCTAssertFalse(offered)
+    }
+
     func testConflictReportedBeforeItsVersionsArriveIsRetried() async throws {
         let (offline, online) = try await makeDevices()
         await offline.store.addGoal(Goal(title: "Offline"))

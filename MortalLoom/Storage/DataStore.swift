@@ -1120,9 +1120,7 @@ actor DataStore {
     }
 
     private func archive(_ conflict: CloudConflict, in history: StoreSyncHistory) throws {
-        for bytes in [conflict.current] + conflict.others {
-            try history.preserveCandidate(bytes, as: "ArchivedCloudConflict")
-        }
+        try history.preserveCandidates([conflict.current] + conflict.others, as: "ArchivedCloudConflict")
     }
 
     private func blockForConflict(_ error: Error) {
@@ -2695,7 +2693,9 @@ actor DataStore {
         case .conflicted:
             let versions = conflictVersions(at: url)
             let conflicts = versions.compactMap { $0.hasLocalContents ? try? Data(contentsOf: $0.url) : nil }
-            guard conflicts.count == versions.count, let bytes = try? Data(contentsOf: url),
+            // iCloud can flag a conflict before it lists the versions. There
+            // is nothing to choose between or resolve until it does.
+            guard !versions.isEmpty, conflicts.count == versions.count, let bytes = try? Data(contentsOf: url),
                   (try? JSONDecoder().decode(AppData.self, from: bytes)) != nil else { return nil }
             return CloudReview(current: bytes, conflicts: Set(conflicts))
         case .missing, .waiting, .unavailable: return nil
@@ -2715,9 +2715,8 @@ actor DataStore {
             do {
                 guard let history = try syncHistory(), try history.matchesLocalOwner() else { return }
                 let versions = conflictVersions(at: url)
-                for version in versions {
-                    try history.preserveCandidate(Data(contentsOf: version.url), as: "ArchivedCloudConflict")
-                }
+                try history.preserveCandidates(versions.map { try Data(contentsOf: $0.url) },
+                                               as: "ArchivedCloudConflict")
                 if case .readable(_, let local) = readStoreFile(localURL), local != expected {
                     try history.preserveCandidate(local, as: "LocalBeforeCloudAcceptance")
                 }

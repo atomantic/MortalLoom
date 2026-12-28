@@ -82,14 +82,22 @@ struct StoreSyncHistory {
     }
 
     func preserveCandidate(_ bytes: Data, as name: String) throws {
+        try preserveCandidates([bytes], as: name)
+    }
+
+    /// Writes the whole set before pruning, so archiving one version of a
+    /// large conflict can never evict another from the same set.
+    func preserveCandidates(_ set: [Data], as name: String) throws {
         try createDirectory()
-        let dest = scopedDirectory.appendingPathComponent(name + "-" + SharedStoreDocument.signature(bytes) + ".json")
-        guard !FileManager.default.fileExists(atPath: dest.path) else {
-            // Keep it from being pruned as stale by the next candidate.
-            try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
-            return
+        for bytes in set {
+            let dest = scopedDirectory.appendingPathComponent(name + "-" + SharedStoreDocument.signature(bytes) + ".json")
+            if FileManager.default.fileExists(atPath: dest.path) {
+                // Keep it from being pruned as stale.
+                try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
+            } else {
+                try write(bytes, to: dest)
+            }
         }
-        try write(bytes, to: dest)
         let candidates = try FileManager.default.contentsOfDirectory(
             at: scopedDirectory, includingPropertiesForKeys: [.contentModificationDateKey]
         ).filter { $0.lastPathComponent.hasPrefix(name + "-") }.sorted { a, b in
@@ -98,7 +106,7 @@ struct StoreSyncHistory {
             }
             return stamp(a) > stamp(b)
         }
-        for stale in candidates.dropFirst(10) { try? FileManager.default.removeItem(at: stale) }
+        for stale in candidates.dropFirst(max(10, set.count)) { try? FileManager.default.removeItem(at: stale) }
     }
 
     func snapshotURLs() -> [URL] {
