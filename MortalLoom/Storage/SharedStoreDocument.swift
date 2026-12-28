@@ -585,6 +585,13 @@ enum SharedStoreDocument: Codable, Equatable {
         // redoing it is not a conflict: keep the later scan, and between two
         // counts of one scan the newer marker rules.
         if path == ["genomeScanRecord"], let left = local?.fields, let right = remote?.fields {
+            // A recount of the original import must not supersede a
+            // replacement, even if the two devices' clocks disagree.
+            let original = base?.fields?["importID"]
+            if left["importID"] != right["importID"] {
+                if left["importID"] == original, right["importID"] != nil { return remote }
+                if right["importID"] == original, left["importID"] != nil { return local }
+            }
             func age(_ record: [String: Self]) -> (Decimal, Decimal) {
                 (record["scannedAt"]?.number ?? 0, record["rulesRevision"]?.number ?? 0)
             }

@@ -80,7 +80,7 @@ final class OverviewViewModelTests: XCTestCase {
     func testGenomeScanIsReusedUntilItsInputsChange() async {
         let cache = GenomeScanCache()
         let scans = OSAllocatedUnfairLock(initialState: 0)
-        let summary = GenomeScanSummary(markerResults: [], apoeResult: nil, scannedAt: Date(), statusCounts: [:])
+        let summary = GenomeScanSummary(markerResults: [], apoeResult: nil, scannedAt: Date())
         @Sendable func stamp(_ time: TimeInterval, revision: Int = 0) -> DataStore.GenomeScanStamp {
             .init(scannedAt: Date(timeIntervalSince1970: time), revision: revision, removedAt: nil, files: [])
         }

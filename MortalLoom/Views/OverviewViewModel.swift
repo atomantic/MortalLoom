@@ -71,7 +71,7 @@ final class OverviewViewModel {
     private(set) var cachedApexAlignment: Double?
 
     private struct GenomeScanCacheKey: Equatable {
-        let scannedAt: Date
+        let record: GenomeScanRecord
         let clinvarSyncedAt: String?
     }
 
@@ -83,6 +83,11 @@ final class OverviewViewModel {
     private var cachedScanSummary: GenomeScanSummary?
     private var cachedClinVarHits: [ClinVarHit] = []
     private var lastScannedAt: Date?
+    private var lastImportID: UUID?
+
+    private func hasCachedScan(for record: GenomeScanRecord) -> Bool {
+        lastScannedAt == record.scannedAt && lastImportID == record.importID
+    }
     /// Notification reconciliation generation captured when `data` was fetched,
     /// so recalculations on pre-reset or pre-account-switch data cannot re-add
     /// stale stagnation alerts after cleanup advances the generation.
@@ -99,7 +104,7 @@ final class OverviewViewModel {
         clinvarSyncedAt: String?
     )
     typealias ClinVarStatusLoader = @Sendable () async -> String?
-    typealias GenomeScanLoader = @Sendable (Date, GenomeScanSummary?, String?) async -> GenomeScanResult?
+    typealias GenomeScanLoader = @Sendable (GenomeScanRecord, GenomeScanSummary?, String?) async -> GenomeScanResult?
     typealias StagnationAlertReconciler = @Sendable ([StagnationSignal], UInt64) async -> Void
     typealias ScanRecordSaver = @Sendable (GenomeScanRecord, Int?, GenomeScanRecord) async -> Bool
 
@@ -112,7 +117,7 @@ final class OverviewViewModel {
         loadClinVarSyncedAt: @escaping ClinVarStatusLoader = OverviewViewModel.defaultLoadClinVarSyncedAt,
         runGenomeScan: @escaping GenomeScanLoader = OverviewViewModel.defaultRunGenomeScan,
         reconcileStagnationAlerts: @escaping StagnationAlertReconciler = OverviewViewModel.defaultReconcileStagnationAlerts,
-        saveScanRecord: @escaping ScanRecordSaver = { await DataStore.shared.saveGenomeScanRecord($0, removalMarker: $1, replacing: $2) }
+        saveScanRecord: @escaping ScanRecordSaver = OverviewViewModel.defaultSaveScanRecord
     ) {
         self.loadClinVarSyncedAt = loadClinVarSyncedAt
         self.runGenomeScan = runGenomeScan
@@ -132,12 +137,20 @@ final class OverviewViewModel {
 
     private static let genomeScanCache = GenomeScanCache()
 
-    private static let defaultRunGenomeScan: GenomeScanLoader = { scannedAt, existingSummary, clinvarSyncedAt in
-        await genomeScanCache.result(
+    private static let defaultSaveScanRecord: ScanRecordSaver = { record, removedAt, previous in
+        await DataStore.shared.saveGenomeScanRecord(record, removalMarker: removedAt, replacing: previous)
+    }
+
+    private static let defaultRunGenomeScan: GenomeScanLoader = { record, existingSummary, clinvarSyncedAt in
+        guard let initial = await DataStore.shared.genomeScanStamp(for: record.scannedAt),
+              initial.importID == record.importID else { return nil }
+        let result = await genomeScanCache.result(
             clinvarSyncedAt: clinvarSyncedAt,
-            stamp: { await DataStore.shared.genomeScanStamp(for: scannedAt) },
+            stamp: { await DataStore.shared.genomeScanStamp(for: record.scannedAt) },
             scan: { await scanGenomeFile(existingSummary, clinvarSyncedAt) }
         )
+        guard await DataStore.shared.genomeScanStamp(for: record.scannedAt) == initial else { return nil }
+        return result
     }
 
     private static let scanGenomeFile: @Sendable (GenomeScanSummary?, String?) async -> GenomeScanResult? = { existingSummary, currentClinVarSyncedAt in
@@ -228,7 +241,7 @@ final class OverviewViewModel {
         deathClock = estimate.clock
         cachedAlcoholRisk = DeathClockEngine.alcoholRisk(drinks: data.alcoholDrinks, sex: data.profile.biologicalSex)
         if let record = data.genomeScanRecord {
-            if let summary = cachedScanSummary, lastScannedAt == record.scannedAt {
+            if let summary = cachedScanSummary, hasCachedScan(for: record) {
                 cachedGenomePriorities = Self.rankGenomePriorities(
                     summary: summary,
                     clinvarHits: cachedClinVarHits,
@@ -236,8 +249,8 @@ final class OverviewViewModel {
                     actionStates: data.genomeActionStates,
                     lifestyle: effectiveLifestyle
                 )
-            } else if lastScannedAt != record.scannedAt {
-                if inFlightGenomeScanKey?.scannedAt != record.scannedAt {
+            } else if !hasCachedScan(for: record) {
+                if inFlightGenomeScanKey?.record != record {
                     cancelInFlightGenomeLoad()
                 }
                 cachedScanSummary = nil
@@ -251,6 +264,7 @@ final class OverviewViewModel {
             cachedClinVarHits = []
             cachedGenomePriorities = []
             lastScannedAt = nil
+            lastImportID = nil
             lastClinVarSyncedAt = nil
             // Deleted or reset: don't keep the old findings in memory.
             Self.genomeScanCache.clear()
@@ -351,6 +365,7 @@ final class OverviewViewModel {
         cachedScanSummary = summary
         cachedClinVarHits = clinvarHits
         lastScannedAt = scannedAt
+        lastImportID = data.genomeScanRecord?.importID
         lastClinVarSyncedAt = clinvarSyncedAt
         recomputeGenomeRecommendations()
     }
@@ -396,9 +411,9 @@ final class OverviewViewModel {
         // Discard superseded status probes so an older probe resuming late
         // cannot cancel or override a newer refresh's scan.
         guard probeGeneration == genomeProbeGeneration,
-              data.genomeScanRecord?.scannedAt == record.scannedAt else { return }
+              data.genomeScanRecord == record else { return }
 
-        let cacheKey = GenomeScanCacheKey(scannedAt: record.scannedAt, clinvarSyncedAt: currentClinVarSyncedAt)
+        let cacheKey = GenomeScanCacheKey(record: record, clinvarSyncedAt: currentClinVarSyncedAt)
 
         // If an in-flight scan was started for a different input key (e.g. a
         // ClinVar index that has since been deleted or re-synced), invalidate
@@ -408,7 +423,7 @@ final class OverviewViewModel {
             cancelInFlightGenomeLoad()
         }
 
-        let needsFullScan = cachedScanSummary == nil || lastScannedAt != record.scannedAt
+        let needsFullScan = cachedScanSummary == nil || !hasCachedScan(for: record)
         let needsClinVarScan = lastClinVarSyncedAt != currentClinVarSyncedAt
         guard needsFullScan || needsClinVarScan else { return }
 
@@ -445,7 +460,7 @@ final class OverviewViewModel {
             if let existingSummary, currentClinVarSyncedAt == nil {
                 guard !Task.isCancelled,
                       self.genomeLoadGeneration == generation,
-                      self.data.genomeScanRecord?.scannedAt == record.scannedAt else { return }
+                      self.data.genomeScanRecord == record else { return }
                 self.applyGenomeScan(
                     summary: existingSummary,
                     clinvarHits: [],
@@ -455,12 +470,12 @@ final class OverviewViewModel {
                 return
             }
 
-            let result = await scanRunner(record.scannedAt, existingSummary, currentClinVarSyncedAt)
+            let result = await scanRunner(record, existingSummary, currentClinVarSyncedAt)
 
             guard !Task.isCancelled,
                   self.genomeLoadGeneration == generation,
                   let result,
-                  self.data.genomeScanRecord?.scannedAt == record.scannedAt else { return }
+                  self.data.genomeScanRecord == record else { return }
 
             self.applyGenomeScan(
                 summary: result.summary,
@@ -485,10 +500,10 @@ final class OverviewViewModel {
         var fresh = GenomeScanRecord.from(summary)
         // Keep the scan's time so a recount never outranks a newer scan in a merge.
         fresh.scannedAt = outdated.scannedAt
+        fresh.importID = outdated.importID
         guard await saveScanRecord(fresh, removalMarker, outdated),
               data.genomeDataRemovedAt == removalMarker,
-              data.genomeScanRecord?.scannedAt == outdated.scannedAt,
-              data.genomeScanRecord?.rulesRevision == outdated.rulesRevision else { return }
+              data.genomeScanRecord == outdated else { return }
         data.genomeScanRecord = fresh
         recalculate()
     }

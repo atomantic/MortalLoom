@@ -3027,8 +3027,7 @@ final class LEVEngineEdgeCaseTests: XCTestCase {
                 status: .typical,
                 implication: "Baseline"
             ),
-            scannedAt: Date(),
-            statusCounts: [.beneficial: 1, .typical: 1]
+            scannedAt: Date()
         )
         let record = GenomeScanRecord.from(summary)
 
@@ -3421,8 +3420,7 @@ final class RecommendationEngineTests: XCTestCase {
         let summary = GenomeScanSummary(
             markerResults: [],
             apoeResult: apoe,
-            scannedAt: Date(),
-            statusCounts: [:]
+            scannedAt: Date()
         )
         let priorities = GenomePriorityEngine.rank(
             summary: summary,

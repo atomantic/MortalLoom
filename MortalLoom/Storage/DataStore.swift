@@ -401,7 +401,8 @@ actor DataStore {
     private var sampleGenome: String?
     private var genomeRead: Task<String?, Never>?
     private var genomeRevision = 0
-    private var genomeReadMarker: Int?
+    private var genomeReadSource: GenomeSource?
+    private var observedGenomeFiles: [String]?
 
     private var localGenomeURL: URL {
         localURL.deletingLastPathComponent().appendingPathComponent("genome-raw.txt")
@@ -409,6 +410,11 @@ actor DataStore {
 
     private var iCloudGenomeURL: URL? {
         iCloudURL?.deletingLastPathComponent().appendingPathComponent("genome-raw.txt")
+    }
+
+    /// Only the ID is queued. The DNA stays in the protected local file.
+    private var pendingGenomeURL: URL {
+        localURL.deletingLastPathComponent().appendingPathComponent(".MortalLoomPendingGenome")
     }
 
     /// Timestamp formatter for backup filenames, cached to avoid allocating a
@@ -990,6 +996,21 @@ actor DataStore {
     /// edits when the cloud is current. Never initialize an unedited store.
     func reloadIfNeeded() -> Bool {
         if sampleDataMode { return false }
+        let changed = reloadDocumentIfNeeded()
+        if loaded, !needsRecovery, cloudWait == nil { retryPendingGenomeUpload() }
+        guard loaded, !needsRecovery, data.genomeScanRecord != nil else {
+            observedGenomeFiles = nil
+            return changed
+        }
+        // The raw file and JSON have independent download schedules. A
+        // file-only event must wake a page that was waiting for its DNA.
+        let files = genomeFileStates
+        let arrived = observedGenomeFiles.map { $0 != files } ?? false
+        observedGenomeFiles = files
+        return changed || arrived
+    }
+
+    private func reloadDocumentIfNeeded() -> Bool {
         // Runs after any sync below, outside its file coordination.
         defer { purgeRemovedGenomeCopies() }
         if needsRecovery {
@@ -2019,20 +2040,31 @@ actor DataStore {
     @discardableResult
     func saveGenomeScanRecord(_ record: GenomeScanRecord, removalMarker: Int?,
                               replacing expected: GenomeScanRecord? = nil,
+                              source: GenomeSource? = nil,
                               onlyIfResultsChanged: Bool = false) -> Bool {
-        var d = load()
-        guard d.genomeDataRemovedAt == removalMarker else { return false }
-        // A recount must not overwrite a scan saved since it started.
-        if let expected, d.genomeScanRecord?.scannedAt != expected.scannedAt
-            || d.genomeScanRecord?.rulesRevision != expected.rulesRevision { return false }
-        var record = record
-        if onlyIfResultsChanged, let saved = d.genomeScanRecord,
-           saved.scannedAt != GenomeScanRecord.awaitingRescan, saved.hasSameResults(as: record) {
-            if (saved.rulesRevision ?? 0) >= (record.rulesRevision ?? 0) { return true }
-            record.scannedAt = saved.scannedAt
-        }
-        d.genomeScanRecord = record
-        return save(d)
+        if let source, source != genomeSource() { return false }
+        let original = load().genomeScanRecord
+        if let expected, expected != original { return false }
+        // Recheck on the reconciled revision too. A rescan must never win
+        // over a different import merely because it finished more recently.
+        return mutate { d in
+            guard d.genomeDataRemovedAt == removalMarker,
+                  d.genomeScanRecord == original else { return (false, false) }
+            var updated = record
+            updated.importID = original?.importID
+            if onlyIfResultsChanged, let saved = original, saved.scannedAt != GenomeScanRecord.awaitingRescan {
+                if saved.hasSameResults(as: record) {
+                    if (saved.rulesRevision ?? 0) >= (record.rulesRevision ?? 0) { return (false, true) }
+                    updated.scannedAt = saved.scannedAt
+                } else if source != nil {
+                    // Recounting the same file does not make it a new import.
+                    guard (saved.rulesRevision ?? 0) < (record.rulesRevision ?? 0) else { return (false, false) }
+                    updated.scannedAt = saved.scannedAt
+                }
+            }
+            d.genomeScanRecord = updated
+            return (true, true)
+        } ?? false
     }
 
     @discardableResult
@@ -2222,13 +2254,17 @@ actor DataStore {
     /// headerless files from older versions need the modification-date rule.
     private struct GenomeHeader {
         static let prefix = Data("# MortalLoom genomeDataRemovedAt=".utf8)
-        static let maxLength = prefix.count + 21 // signed Int and newline
+        static let importPrefix = Data("# MortalLoom genomeImportID=".utf8)
+        static let maxLength = prefix.count + 21 + importPrefix.count + 37
         let marker: Int?
+        let importID: UUID?
         let length: Int
 
-        static func encode(_ content: String, marker: Int?) -> Data {
+        static func encode(_ content: String, marker: Int?, importID: UUID) -> Data {
             var bytes = prefix
             bytes.append(contentsOf: "\(marker ?? 0)\n".utf8)
+            bytes.append(importPrefix)
+            bytes.append(contentsOf: "\(importID.uuidString)\n".utf8)
             bytes.append(contentsOf: content.utf8)
             return bytes
         }
@@ -2236,6 +2272,7 @@ actor DataStore {
         init?(_ bytes: Data) {
             guard bytes.starts(with: Self.prefix) else {
                 marker = nil
+                importID = nil
                 length = 0
                 return
             }
@@ -2244,7 +2281,17 @@ actor DataStore {
                   let value = Int(String(decoding: field[..<end], as: UTF8.self)),
                   value < AppData.genomeRemovalMarkerLimit else { return nil }
             marker = value
-            length = end + 1
+            let rest = bytes.prefix(Self.maxLength).dropFirst(end + 1)
+            if rest.starts(with: Self.importPrefix) {
+                let id = rest.dropFirst(Self.importPrefix.count)
+                guard let newline = id.firstIndex(of: 10),
+                      let uuid = UUID(uuidString: String(decoding: id[..<newline], as: UTF8.self)) else { return nil }
+                importID = uuid
+                length = newline + 1
+            } else {
+                importID = nil
+                length = end + 1
+            }
         }
 
         func isRemoved(at url: URL, by removedAt: Int?) -> Bool {
@@ -2265,60 +2312,135 @@ actor DataStore {
     }
 
     private var canAccessGenomeFiles: Bool {
-        guard loaded, !needsRecovery else { return false }
-        return (try? (syncHistory()?.matchesLocalOwner() ?? true)) == true
+        guard loaded, !needsRecovery, let account = storeAccount() else { return false }
+        return iCloudURL == nil || account.active != nil
     }
 
-    /// `removalMarker` is `genomeDataRemovedAt` as it was when the import
-    /// started. An import queued behind a deletion must not undo it.
+    /// Snapshot for both file reads and scans. Comparing just the deletion
+    /// marker misses ordinary replacements and changes of account.
+    struct GenomeSource: Equatable, Sendable {
+        let revision: Int
+        let removedAt: Int?
+        let record: GenomeScanRecord?
+    }
+
+    func genomeSource() -> GenomeSource? {
+        let current = sampleDataMode ? data : load()
+        guard sampleDataMode || canAccessGenomeFiles else { return nil }
+        return GenomeSource(revision: genomeRevision, removedAt: current.genomeDataRemovedAt,
+                            record: current.genomeScanRecord)
+    }
+
+    func genomePageState() -> (AppData, GenomeSource?, Bool) {
+        let source = genomeSource()
+        return (data, source, hasGenomeFile())
+    }
+
+    /// Stage the new bytes before replacing a working scan. Publish only if
+    /// the same account, removal marker and original scan still own the slot.
     @discardableResult
-    func saveGenomeFile(_ content: String, removalMarker: Int?) -> GenomeWrite {
-        if sampleDataMode { sampleGenome = content; return .saved }
-        let removedAt = load().genomeDataRemovedAt
-        guard canAccessGenomeFiles else { return .failed }
-        guard removedAt == removalMarker else { return .superseded }
-        // Before the write, so quitting mid-import cannot leave the old date.
-        var d = load()
-        if d.genomeScanRecord != nil {
-            d.genomeScanRecord?.scannedAt = GenomeScanRecord.awaitingRescan
-            save(d)
+    func saveGenomeFile(_ content: String, removalMarker: Int?, source: GenomeSource? = nil,
+                        scan: GenomeScanRecord? = nil, importID: UUID = UUID()) -> GenomeWrite {
+        guard let initial = genomeSource() else { return .failed }
+        guard initial.removedAt == removalMarker, source == nil || initial == source else { return .superseded }
+        var updated = scan ?? GenomeScanRecord(scannedAt: GenomeScanRecord.awaitingRescan,
+                                               apoeHaplotype: nil, apoeStatus: nil, categoryRisks: [:])
+        updated.importID = importID
+        let record = updated
+        if sampleDataMode {
+            invalidateGenomeRead()
+            sampleGenome = content
+            data.genomeScanRecord = record
+            return .saved
         }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: localGenomeURL.path) {
+            guard RenamedCloudDocument.isRegularFile(localGenomeURL),
+                  fm.isWritableFile(atPath: localGenomeURL.path) else { return .failed }
+        }
+        let bytes = GenomeHeader.encode(content, marker: removalMarker, importID: importID)
+        let staged = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItemIfPresent(at: staged) }
+        guard (try? bytes.write(to: staged, options: [.withoutOverwriting, .completeFileProtection])) != nil
+        else { return .failed }
+        let result = mutate { d -> (persist: Bool, result: GenomeWrite) in
+            guard d.genomeDataRemovedAt == removalMarker, d.genomeScanRecord == initial.record
+            else { return (false, .superseded) }
+            d.genomeScanRecord = record
+            return (true, .saved)
+        }
+        guard result == .saved else { return result ?? .failed }
+        guard canAccessGenomeFiles, data.genomeDataRemovedAt == removalMarker,
+              data.genomeScanRecord?.importID == importID else { return .superseded }
         invalidateGenomeRead()
-        let bytes = GenomeHeader.encode(content, marker: removedAt)
-        let localSaved = (try? bytes.write(to: localGenomeURL, options: [.atomic, .completeFileProtection])) != nil
+        let localSaved = rename(staged.path, localGenomeURL.path) == 0
         if !localSaved { logger.error("🧬 Failed to write local genome file") }
-        var cloudSaved = false
-        if let cloudURL = iCloudGenomeURL, ensureICloudReachable(cloudURL) {
-            var error: NSError?
-            NSFileCoordinator().coordinate(writingItemAt: cloudURL, options: [], error: &error) { target in
-                cloudSaved = (try? bytes.write(to: target, options: [.atomic, .completeFileProtectionUnlessOpen])) != nil
-            }
-            if error != nil || !cloudSaved {
-                cloudSaved = false
-                logger.error("🧬 Failed to write iCloud genome file")
-                noteICloudUnavailable()
-            }
+        if localSaved, expectsCloudGenome {
+            do {
+                try Data(importID.uuidString.utf8).write(to: pendingGenomeURL, options: [.atomic, .completeFileProtection])
+            } catch { noteICloudUnavailable() }
         }
+        let cloudSaved = publishGenome(bytes, importID: importID)
         return localSaved || cloudSaved ? .saved : .failed
+    }
+
+    /// An import may have been saved during a local session. Wait until
+    /// the corresponding document is actually published, even after relaunch.
+    private func retryPendingGenomeUpload() {
+        guard FileManager.default.fileExists(atPath: pendingGenomeURL.path),
+              let queued = try? String(contentsOf: pendingGenomeURL, encoding: .utf8),
+              canAccessGenomeFiles else { return }
+        guard let importID = data.genomeScanRecord?.importID, queued == importID.uuidString else {
+            try? FileManager.default.removeItemIfPresent(at: pendingGenomeURL)
+            return
+        }
+        guard let rawDocument, cloudBaseline == .present(rawDocument),
+              RenamedCloudDocument.isRegularFile(localGenomeURL),
+              let bytes = try? Data(contentsOf: localGenomeURL, options: .mappedIfSafe),
+              let header = GenomeHeader(bytes), header.importID == importID,
+              header.marker == (data.genomeDataRemovedAt ?? 0) else { return }
+        _ = publishGenome(bytes, importID: importID)
+    }
+
+    private func publishGenome(_ bytes: Data, importID: UUID) -> Bool {
+        guard let account = storeAccount(), account.active != nil, let cloudURL = iCloudGenomeURL,
+              let document = iCloudURL, cloudWait == nil, ensureICloudReachable(cloudURL) else { return false }
+        var cloudSaved = false
+        var error: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: document, options: .withoutChanges,
+                                       writingItemAt: cloudURL, options: [], error: &error) { json, target in
+            guard case .readable(let current, _) = readStoreFile(json, cloud: true),
+                  storeAccount() == account, current.genomeDataRemovedAt == data.genomeDataRemovedAt,
+                  current.genomeScanRecord?.importID == importID else { return }
+            cloudSaved = (try? bytes.write(to: target, options: [.atomic, .completeFileProtectionUnlessOpen])) != nil
+        }
+        guard error == nil, cloudSaved else {
+            noteICloudUnavailable()
+            return false
+        }
+        try? FileManager.default.removeItemIfPresent(at: pendingGenomeURL)
+        return true
     }
 
     /// Choose between surviving imports only. A failed deletion can leave
     /// the stale file looking newer than the valid one on the other volume.
-    private static func readGenome(local: URL, cloud: URL?, removedAt: Int?,
+    private static func readGenome(local: URL, cloud: URL?, source: GenomeSource,
                                    read: (URL) -> Data?) -> String? {
         func content(at url: URL) -> String? {
             guard RenamedCloudDocument.isRegularFile(url),
                   let bytes = read(url), let header = GenomeHeader(bytes),
-                  !header.isRemoved(at: url, by: removedAt) else { return nil }
+                  header.importID == source.record?.importID,
+                  !header.isRemoved(at: url, by: source.removedAt) else { return nil }
             return String(data: bytes.dropFirst(header.length), encoding: .utf8)
         }
 
         let fm = FileManager.default
         guard let cloud else { return content(at: local) }
-        if requestGenomeDownloadIfNeeded(cloud) {
-            return content(at: local)
-        }
-        let localFirst = fm.newerOf(cloud: cloud, local: local) == local
+        // With an untagged synced scan the local file cannot establish
+        // ownership. Wait for the cloud copy instead of guessing by date.
+        let legacyScan = source.record != nil && source.record?.importID == nil
+        if requestGenomeDownloadIfNeeded(cloud) { return legacyScan ? nil : content(at: local) }
+        let localFirst = !legacyScan && fm.newerOf(cloud: cloud, local: local) == local
         if localFirst, let current = content(at: local) { return current }
         guard fm.fileExists(atPath: cloud.path) else { return nil }
         var error: NSError?
@@ -2327,7 +2449,7 @@ actor DataStore {
             result = content(at: $0)
         }
         if error == nil, let result { return result }
-        return localFirst ? nil : content(at: local)
+        return localFirst || legacyScan ? nil : content(at: local)
     }
 
     /// What a genome scan kept in memory depends on.
@@ -2339,6 +2461,11 @@ actor DataStore {
         let removedAt: Int?
         /// Another device's file can arrive after its scan record.
         let files: [String]
+        var importID: UUID?
+    }
+
+    private var genomeFileStates: [String] {
+        [localGenomeURL, iCloudGenomeURL].compactMap { $0.map(Self.fileState) }
     }
 
     /// Nil unless the store holds the scan made at `scannedAt` and this account
@@ -2347,9 +2474,11 @@ actor DataStore {
         let current = load()
         guard current.genomeScanRecord?.scannedAt == scannedAt,
               sampleDataMode || canAccessGenomeFiles else { return nil }
+        let files = genomeFileStates
+        if observedGenomeFiles == nil { observedGenomeFiles = files }
         return GenomeScanStamp(scannedAt: scannedAt, revision: genomeRevision,
-                               removedAt: current.genomeDataRemovedAt,
-                               files: [localGenomeURL, iCloudGenomeURL].compactMap { $0.map(Self.fileState) })
+                               removedAt: current.genomeDataRemovedAt, files: files,
+                               importID: current.genomeScanRecord?.importID)
     }
 
     /// Read from the file's metadata, without opening or downloading it.
@@ -2365,14 +2494,12 @@ actor DataStore {
     func loadGenomeFile() async -> String? {
         if sampleDataMode { return sampleGenome }
         guard !Task.isCancelled else { return nil }
-        _ = load()
-        guard canAccessGenomeFiles else { return nil }
+        guard let source = genomeSource() else { return nil }
         purgeRemovedGenomeCopies()
-        let removedAt = data.genomeDataRemovedAt
-        let revision = genomeRevision
+        if observedGenomeFiles == nil { observedGenomeFiles = genomeFileStates }
         let read: Task<String?, Never>
-        // Never join a read that began before a newer deletion.
-        if let genomeRead, genomeReadMarker == removedAt {
+        // Never join a read from a different import or before a deletion.
+        if let genomeRead, genomeReadSource == source {
             read = genomeRead
         } else {
             let local = localGenomeURL
@@ -2380,19 +2507,18 @@ actor DataStore {
             read = Task { [readGenomeData] in
                 await withCheckedContinuation { continuation in
                     DispatchQueue.global(qos: .utility).async {
-                        let content = Self.readGenome(local: local, cloud: cloud, removedAt: removedAt,
+                        let content = Self.readGenome(local: local, cloud: cloud, source: source,
                                                       read: readGenomeData)
                         continuation.resume(returning: content)
                     }
                 }
             }
             genomeRead = read
-            genomeReadMarker = removedAt
+            genomeReadSource = source
         }
         let content = await read.value
         if genomeRead == read { genomeRead = nil }
-        guard revision == genomeRevision, canAccessGenomeFiles, data.genomeDataRemovedAt == removedAt,
-              !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, genomeSource() == source else { return nil }
         return content
     }
 
@@ -2401,6 +2527,8 @@ actor DataStore {
     private func invalidateGenomeRead() {
         genomeRevision += 1
         genomeRead = nil
+        genomeReadSource = nil
+        observedGenomeFiles = nil
     }
 
     private static func genomeCopies(beside main: URL) throws -> [URL] {
@@ -2440,6 +2568,7 @@ actor DataStore {
         if sampleDataMode { sampleGenome = nil; return true }
         guard canAccessGenomeFiles else { return false }
         invalidateGenomeRead()
+        try? FileManager.default.removeItemIfPresent(at: pendingGenomeURL)
         var success = true
         func copies(_ url: URL) -> [URL] {
             guard let copies = try? Self.genomeCopies(beside: url) else {
@@ -2559,8 +2688,9 @@ actor DataStore {
     }
 
     private static func requestGenomeDownloadIfNeeded(_ url: URL) -> Bool {
+        let status = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus
         guard FileManager.default.fileExists(atPath: iCloudPlaceholder(for: url).path)
-                || (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?.ubiquitousItemDownloadingStatus == .notDownloaded
+                || status == .notDownloaded || status == .downloaded
         else { return false }
         try? FileManager.default.startDownloadingUbiquitousItem(at: url)
         return true

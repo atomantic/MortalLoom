@@ -3,7 +3,7 @@ import Foundation
 /// Lightweight, Codable summary of a genome scan for persistence in AppData.
 /// Captures per-category risk counts and APOE haplotype so the longevity engine
 /// can apply genome-based life expectancy adjustments without re-scanning.
-struct GenomeScanRecord: Codable, Sendable {
+struct GenomeScanRecord: Codable, Sendable, Equatable {
     /// When the genome was scanned. A recount under newer rules keeps it.
     var scannedAt: Date
     let apoeHaplotype: String?
@@ -13,8 +13,13 @@ struct GenomeScanRecord: Codable, Sendable {
     /// for records saved before revisions were tracked.
     var rulesRevision: Int?
 
-    /// Bump whenever curated marker rules change, so saved counts are redone.
-    static let currentRulesRevision = 3
+    /// Generated once per import. The matching raw file can arrive before
+    /// or after this record. Records from older releases have no identifier.
+    var importID: UUID?
+
+    /// Bump whenever classification or scoring changes so saved counts are redone.
+    /// Revision 4 counts the absence of a protective allele as typical.
+    static let currentRulesRevision = 4
 
     /// `scannedAt` of a record whose genome file has since been replaced. It
     /// is older than any real scan, so the next one is saved even if its
@@ -40,11 +45,11 @@ struct GenomeScanRecord: Codable, Sendable {
     static func from(_ summary: GenomeScanSummary) -> GenomeScanRecord {
         var risks: [String: CategoryRisk] = [:]
 
-        // Group marker results by category and count statuses
+        // Persist the same scores as the scan summary, omitting missing markers.
         var categoryBuckets: [String: [GenomeMarkerStatus: Int]] = [:]
         for result in summary.markerResults where result.status != .notFound {
             let key = result.marker.category.rawValue
-            categoryBuckets[key, default: [:]][result.status, default: 0] += 1
+            categoryBuckets[key, default: [:]][result.scoringStatus, default: 0] += 1
         }
 
         for (category, counts) in categoryBuckets {

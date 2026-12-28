@@ -63,8 +63,7 @@ final class GenomePriorityEngineTests: XCTestCase {
         GenomeScanSummary(
             markerResults: results,
             apoeResult: apoe,
-            scannedAt: Date(),
-            statusCounts: [:]
+            scannedAt: Date()
         )
     }
 
@@ -280,6 +279,8 @@ final class GenomePriorityEngineTests: XCTestCase {
         let majorActions = GenomePriorityEngine.actions(for: majorSource, bucketed: bucket)
         XCTAssertEqual(concernActions.map(\.id), ["a-concern"])  // major-only filtered out for concern
         XCTAssertEqual(Set(majorActions.map(\.id)), Set(["a-concern", "a-major"]))
+        let baseline = markerResult(rsid: "rs1", status: .majorConcern, polarity: .protective)
+        XCTAssertTrue(GenomePriorityEngine.actions(for: .marker(baseline), bucketed: bucket).isEmpty)
     }
 
     func testActionsForApoeFiltersByGenotype() {
@@ -446,6 +447,12 @@ final class GenomePriorityEngineTests: XCTestCase {
             markerResult(rsid: "rs-protective", status: .majorConcern, polarity: .protective),
             markerResult(rsid: "rs-risk", status: .concern, polarity: .risk)
         ])
+        XCTAssertEqual(scan.statusCounts, [.typical: 1, .concern: 1])
+        let record = GenomeScanRecord.from(scan)
+        XCTAssertEqual(record.categoryRisks, [
+            "longevity": .init(beneficial: 0, typical: 1, concern: 1, majorConcern: 0)
+        ])
+        XCTAssertEqual(DeathClockEngine.genomeAdjustment(record), -0.2)
         let ranked = GenomePriorityEngine.rank(
             summary: scan, clinvarHits: [], library: [], states: [:], lifestyle: nil
         )
@@ -739,9 +746,10 @@ final class OverviewGenomePriorityTests: XCTestCase {
         let summary = GenomeScanSummary(
             markerResults: [breastMarker, prostateMarker],
             apoeResult: nil,
-            scannedAt: Date(),
-            statusCounts: [:]
+            scannedAt: Date()
         )
+        let filtered = SexFilter.male.filter(summary: summary, clinvarHits: [])
+        XCTAssertEqual(filtered.summary.statusCounts, [.majorConcern: 1])
         let breastHit = makeClinVarHit(rsid: "rs111111", gene: "BRCA2", condition: "Hereditary breast and ovarian cancer syndrome")
         let prostateHit = makeClinVarHit(rsid: "rs222222", gene: "HOXB13", condition: "Hereditary prostate cancer")
 
@@ -786,8 +794,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
         let summary = GenomeScanSummary(
             markerResults: [breastMarker, prostateMarker],
             apoeResult: apoe,
-            scannedAt: scannedAt,
-            statusCounts: [:]
+            scannedAt: scannedAt
         )
 
         var data = makeBaseAppData(sex: .male, scannedAt: scannedAt)
@@ -872,8 +879,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
         let summary = GenomeScanSummary(
             markerResults: [],
             apoeResult: nil,
-            scannedAt: scannedAt,
-            statusCounts: [:]
+            scannedAt: scannedAt
         )
         let clinvarHit = makeClinVarHit(rsid: "rs999999", gene: "LDLR", condition: "Familial Hypercholesterolemia")
         let syncedAt = "2026-12-25T21:00:00Z"
