@@ -602,9 +602,11 @@ final class GenomeViewModel {
     // MARK: - File Import
 
     func handleFileImport(_ result: Result<[URL], Error>) {
+        // A late picker result must not change the running import's status.
+        guard !isImporting else { return }
         switch result {
         case .success(let urls):
-            guard !isImporting, let url = urls.first else { return }
+            guard let url = urls.first else { return }
             importError = nil
             let marker = removalMarker
             // Assigned before the read starts, so a deletion waits for all of it.
