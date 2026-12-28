@@ -653,6 +653,152 @@ final class DataStoreRecoveryTests: XCTestCase {
         }
     }
 
+    /// Two devices: separate local sandboxes, one iCloud file. The second
+    /// keeps the old revision until it saves.
+    private static func makeTwoDevices(in dir: URL, seeded value: AppData) async throws
+        -> (cloud: URL, stale: DataStore, other: DataStore) {
+        let cloud = dir.appendingPathComponent("cloud.json")
+        try SharedStoreDocument.encoded(value).write(to: cloud)
+        var stores: [DataStore] = []
+        for name in ["phone", "tablet"] {
+            let sandbox = dir.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: false)
+            let store = DataStore(fixtureURLs: (sandbox.appendingPathComponent("local.json"), cloud))
+            guard case .ready = await store.ensureLoaded() else { throw CocoaError(.fileReadUnknown) }
+            stores.append(store)
+        }
+        return (cloud, stores[0], stores[1])
+    }
+
+#if os(iOS)
+    @MainActor
+    func testTwoDevicesImportingDifferentHealthValuesBothSaveAndTheLastImportWins() async throws {
+        let day = "2026-12-27"
+        var storedDay = existingData()
+        storedDay.healthMetrics = [HealthMetricEntry(date: day, steps: 100)]
+        let suite = "HealthKitTwoDevices-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let windowStart = try XCTUnwrap(DateFormatting.dateFromString(day))
+
+        typealias Import = (metrics: [HealthMetricEntry], sleep: Double?)
+        let cases: [(name: String, seed: AppData, first: Import, last: Import)] = [
+            ("stored day", storedDay,
+             ([HealthMetricEntry(date: day, steps: 850)], nil), ([HealthMetricEntry(date: day, steps: 900)], nil)),
+            ("new day", existingData(),
+             ([HealthMetricEntry(date: day, steps: 850)], nil), ([HealthMetricEntry(date: day, steps: 900)], nil)),
+            ("average sleep", existingData(), ([], 6.4), ([], 6.9)),
+        ]
+        for item in cases {
+            let dir = try makeDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let (cloud, stale, other) = try await Self.makeTwoDevices(in: dir, seeded: item.seed)
+            let added = Goal(title: "Added on the other device")
+            let addedSaved = await other.addGoal(added)
+            XCTAssertTrue(addedSaved, item.name)
+
+            func run(_ value: Import, into store: DataStore) async -> Bool? {
+                await HealthKitSync.saveImport(value.metrics, avgSleep: value.sleep, weeklyMinutes: nil,
+                                               windowStart: windowStart, store: store, defaults: defaults)
+            }
+            let first = await run(item.first, into: other)
+            XCTAssertEqual(first, true, item.name)
+            let last = await run(item.last, into: stale)
+            XCTAssertEqual(last, true, item.name)
+            _ = await other.reloadIfNeeded()
+
+            let published = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: cloud))
+            let onStale = await stale.getData()
+            let onOther = await other.getData()
+            for result in [published, onStale, onOther] {
+                XCTAssertEqual(result.goals.map(\.id), item.seed.goals.map(\.id) + [added.id], item.name)
+                XCTAssertEqual(result.healthMetrics.map(\.steps), item.last.metrics.map(\.steps), item.name)
+                if let sleep = item.last.sleep {
+                    XCTAssertEqual(result.profile.lifestyle.sleepHoursPerNight, sleep, item.name)
+                }
+            }
+            for store in [stale, other] {
+                guard case .ready = await store.ensureLoaded() else { return XCTFail("\(item.name): locked") }
+            }
+        }
+    }
+#endif
+
+    func testConflictingProfileFormOnAStaleDeviceReportsConflictWithoutRecovery() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (cloud, stale, other) = try await Self.makeTwoDevices(in: dir, seeded: existingData())
+        let original = await stale.getData().profile
+        var theirs = original
+        theirs.birthDate = "1980-01-01"
+        let theirResult = await other.saveProfile(theirs, replacing: original)
+        XCTAssertEqual(theirResult, .saved)
+        let published = try Data(contentsOf: cloud)
+
+        var mine = original
+        mine.birthDate = "1990-01-01"
+        let result = await stale.saveProfile(mine, replacing: original)
+        XCTAssertEqual(result, .conflict)
+        XCTAssertEqual(try Data(contentsOf: cloud), published)
+        guard case .ready(let data) = await stale.ensureLoaded() else { return XCTFail("Must not lock") }
+        XCTAssertEqual(data.profile.birthDate, theirs.birthDate)
+    }
+
+    func testReplayableChangeStillBlocksOnSuspiciousCloudReduction() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        var full = AppData.empty
+        full.goals = [Goal(title: "One"), Goal(title: "Two"), Goal(title: "Three")]
+        let base = try SharedStoreDocument.encoded(full)
+        try base.write(to: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected readable store") }
+        let reduced = try SharedStoreDocument.encoded(AppData.empty)
+        try reduced.write(to: cloud)
+
+        let saved: Bool? = await store.mutate { data in
+            _ = data.upsertHealthMetrics([HealthMetricEntry(date: "2026-12-27", steps: 900)])
+            return (true, true)
+        }
+        XCTAssertNil(saved)
+        let reason = await store.currentRecoveryReason()
+        XCTAssertEqual(reason, .unexpectedReduction)
+        XCTAssertEqual(try Data(contentsOf: cloud), reduced)
+        XCTAssertEqual(try Data(contentsOf: local), base)
+    }
+
+    func testReplayableChangeStillBlocksWhenAnUnpublishedEditConflictsWithTheCloud() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        var full = existingData()
+        try SharedStoreDocument.encoded(full).write(to: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud), writeCloudData: { _, _ in
+            throw CocoaError(.fileWriteUnknown)
+        })
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected readable store") }
+        full.goals[0].title = "Edited here"
+        let kept = await store.save(full)
+        XCTAssertTrue(kept)
+        let pending = try Data(contentsOf: local)
+        full.goals[0].title = "Edited elsewhere"
+        let remote = try SharedStoreDocument.encoded(full)
+        try remote.write(to: cloud)
+
+        let saved: Bool? = await store.mutate { data in
+            _ = data.upsertHealthMetrics([HealthMetricEntry(date: "2026-12-27", steps: 900)])
+            return (true, true)
+        }
+        XCTAssertNil(saved)
+        let reason = await store.currentRecoveryReason()
+        XCTAssertEqual(reason, .divergentEdits)
+        XCTAssertEqual(try Data(contentsOf: cloud), remote)
+        XCTAssertEqual(try Data(contentsOf: local), pending)
+    }
+
     func testConflictAppearingAfterLoadBlocksBothWrites() async throws {
         let dir = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
