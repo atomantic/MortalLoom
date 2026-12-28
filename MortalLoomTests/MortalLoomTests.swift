@@ -839,6 +839,42 @@ final class DateFormattingTests: XCTestCase {
     func testInvalidDate() {
         XCTAssertNil(DateFormatting.dateFromString("not-a-date"))
         XCTAssertNil(DateFormatting.dateFromString(""))
+        XCTAssertNil(DateFormatting.dateFromString("2026-02-30"))
+        XCTAssertNil(DateFormatting.dateFromString("2026-13-45"))
+        XCTAssertNil(DateFormatting.dateFromString("2026-+3-01"))
+    }
+
+    func testDatesSkippedByMidnightClockChangeParseAndRoundTrip() {
+        let originalTZ = getenv("TZ").map { String(cString: $0) }
+        defer {
+            if let originalTZ { setenv("TZ", originalTZ, 1) } else { unsetenv("TZ") }
+            NSTimeZone.resetSystemTimeZone()
+        }
+
+        // Expected value is the first instant that exists on that local day (the end of the skipped 00:00).
+        let cases: [(zone: String, day: String, firstInstantUTC: String)] = [
+            ("America/Santiago", "2026-09-06", "2026-09-06T04:00:00Z"),
+            ("Africa/Cairo", "2026-04-24", "2026-04-23T22:00:00Z"),
+            ("America/Sao_Paulo", "1987-10-25", "1987-10-25T03:00:00Z"),
+        ]
+        let utc = ISO8601DateFormatter()
+        for (zone, day, instant) in cases {
+            setenv("TZ", zone, 1)
+            NSTimeZone.resetSystemTimeZone()
+            let date = DateFormatting.dateFromString(day)
+            XCTAssertEqual(date, utc.date(from: instant), "\(day) in \(zone) should resolve to its first valid instant")
+            if let date {
+                XCTAssertEqual(DateFormatting.dateString(date), day, "\(day) in \(zone) should round trip")
+            }
+        }
+    }
+
+    func testOrdinaryDatesStillParseToMidnight() {
+        let date = DateFormatting.dateFromString("2026-03-15")
+        XCTAssertNotNil(date)
+        if let date {
+            XCTAssertEqual(date, Calendar.current.startOfDay(for: date))
+        }
     }
 
     func testDateFormattingFollowsTimeZoneChangeAfterFirstUse() {
