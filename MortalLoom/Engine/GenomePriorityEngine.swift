@@ -29,16 +29,14 @@ enum PriorityFindingSource: Sendable, Hashable, Identifiable {
         hasher.combine(findingKey)
     }
 
-    /// rsid or "<rsid>:<condition>" used to look up `GenomeActionState`s.
+    /// rsid or "<rsid>:<condition>" used to look up `GenomeActionState`s. A second
+    /// ClinVar letter carried at one rsid adds "#<letter>" to stay distinct.
     var findingKey: String {
         switch self {
         case .marker(let r): r.marker.rsid
         case .clinvar(let h):
-            if let cond = h.entry.conditions.first, !cond.isEmpty {
-                "\(h.rsid):\(cond.lowercased())"
-            } else {
-                h.rsid
-            }
+            (h.entry.conditions.first.flatMap { $0.isEmpty ? nil : "\(h.rsid):\($0.lowercased())" } ?? h.rsid)
+                + (h.isAdditionalAllele ? "#\(h.entry.alt)" : "")
         case .apoe: "apoe"
         }
     }
@@ -96,11 +94,11 @@ enum PriorityFindingSource: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// The user's genotype (marker/ClinVar) or haplotype (APOE), if known.
+    /// The user's genotype (marker), genotype and copy count (ClinVar) or haplotype (APOE), if known.
     var displayGenotype: String? {
         switch self {
         case .marker(let r): r.genotype
-        case .clinvar(let h): h.genotype
+        case .clinvar(let h): h.genotypeWithCopies
         case .apoe(let a): a.haplotype
         }
     }

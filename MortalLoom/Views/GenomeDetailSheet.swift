@@ -387,7 +387,7 @@ struct GenomeDetailSheet: View {
                         Text("ClinVar:")
                             .font(.caption)
                             .foregroundColor(.textMuted)
-                        Text("\(hit.entry.reviewStars)★ · \(hit.entry.submissions) submission\(hit.entry.submissions == 1 ? "" : "s") · \(hit.entry.severity.replacingOccurrences(of: "_", with: " ").capitalized)")
+                        Text("\(hit.entry.reviewStars)★ · \(hit.entry.submissions) submitter\(hit.entry.submissions == 1 ? "" : "s") · \(hit.entry.severity.replacingOccurrences(of: "_", with: " ").capitalized)")
                             .font(.caption)
                             .foregroundColor(.textSecondary)
                     }
@@ -513,7 +513,7 @@ struct GenomeDetailSheet: View {
         switch finding {
         case .marker(let r): r.marker.description
         case .clinvar(let h):
-            "Variant \(h.rsid) in \(h.entry.gene.isEmpty ? "this gene" : h.entry.gene) is classified as \(h.entry.severity.replacingOccurrences(of: "_", with: " ")) by ClinVar with \(h.entry.reviewStars)-star review confidence (\(h.entry.submissions) clinical submission\(h.entry.submissions == 1 ? "" : "s"))."
+            "Variant \(h.rsid) in \(h.entry.gene.isEmpty ? "this gene" : h.entry.gene) is classified as \(h.entry.severity.replacingOccurrences(of: "_", with: " ")) by ClinVar with \(h.entry.reviewStars)-star review confidence (\(h.entry.submissions) submitter\(h.entry.submissions == 1 ? "" : "s"))."
         case .apoe(let a): a.implication
         }
     }

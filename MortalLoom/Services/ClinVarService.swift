@@ -44,26 +44,31 @@ enum ClinVarService {
         var maxDownloadBytes = 2 << 30       // 2 GiB compressed
         var maxDecompressedBytes = 32 << 30  // 32 GiB of TSV
         var maxLineBytes = 1 << 20           // 1 MiB per TSV line
-        var maxIndexEntries = 1_000_000      // distinct rsids held in memory
+        var maxIndexEntries = 1_000_000      // distinct variants held in memory
     }
 
     // MARK: - File Paths
 
-    private static let indexFileName = "clinvar-index.json"
-    private static let metaFileName = "clinvar-meta.json"
+    // Renamed when the format changes, so an index another app version left in iCloud
+    // is never read as this one
+    private static let indexFileName = "clinvar-index-v2.json"
+    private static let metaFileName = "clinvar-meta-v2.json"
+    /// Indexes without variant letters, which matched people who do not carry the variant.
+    private static let legacyFileNames = ["clinvar-index.json", "clinvar-meta.json"]
 
-    static var indexFileURL: URL {
+    private static func newestFileURL(_ name: String, local: URL, cloud: URL?) -> URL {
         FileManager.default.newerOf(
-            cloud: DataStore.iCloudDocumentsDirectory?.appendingPathComponent(indexFileName),
-            local: DataStore.localDocumentsDirectory.appendingPathComponent(indexFileName)
+            cloud: cloud?.appendingPathComponent(name),
+            local: local.appendingPathComponent(name)
         )
     }
 
-    static var metaFileURL: URL {
-        FileManager.default.newerOf(
-            cloud: DataStore.iCloudDocumentsDirectory?.appendingPathComponent(metaFileName),
-            local: DataStore.localDocumentsDirectory.appendingPathComponent(metaFileName)
-        )
+    private static func fileURLs(_ names: [String], local: URL, cloud: URL?) -> [URL] {
+        [local, cloud].compactMap { $0 }.flatMap { directory in names.map { directory.appendingPathComponent($0) } }
+    }
+
+    private static func anyFileExists(_ urls: [URL]) -> Bool {
+        urls.contains { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     // MARK: - Status
@@ -73,20 +78,29 @@ enum ClinVarService {
         var variantCount: Int?
         var syncedAt: String?
         var downloadSizeMB: Double?
+        /// Only an index in an old format is saved, so it has to be downloaded again.
+        var outdated: Bool?
     }
 
-    static func getStatus() -> SyncStatus {
-        guard let data = try? Data(contentsOf: metaFileURL),
+    static func getStatus(
+        local: URL = DataStore.localDocumentsDirectory,
+        cloud: URL? = DataStore.iCloudDocumentsDirectory
+    ) -> SyncStatus {
+        guard let data = try? Data(contentsOf: newestFileURL(metaFileName, local: local, cloud: cloud)),
               let status = try? JSONDecoder().decode(SyncStatus.self, from: data) else {
-            return SyncStatus(synced: false)
+            let outdated = anyFileExists(fileURLs(legacyFileNames, local: local, cloud: cloud))
+            return SyncStatus(synced: false, outdated: outdated ? true : nil)
         }
         return status
     }
 
     // MARK: - Load Index
 
-    static func loadIndex() -> [String: ClinVarEntry]? {
-        guard let data = try? Data(contentsOf: indexFileURL) else { return nil }
+    static func loadIndex(
+        local: URL = DataStore.localDocumentsDirectory,
+        cloud: URL? = DataStore.iCloudDocumentsDirectory
+    ) -> ClinVarIndex? {
+        guard let data = try? Data(contentsOf: newestFileURL(indexFileName, local: local, cloud: cloud)) else { return nil }
         return GenomeEngine.parseClinVarIndex(data: data)
     }
 
@@ -105,9 +119,10 @@ enum ClinVarService {
 
         let encoder = JSONEncoder()
         let indexData = try encoder.encode(index)
+        let variantCount = index.values.reduce(0) { $0 + $1.count }
         let meta = SyncStatus(
             synced: true,
-            variantCount: index.count,
+            variantCount: variantCount,
             syncedAt: iso8601Formatter.string(from: Date()),
             downloadSizeMB: sizeMB
         )
@@ -125,7 +140,11 @@ enum ClinVarService {
             try? metaData.write(to: cloud.appendingPathComponent(metaFileName), options: [.atomic, .completeFileProtectionUnlessOpen])
         }
 
-        onProgress("Done — \(index.count) actionable variants indexed")
+        for url in fileURLs(legacyFileNames, local: local, cloud: DataStore.iCloudDocumentsDirectory) {
+            try? FileManager.default.removeItemIfPresent(at: url)
+        }
+
+        onProgress("Done — \(variantCount) actionable variants indexed")
         return meta
     }
 
@@ -137,7 +156,7 @@ enum ClinVarService {
         response: URLResponse,
         limits: Limits = Limits(),
         onProgress: @Sendable @escaping (String) -> Void
-    ) throws -> (index: [String: ClinVarEntry], sizeMB: Double) {
+    ) throws -> (index: ClinVarIndex, sizeMB: Double) {
         defer { try? FileManager.default.removeItem(at: tempFileURL) }
 
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
@@ -170,7 +189,7 @@ enum ClinVarService {
         _ data: Data,
         limits: Limits = Limits(),
         onProgress: @Sendable @escaping (String) -> Void
-    ) throws -> [String: ClinVarEntry] {
+    ) throws -> ClinVarIndex {
         // `withUnsafeBytes` is zero-based even when `data` is a slice
         try data.withUnsafeBytes { gzip in
             let deflate = gzip[try deflateRange(in: gzip)].bindMemory(to: UInt8.self)
@@ -190,7 +209,7 @@ enum ClinVarService {
             stream.pointee.src_ptr = source
             stream.pointee.src_size = deflate.count
 
-            var index: [String: ClinVarEntry] = [:]
+            var alleles: [Int: Allele] = [:]  // by AlleleID, which both assembly rows share
             var severities: [String: String?] = [:]  // by significance text, which repeats across rows
             var columns: [Column?] = []  // which column to read at each position, from the header
             var fields = [Range<Int>?](repeating: nil, count: Column.allCases.count)
@@ -209,10 +228,10 @@ enum ClinVarService {
                 if lineCount == 1 {
                     columns = parseHeader(String(decoding: line, as: UTF8.self))
                 } else {
-                    line.withUnsafeBufferPointer { processRow($0, columns: columns, fields: &fields, severities: &severities, index: &index) }
+                    line.withUnsafeBufferPointer { processRow($0, columns: columns, fields: &fields, severities: &severities, alleles: &alleles) }
                 }
                 line.removeAll(keepingCapacity: true)
-                guard index.count <= limits.maxIndexEntries else { throw ClinVarError.parseError }
+                guard alleles.count <= limits.maxIndexEntries else { throw ClinVarError.parseError }
 
                 if lineCount % 500_000 == 0 {
                     onProgress("Processed \(lineCount / 1_000_000)M lines...")
@@ -265,7 +284,7 @@ enum ClinVarService {
                 throw ClinVarError.parseError
             }
 
-            return index
+            return buildIndex(alleles)
         }
     }
 
@@ -304,14 +323,15 @@ enum ClinVarService {
     // MARK: - Process Single TSV Line
     //
     // Most rows are rejected, so fields are located and tested as bytes, and only a row
-    // that passes the rsID, type, assembly and origin filters is turned into strings.
+    // that passes the rsID, type, assembly, origin and letter filters is turned into strings.
 
     /// The columns the index reads.
     private enum Column: Int, CaseIterable {
-        case rsid, type, significance, assembly, origin, gene, phenotypes, reviewStatus
+        case alleleID, rsid, type, significance, assembly, origin, gene, phenotypes, reviewStatus, submitters, alternate
 
         var header: String {
             switch self {
+            case .alleleID: "AlleleID"
             case .rsid: "RS# (dbSNP)"
             case .type: "Type"
             case .significance: "ClinicalSignificance"
@@ -320,6 +340,8 @@ enum ClinVarService {
             case .gene: "GeneSymbol"
             case .phenotypes: "PhenotypeList"
             case .reviewStatus: "ReviewStatus"
+            case .submitters: "NumberSubmitters"
+            case .alternate: "AlternateAlleleVCF"
             }
         }
     }
@@ -391,12 +413,20 @@ enum ClinVarService {
         return "risk_factor"
     }
 
+    /// One ClinVar allele while the file is being read.
+    private struct Allele {
+        let rsid: String
+        var entry: ClinVarEntry
+    }
+
+    private static let bases = Array("ACGT".utf8)
+
     private static func processRow(
         _ line: UnsafeBufferPointer<UInt8>,
         columns: [Column?],
         fields: inout [Range<Int>?],
         severities: inout [String: String?],
-        index: inout [String: ClinVarEntry]
+        alleles: inout [Int: Allele]
     ) {
         locateFields(in: line, columns: columns, fields: &fields)
         func field(_ column: Column) -> Field? {
@@ -417,12 +447,18 @@ enum ClinVarService {
                   .elementsEqual("single nucleotide variant".utf8) else { return }
 
         // Assembly filter
-        if let asm = field(.assembly),
+        let assembly = field(.assembly)
+        if let asm = assembly,
            !asm.isEmpty && !asm.elementsEqual("GRCh37".utf8) && !asm.elementsEqual("GRCh38".utf8) { return }
 
         // Origin filter
         if let origin = field(.origin),
            !origin.isEmpty && !contains(origin, "germline") && !origin.elementsEqual("not provided".utf8) { return }
+
+        // Without a single letter ("na", or an ambiguity code) no reading can be matched.
+        // It can equal the reference letter: GRCh37 itself carries some variants (Factor V Leiden).
+        guard let altField = field(.alternate), altField.count == 1,
+              let alt = altField.first, bases.contains(alt) else { return }
 
         // Must be actionable significance
         guard let sigField = field(.significance) else { return }
@@ -435,68 +471,77 @@ enum ClinVarService {
         }
         guard let severity = classified else { return }
 
+        guard let alleleID = Int(string(field(.alleleID))) else { return }
+        // The other assembly's row of an allele already read adds only its letter, and only
+        // GRCh37's counts: consumer DNA files use that build, and a few positions differ
+        if alleles[alleleID] != nil {
+            if assembly?.elementsEqual("GRCh37".utf8) == true {
+                alleles[alleleID]?.entry.alt = string(altField)
+            }
+            return
+        }
+
         let rawRsid = string(rsidField)
         let rsid = rawRsid.hasPrefix("rs") ? rawRsid : "rs\(rawRsid)"
-        let gene = string(field(.gene))
         let reviewStatus = string(field(.reviewStatus))
-        let stars = reviewStars[reviewStatus] ?? 0
 
         // Clean conditions
         let phenotype = string(field(.phenotypes))
         let phenotypes = isASCII(phenotype.utf8)
             ? phenotype.utf8.split { $0 == UInt8(ascii: ";") || $0 == UInt8(ascii: "|") }.map { Substring($0) }
             : phenotype.split { $0 == ";" || $0 == "|" }
-        let conditions = Array(Set(
+        let conditions = Set(
             phenotypes.map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty && $0 != "not specified" && $0 != "not provided" }
-        ).prefix(5))
+        ).sorted()  // the first condition is part of a finding's saved key, so keep the order stable
 
-        // Keep best entry per rsid (highest stars + pathogenic preference)
-        if let existing = index[rsid] {
-            let existingIsSevere = existing.severity == "pathogenic"
-            let newIsSevere = severity == "pathogenic"
-            if !newIsSevere && existingIsSevere { return }
-            if stars < existing.reviewStars && !newIsSevere { return }
-            // Merge conditions
-            let merged = Array(Set(existing.conditions + conditions).prefix(8))
-            index[rsid] = ClinVarEntry(
-                gene: gene.isEmpty ? existing.gene : gene,
-                severity: newIsSevere ? severity : existing.severity,
-                conditions: merged,
-                reviewStars: max(stars, existing.reviewStars),
-                significance: rawSig,
-                submissions: existing.submissions + 1
-            )
-        } else {
-            index[rsid] = ClinVarEntry(
-                gene: gene,
-                severity: severity,
-                conditions: conditions,
-                reviewStars: stars,
-                significance: rawSig,
-                submissions: 1
-            )
+        alleles[alleleID] = Allele(rsid: rsid, entry: ClinVarEntry(
+            gene: string(field(.gene)),
+            severity: severity,
+            conditions: Array(conditions.prefix(5)),
+            reviewStars: reviewStars[reviewStatus] ?? 0,
+            significance: rawSig,
+            submissions: Int(string(field(.submitters))) ?? 1,
+            alt: string(altField)
+        ))
+    }
+
+    /// One entry per rsid and letter. Where ClinVar lists the same change twice, the
+    /// pathogenic record wins, then the better reviewed one.
+    private static func buildIndex(_ alleles: [Int: Allele]) -> ClinVarIndex {
+        var index: ClinVarIndex = [:]
+        func rank(_ entry: ClinVarEntry) -> (Int, Int) {
+            (entry.severity == "pathogenic" ? 1 : 0, entry.reviewStars)
         }
+
+        for alleleID in alleles.keys.sorted() {
+            guard let allele = alleles[alleleID] else { continue }
+            let entry = allele.entry
+            guard let i = index[allele.rsid]?.firstIndex(where: { $0.alt == entry.alt }),
+                  let existing = index[allele.rsid]?[i] else {
+                index[allele.rsid, default: []].append(entry)
+                continue
+            }
+            var best = rank(entry) > rank(existing) ? entry : existing
+            if best.gene.isEmpty { best.gene = existing.gene.isEmpty ? entry.gene : existing.gene }
+            best.conditions = Array(Set(existing.conditions + entry.conditions).sorted().prefix(8))
+            index[allele.rsid]?[i] = best
+        }
+        return index
     }
 
     // MARK: - Delete
 
     private static var managedFileURLs: [URL] {
-        let local = DataStore.localDocumentsDirectory
-        var urls = [
-            local.appendingPathComponent(indexFileName),
-            local.appendingPathComponent(metaFileName)
-        ]
-        if let cloud = DataStore.iCloudDocumentsDirectory {
-            urls.append(cloud.appendingPathComponent(indexFileName))
-            urls.append(cloud.appendingPathComponent(metaFileName))
-        }
-        return urls
+        fileURLs(
+            [indexFileName, metaFileName] + legacyFileNames,
+            local: DataStore.localDocumentsDirectory,
+            cloud: DataStore.iCloudDocumentsDirectory
+        )
     }
 
     static func hasAnyFiles() -> Bool {
-        let fm = FileManager.default
-        return managedFileURLs.contains { fm.fileExists(atPath: $0.path) }
+        anyFileExists(managedFileURLs)
     }
 
     @discardableResult
