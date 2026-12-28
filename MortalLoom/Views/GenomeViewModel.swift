@@ -814,12 +814,14 @@ final class GenomeViewModel {
             // @MainActor method, so doing the read here would freeze the UI when the
             // genome page first opens with an existing index (issue #29).
             let hits = ClinVarService.loadIndex().map { GenomeEngine.scanClinVar(variants: variants, index: $0) }
+            // iCloud may swap the file between the status check and the read.
+            let isUnchanged = ClinVarService.indexKey(syncedAt: key.syncedAt) == key
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 self.scanningIndexKey = nil
                 // A failed load records nothing, so the next visit retries.
                 guard let hits else { return }
-                self.matchedIndexKey = key
+                self.matchedIndexKey = isUnchanged ? key : nil
                 withAnimation {
                     self.clinvarHits = hits
                 }
