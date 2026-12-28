@@ -177,6 +177,36 @@ final class ClinVarServiceTests: XCTestCase {
         XCTAssertEqual(result["rs8"]?.first?.reviewStars, 0)
     }
 
+    func testClassifiesBySignificanceTerms() throws {
+        let cases: [(significance: String, severity: String?)] = [
+            ("Conflicting classifications of pathogenicity", nil),
+            ("Pathogenic", "pathogenic"),
+            ("Likely pathogenic", "pathogenic"),
+            ("Pathogenic/Likely pathogenic", "pathogenic"),
+            ("Pathogenic, low penetrance", "pathogenic"),
+            ("Likely pathogenic, low penetrance", "pathogenic"),
+            ("Pathogenic; risk factor", "pathogenic"),
+            ("Conflicting classifications of pathogenicity; risk factor", "risk_factor"),
+            ("risk factor", "risk_factor"),
+            ("association", "risk_factor"),
+            ("Affects", "risk_factor"),
+            ("drug response", "drug_response"),
+            ("protective", "protective"),
+            ("association not found", nil),
+            ("Benign", nil),
+            ("Uncertain significance", nil)
+        ]
+
+        for testCase in cases {
+            let result = try fullIndex([
+                fullRow("1", allele: 1, significance: testCase.significance),
+                fullRow("2", allele: 2)  // so an unindexed case still leaves a valid file
+            ])
+
+            XCTAssertEqual(result["rs1"]?.first?.severity, testCase.severity, testCase.significance)
+        }
+    }
+
     func testDelimiterWithACombiningMarkDoesNotSplitConditions() throws {
         let result = try fullIndex([fullRow("1", allele: 1, phenotypes: "Alpha|\u{301}Beta;Gamma")])
 
@@ -336,6 +366,21 @@ final class ClinVarServiceTests: XCTestCase {
         XCTAssertEqual(status.outdated, true)
         XCTAssertNil(ClinVarService.loadIndex(local: directory, cloud: nil))
         XCTAssertNil(GenomeEngine.parseClinVarIndex(data: oldIndex))
+    }
+
+    func testAnIndexThatLabeledConflictsPathogenicAsksForANewDownload() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // A well-formed index, so only its file name can keep it from loading
+        let index = try JSONEncoder().encode(fullIndex([fullRow("1", allele: 1)]))
+        XCTAssertNotNil(GenomeEngine.parseClinVarIndex(data: index))
+        try index.write(to: directory.appendingPathComponent("clinvar-index-v2.json"))
+        try Data(#"{"synced":true,"variantCount":1}"#.utf8)
+            .write(to: directory.appendingPathComponent("clinvar-meta-v2.json"))
+
+        XCTAssertEqual(ClinVarService.getStatus(local: directory, cloud: nil).outdated, true)
+        XCTAssertNil(ClinVarService.loadIndex(local: directory, cloud: nil))
     }
 
     func testAFileWithoutTheLetterColumnIsRejected() throws {

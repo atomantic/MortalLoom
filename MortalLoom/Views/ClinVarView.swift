@@ -65,7 +65,7 @@ struct ClinVarView: View {
                 }
 
                 if vm.clinvarStatus.outdated == true && !vm.isSyncingClinVar {
-                    Text("Your saved ClinVar database cannot tell which variants you carry. Download it again to see your matches.")
+                    Text("Your saved ClinVar database is out of date and may show wrong results. Download it again to see your matches.")
                         .font(.caption)
                         .foregroundColor(.warning)
                         .fixedSize(horizontal: false, vertical: true)
