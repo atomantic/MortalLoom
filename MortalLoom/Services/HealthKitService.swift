@@ -171,68 +171,37 @@ final class HealthKitService {
         }
     }
 
-    /// Sleep stage breakdown per calendar day.
-    struct SleepStageDay: Sendable {
-        let date: Date
-        let totalHours: Double
-        let deepHours: Double
-        let remHours: Double
-        let coreHours: Double
-    }
+    /// Sleep per night with its stage breakdown, for the dates of `from` through `to`.
+    func dailySleepStages(from: Date, to: Date) async -> SleepEngine.Nights {
+        guard let sleepType = HKCategoryType.categoryType(forIdentifier: .sleepAnalysis), from <= to else { return .init() }
 
-    /// Query daily sleep with stage breakdown (deep / REM / core).
-    func dailySleepStages(from: Date, to: Date) async -> [SleepStageDay] {
-        guard let sleepType = HKCategoryType.categoryType(forIdentifier: .sleepAnalysis) else { return [] }
+        let calendar = Calendar.current
+        // The first night began the evening before.
+        let dayBefore = calendar.date(byAdding: .day, value: -1, to: from) ?? from
+        let queryStart = calendar.date(bySettingHour: SleepEngine.nightCutoffHour, minute: 0, second: 0, of: dayBefore) ?? dayBefore
 
         return await withCheckedContinuation { continuation in
-            let predicate = HKQuery.predicateForSamples(withStart: from, end: to, options: .strictStartDate)
-            let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
-            let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: [sort]) { _, samples, _ in
+            // Not strict: a sample that starts before the cutoff can end after it.
+            let predicate = HKQuery.predicateForSamples(withStart: queryStart, end: to)
+            let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
                 guard let samples = samples as? [HKCategorySample] else {
-                    continuation.resume(returning: [])
+                    continuation.resume(returning: .init())
                     return
                 }
 
-                let calendar = Calendar.current
-                var dayDeep: [Date: Double] = [:]
-                var dayRem: [Date: Double] = [:]
-                var dayCore: [Date: Double] = [:]
-                var dayTotal: [Date: Double] = [:]
-
-                for sample in samples {
-                    let dayStart = calendar.startOfDay(for: sample.endDate)
-                    let duration = sample.endDate.timeIntervalSince(sample.startDate) / 3600.0
-
+                let asleep = samples.compactMap { sample -> SleepEngine.Sample? in
+                    let stage: SleepEngine.Stage
                     switch sample.value {
-                    case HKCategoryValueSleepAnalysis.asleepDeep.rawValue:
-                        dayDeep[dayStart, default: 0] += duration
-                        dayTotal[dayStart, default: 0] += duration
-                    case HKCategoryValueSleepAnalysis.asleepREM.rawValue:
-                        dayRem[dayStart, default: 0] += duration
-                        dayTotal[dayStart, default: 0] += duration
-                    case HKCategoryValueSleepAnalysis.asleepCore.rawValue:
-                        dayCore[dayStart, default: 0] += duration
-                        dayTotal[dayStart, default: 0] += duration
-                    case HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue:
-                        dayCore[dayStart, default: 0] += duration
-                        dayTotal[dayStart, default: 0] += duration
-                    default:
-                        break // inBed, awake — don't count
+                    case HKCategoryValueSleepAnalysis.asleepDeep.rawValue: stage = .deep
+                    case HKCategoryValueSleepAnalysis.asleepREM.rawValue: stage = .rem
+                    case HKCategoryValueSleepAnalysis.asleepCore.rawValue: stage = .core
+                    case HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue: stage = .unspecified
+                    default: return nil // inBed, awake — don't count
                     }
+                    return SleepEngine.Sample(start: sample.startDate, end: sample.endDate, stage: stage,
+                                              source: sample.sourceRevision.source.bundleIdentifier)
                 }
-
-                let allDates = Set(dayTotal.keys)
-                let result = allDates.map { date in
-                    SleepStageDay(
-                        date: date,
-                        totalHours: dayTotal[date] ?? 0,
-                        deepHours: dayDeep[date] ?? 0,
-                        remHours: dayRem[date] ?? 0,
-                        coreHours: dayCore[date] ?? 0
-                    )
-                }.sorted { $0.date < $1.date }
-
-                continuation.resume(returning: result)
+                continuation.resume(returning: SleepEngine.nights(from: asleep, within: from...to, calendar: calendar))
             }
             store.execute(query)
         }

@@ -165,18 +165,18 @@ extension HealthKitSyncThrottleTests {
         }
         var result = await run([full], from: start, into: refusing)
         XCTAssertNil(result)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
 
         // Nothing fetched, only recent data fetched, then a window that misses a stored day.
         let recent = HealthMetricEntry(date: DateFormatting.dateString(later))
         _ = await run([], from: start, into: store)
         _ = await run([recent], from: start, into: store)
         _ = await run([recent], from: later, into: store)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
 
         result = await run([full], from: start, into: store)
         XCTAssertEqual(result, true)
-        XCTAssertEqual(defaults.object(forKey: HealthKitSync.historyRepairedFromKey) as? Date, start)
+        XCTAssertEqual(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey) as? Date, start)
         let repaired = await store.getData().healthMetrics.first { $0.date == stored.date }
         XCTAssertEqual(repaired?.steps, 9_000)
 
@@ -185,18 +185,18 @@ extension HealthKitSyncThrottleTests {
         let empty = DataStore(fixtureURLs: (dir.appendingPathComponent("empty.json"), nil))
         _ = await empty.ensureLoaded()
         _ = await run([recent], from: later, into: empty)
-        XCTAssertTrue(HealthKitSync.needsHistoryRepair(earliestStored: start, defaults: defaults))
-        XCTAssertFalse(HealthKitSync.needsHistoryRepair(earliestStored: later, defaults: defaults))
+        XCTAssertTrue(HealthKitSync.HistoryRepair.partialDays.isNeeded(earliestStored: start, defaults: defaults))
+        XCTAssertFalse(HealthKitSync.HistoryRepair.partialDays.isNeeded(earliestStored: later, defaults: defaults))
 
         // Health never supplies the oldest day: give up only after the grace period.
         defaults.removePersistentDomain(forName: suite)
         _ = await run([recent], from: start, into: store)
         _ = await run([recent], from: start, into: store, daysLater: 13)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
         _ = await run([recent], from: start, into: refusing, daysLater: 15)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
         _ = await run([recent], from: start, into: store, daysLater: 15)
-        XCTAssertEqual(defaults.object(forKey: HealthKitSync.historyRepairedFromKey) as? Date, start)
+        XCTAssertEqual(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey) as? Date, start)
 
         // A wait already under way doesn't cut short the one for older history.
         defaults.removePersistentDomain(forName: suite)
@@ -204,7 +204,72 @@ extension HealthKitSyncThrottleTests {
         let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -30, to: start))
         await store.upsertHealthMetrics([HealthMetricEntry(date: DateFormatting.dateString(older), steps: 5)])
         _ = await run([recent], from: older, into: store, daysLater: 20)
-        XCTAssertNil(defaults.object(forKey: HealthKitSync.historyRepairedFromKey))
+        XCTAssertNil(defaults.object(forKey: HealthKitSync.HistoryRepair.partialDays.repairedFromKey))
+    }
+
+    func testAverageSleepIgnoresNightsOlderThanTheOrdinaryWindow() throws {
+        let calendar = try losAngeles()
+        let now = try date(2026, 5, 1, hour: 21, in: calendar)
+        func night(_ month: Int, _ day: Int, _ hours: Double) throws -> SleepEngine.Night {
+            .init(date: try date(2026, month, day, hour: 0, in: calendar),
+                  totalHours: hours, deepHours: 0, remHours: 0, coreHours: hours)
+        }
+        let old = try [night(1, 1, 4), night(1, 2, 4), night(1, 3, 4)]
+        let recent = try [night(4, 1, 7), night(4, 2, 8), night(4, 3, 9)]
+
+        XCTAssertNil(HealthKitSync.averageSleepHours(old + recent.prefix(2), now: now, calendar: calendar))
+        XCTAssertEqual(HealthKitSync.averageSleepHours(old + recent, now: now, calendar: calendar), 8)
+    }
+
+    @MainActor
+    func testSleepRepairRunsAgainAfterARefusedSaveAndClearsMisdatedSleep() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let suite = "HealthKitSleepRepair-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let local = dir.appendingPathComponent("local.json")
+        try Data("unreadable".utf8).write(to: local)
+        let refusing = DataStore(fixtureURLs: (local, nil))
+        let url = dir.appendingPathComponent("good.json")
+        let store = DataStore(fixtureURLs: (url, nil))
+        _ = await store.ensureLoaded()
+
+        // Old grouping: the hours before midnight landed on the previous date.
+        await store.upsertHealthMetrics([
+            HealthMetricEntry(date: "2025-03-04", steps: 100, sleepHours: 1.5, sleepDeepHours: 1),
+            HealthMetricEntry(date: "2025-03-05", sleepHours: 6.5),
+        ])
+        let start = try XCTUnwrap(DateFormatting.dateFromString("2025-03-04"))
+        let sleepRepair = HealthKitSync.HistoryRepair.sleepNights
+
+        func run(into target: DataStore) async -> Bool? {
+            await HealthKitSync.saveImport(
+                [HealthMetricEntry(date: "2025-03-05", sleepHours: 8)], vacatedSleepDates: ["2025-03-04"],
+                avgSleep: nil, weeklyMinutes: nil, windowStart: start.addingTimeInterval(200 * 86_400),
+                sleepWindowStart: start, store: target, defaults: defaults, now: t0)
+        }
+        var result = await run(into: refusing)
+        XCTAssertNil(result)
+        XCTAssertTrue(sleepRepair.isNeeded(earliestStored: start, defaults: defaults))
+
+        result = await run(into: store)
+        XCTAssertEqual(result, true)
+        XCTAssertFalse(sleepRepair.isNeeded(earliestStored: start, defaults: defaults))
+        // The other repair's window missed these days, so it stays pending.
+        XCTAssertTrue(HealthKitSync.HistoryRepair.partialDays.isNeeded(earliestStored: start, defaults: defaults))
+        // Read back from disk: the cleared values must not survive the save.
+        let reopened = DataStore(fixtureURLs: (url, nil))
+        _ = await reopened.ensureLoaded()
+        let saved = await reopened.getData().healthMetrics
+        let vacated = saved.first { $0.date == "2025-03-04" }
+        XCTAssertNil(vacated?.sleepHours)
+        XCTAssertNil(vacated?.sleepDeepHours)
+        XCTAssertEqual(vacated?.steps, 100)
+        XCTAssertEqual(saved.first { $0.date == "2025-03-05" }?.sleepHours, 8)
     }
 
     private func losAngeles() throws -> Calendar {

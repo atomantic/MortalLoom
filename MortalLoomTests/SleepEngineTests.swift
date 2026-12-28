@@ -637,4 +637,96 @@ final class SleepEngineTests: XCTestCase {
         XCTAssertEqual(summary.apneaRisk, .moderate) // avg 20 events/h
         XCTAssertEqual(summary.avgBreathingDisturbances ?? 0, 20.0, accuracy: 0.001)
     }
+
+    // MARK: nights
+
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        return calendar
+    }
+
+    private func date(_ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    /// Back-to-back 30-minute samples.
+    private func samples(
+        from start: Date, to end: Date, source: String = "watch",
+        stage: (Int) -> SleepEngine.Stage = { _ in .core }
+    ) -> [SleepEngine.Sample] {
+        stride(from: 0, to: Int(end.timeIntervalSince(start) / 1800), by: 1).map { index in
+            let begin = start.addingTimeInterval(Double(index) * 1800)
+            return .init(start: begin, end: begin.addingTimeInterval(1800), stage: stage(index), source: source)
+        }
+    }
+
+    private func nights(_ samples: [SleepEngine.Sample]) -> SleepEngine.Nights {
+        SleepEngine.nights(from: samples, within: date(1, 1)...date(12, 31), calendar: calendar)
+    }
+
+    func testNightAcrossMidnightBelongsToTheMorning() {
+        let result = nights(samples(from: date(5, 1, 22, 30), to: date(5, 2, 6, 30)))
+        XCTAssertEqual(result.nights.map(\.date), [date(5, 2)])
+        XCTAssertEqual(result.nights.first?.totalHours, 8)
+        XCTAssertEqual(result.vacatedDates, [date(5, 1)])
+    }
+
+    func testTwoSourcesCountOnceAndKeepTheStagedBreakdown() {
+        let watch = samples(from: date(5, 1, 22, 30), to: date(5, 2, 6, 30)) { [.deep, .rem, .core, .core][$0 % 4] }
+        // Longer, but without stages.
+        let phone = samples(from: date(5, 1, 22), to: date(5, 2, 7), source: "phone") { _ in .unspecified }
+        let night = nights(watch + phone).nights
+        XCTAssertEqual(night, [.init(date: date(5, 2), totalHours: 8, deepHours: 2, remHours: 2, coreHours: 4)])
+    }
+
+    func testLongestSourceWinsWhenNoneHasStages() {
+        let short = samples(from: date(5, 1, 23), to: date(5, 2, 5), source: "a")
+        let long = samples(from: date(5, 1, 22), to: date(5, 2, 6), source: "b")
+        XCTAssertEqual(nights(short + long).nights.map(\.totalHours), [8])
+    }
+
+    func testOverlapsWithinASourceCountOnceAsTheMostSpecificStage() {
+        let whole = SleepEngine.Sample(start: date(5, 1, 23), end: date(5, 2, 7), stage: .unspecified, source: "watch")
+        let deep = samples(from: date(5, 2, 0), to: date(5, 2, 2)) { _ in .deep }
+        let result = nights([whole] + deep + deep)
+        XCTAssertEqual(result.nights, [.init(date: date(5, 2), totalHours: 8, deepHours: 2, remHours: 0, coreHours: 6)])
+    }
+
+    func testAfternoonNapStaysOnItsOwnDate() {
+        let result = nights(samples(from: date(5, 2, 14), to: date(5, 2, 15)))
+        XCTAssertEqual(result.nights.map(\.date), [date(5, 2)])
+        XCTAssertEqual(result.vacatedDates, [])
+    }
+
+    func testSleepEndingAtTheCutoffBelongsToTheNextDate() {
+        let result = nights(samples(from: date(5, 2, 17, 30), to: date(5, 2, 18)))
+        XCTAssertEqual(result.nights.map(\.date), [date(5, 3)])
+    }
+
+    func testOverlapAcrossTheCutoffIsNotCountedOnTwoDates() {
+        let whole = SleepEngine.Sample(start: date(5, 2, 17), end: date(5, 2, 18, 30), stage: .unspecified, source: "watch")
+        let deep = SleepEngine.Sample(start: date(5, 2, 17), end: date(5, 2, 17, 30), stage: .deep, source: "watch")
+        let result = nights([whole, deep])
+        XCTAssertEqual(result.nights.map(\.date), [date(5, 3)])
+        XCTAssertEqual(result.nights.first?.totalHours, 1.5)
+    }
+
+    func testNightsAcrossDaylightSavingChangesHaveTheirRealLength() {
+        let spring = nights(samples(from: date(3, 7, 22, 30), to: date(3, 8, 6, 30)))
+        XCTAssertEqual(spring.nights.map(\.date), [date(3, 8)])
+        XCTAssertEqual(spring.nights.first?.totalHours, 7)
+        let autumn = nights(samples(from: date(10, 31, 22, 30), to: date(11, 1, 6, 30)))
+        XCTAssertEqual(autumn.nights.map(\.date), [date(11, 1)])
+        XCTAssertEqual(autumn.nights.first?.totalHours, 9)
+    }
+
+    func testNightsOutsideTheRangeAreLeftOut() {
+        let evening = samples(from: date(5, 1, 22, 30), to: date(5, 2, 6, 30))
+        // Imported at 23:00: tonight is dated tomorrow and isn't over yet.
+        let tonight = samples(from: date(5, 2, 22), to: date(5, 2, 23))
+        let result = SleepEngine.nights(from: evening + tonight, within: date(5, 2)...date(5, 2, 23), calendar: calendar)
+        XCTAssertEqual(result.nights.map(\.totalHours), [8])
+        XCTAssertEqual(result.vacatedDates, [])
+    }
 }
