@@ -40,11 +40,22 @@ struct StoreSyncHistory {
         try fm.removeItemIfPresent(at: legacyOwner)
     }
 
-    func matchesLocalOwner() throws -> Bool {
-        try Self.migrateLegacyOwnerIfNeeded(in: directory)
-        do { return try String(contentsOf: owner, encoding: .utf8) == scope }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return true }
+    /// The history of the account that owns the local copy, which stays
+    /// reachable while signed out. Nil for a store that never synced.
+    static func localOwner(in directory: URL) throws -> StoreSyncHistory? {
+        try migrateLegacyOwnerIfNeeded(in: directory)
+        do {
+            let scope = try String(contentsOf: ownerURL(forHistoryDirectory: directory), encoding: .utf8)
+            return StoreSyncHistory(directory: directory, scope: scope)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
     }
+
+    func matchesLocalOwner() throws -> Bool {
+        try Self.localOwner(in: directory).map { $0.scope == scope } ?? true
+    }
+
+    /// True if an edit on top of `bytes` can be queued for a three-way merge.
+    func canQueueEdit(over bytes: Data) -> Bool { bytes == lastVerified() || isPendingLocal(bytes) }
 
     func lastVerified() -> Data? { verified(at: baseline) }
 

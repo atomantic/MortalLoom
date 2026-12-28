@@ -568,7 +568,8 @@ actor DataStore {
     /// keeping the active iCloud sync baseline intact. When no iCloud account
     /// is active, removes all sync-history scopes while preserving
     /// `LocalCopyOwner` if present (removing `MortalLoomSyncHistory/` entirely
-    /// only when that marker is absent).
+    /// only when that marker is absent). The exception is a signed-out copy
+    /// that can still be merged: its owner's sync state is kept.
     @discardableResult
     func purgeLocalBackupsAndRecoveryHistory() -> Bool {
         guard !sampleDataMode else { return false }
@@ -587,6 +588,9 @@ actor DataStore {
         do {
             if let history = try syncHistory() {
                 try history.purgeArchivedSnapshots()
+            } else if let owner = try? StoreSyncHistory.localOwner(in: syncHistoryDirectory),
+                      let local = try? Data(contentsOf: localURL), owner.canQueueEdit(over: local) {
+                try owner.purgeArchivedSnapshots()
             } else {
                 try StoreSyncHistory.purgeAllSnapshotsPreservingOwner(in: syncHistoryDirectory)
             }
@@ -1216,7 +1220,7 @@ actor DataStore {
                 savedLocally = writePendingLocal(encoded, history: history)
             }
         } else if fixtureURLs != nil || FileManager.default.ubiquityIdentityToken == nil {
-            savedLocally = writeLocal(encoded)
+            savedLocally = writeSignedOut(encoded, isReplacement: replacementBackupReason != nil)
         } else if replacementBackupReason == nil && cloudBaseline != nil {
             noteICloudUnavailable()
             savedLocally = writePendingLocal(encoded, history: history)
@@ -1249,6 +1253,25 @@ actor DataStore {
             blockWritesForRecovery(.historyUnavailable)
             return false
         }
+    }
+
+    /// Signed out, queue an ordinary edit for the account that owns this copy,
+    /// so its return merges the edit. A reset, import or restore is never
+    /// queued, or the merge would carry it into iCloud as deletions.
+    private func writeSignedOut(_ bytes: Data, isReplacement: Bool) -> Bool {
+        let owner: StoreSyncHistory?
+        do { owner = try StoreSyncHistory.localOwner(in: syncHistoryDirectory) }
+        catch {
+            blockWritesForRecovery(.historyUnavailable)
+            return false
+        }
+        if !isReplacement, let owner, let rawDocument, owner.canQueueEdit(over: rawDocument) {
+            return writePendingLocal(bytes, history: owner)
+        }
+        guard writeLocal(bytes) else { return false }
+        // A marker that survives a failed removal names other bytes.
+        if isReplacement { try? owner?.clearPendingLocal() }
+        return true
     }
 
     private func writeLocal(_ bytes: Data) -> Bool {
