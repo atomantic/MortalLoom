@@ -1015,7 +1015,7 @@ final class OverviewGenomePriorityTests: XCTestCase {
         let coordinator = ProbeCoordinator()
         let vm = OverviewViewModel(
             loadClinVarSyncedAt: { await coordinator.nextProbe() },
-            runGenomeScan: { _, _ in await coordinator.runScan() }
+            runGenomeScan: { _, _, _ in await coordinator.runScan() }
         )
 
         let data = makeBaseAppData(sex: .male, scannedAt: scannedAt)

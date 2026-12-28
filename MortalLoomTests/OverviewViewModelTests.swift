@@ -51,7 +51,7 @@ final class OverviewViewModelTests: XCTestCase {
         )
         let vm = OverviewViewModel(
             loadClinVarSyncedAt: { nil },
-            runGenomeScan: { _, _ in (summary, [], nil) },
+            runGenomeScan: { _, _, _ in (summary, [], nil) },
             reconcileStagnationAlerts: { _, _ in },
             saveScanRecord: { record, _, _ in
                 saved.withLock { $0.append(record) }
@@ -75,6 +75,45 @@ final class OverviewViewModelTests: XCTestCase {
         XCTAssertEqual(saved.withLock { $0 }.count, 1)
         XCTAssertEqual(vm.data.genomeScanRecord?.rulesRevision, GenomeScanRecord.currentRulesRevision)
         XCTAssertEqual(vm.data.genomeScanRecord?.categoryRisks["methylation"]?.majorConcern, 1)
+    }
+
+    func testGenomeScanIsReusedUntilItsInputsChange() async {
+        let cache = GenomeScanCache()
+        let scans = OSAllocatedUnfairLock(initialState: 0)
+        let summary = GenomeScanSummary(markerResults: [], apoeResult: nil, scannedAt: Date(), statusCounts: [:])
+        func stamp(_ time: TimeInterval, revision: Int = 0) -> DataStore.GenomeScanStamp {
+            .init(scannedAt: Date(timeIntervalSince1970: time), revision: revision, removedAt: nil)
+        }
+        /// Runs one load and reports how many scans have happened so far.
+        func load(_ stamp: DataStore.GenomeScanStamp?, _ syncedAt: String?, indexLoads: Bool = true) async -> Int {
+            let result = await cache.result(clinvarSyncedAt: syncedAt, stamp: { stamp }, scan: {
+                scans.withLock { $0 += 1 }
+                return (summary, [], indexLoads ? syncedAt : nil)
+            })
+            XCTAssertNotNil(result)
+            return scans.withLock { $0 }
+        }
+
+        var count = await load(stamp(1), "a")
+        XCTAssertEqual(count, 1)
+        count = await load(stamp(1), "a")
+        XCTAssertEqual(count, 1, "Unchanged inputs must not scan again")
+        count = await load(stamp(2), "a")
+        XCTAssertEqual(count, 2, "A new import")
+        count = await load(stamp(2), "b")
+        XCTAssertEqual(count, 3, "A ClinVar download")
+        count = await load(stamp(2), nil)
+        XCTAssertEqual(count, 4, "A ClinVar removal")
+        count = await load(stamp(2, revision: 1), nil)
+        XCTAssertEqual(count, 5, "A replaced file or account")
+        count = await load(nil, nil)
+        XCTAssertEqual(count, 6, "No genome data in the store")
+        count = await load(stamp(2, revision: 1), nil)
+        XCTAssertEqual(count, 7, "Nothing survives removal")
+        count = await load(stamp(3), "c", indexLoads: false)
+        XCTAssertEqual(count, 8)
+        count = await load(stamp(3), "c")
+        XCTAssertEqual(count, 9, "An unloaded index is retried")
     }
 
     func testGoalDerivedValuesDoNotDependOnBirthDate() {

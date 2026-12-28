@@ -1377,6 +1377,25 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(content, "second import")
     }
 
+    func testGenomeScanStampFollowsImportsAndRemoval() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let first = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertNotNil(first)
+        let again = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertEqual(again, first)
+        let other = await f.store.genomeScanStamp(for: Date(timeIntervalSince1970: 1))
+        XCTAssertNil(other)
+
+        await f.store.saveGenomeFile("second import", removalMarker: nil)
+        let replaced = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertNotEqual(replaced, first)
+
+        _ = await f.store.clearGenomeData()
+        let removed = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertNil(removed)
+    }
+
     func testResetErasesBothGenomeCopies() async throws {
         let f = try await makeGenomeFixture()
         defer { try? FileManager.default.removeItem(at: f.dir) }
