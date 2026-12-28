@@ -1615,9 +1615,10 @@ actor DataStore {
     func saveProfile(_ draft: HealthProfile, replacing original: HealthProfile,
                      adding goal: Goal? = nil, replacingApex originalApex: Goal? = nil) -> ProfileSaveResult {
         mutate { data -> (persist: Bool, result: ProfileSaveResult) in
-            guard let profile = Self.mergeDraft(draft, original: original, current: data.profile) else {
+            guard var profile = Self.mergeDraft(draft, original: original, current: data.profile) else {
                 return (false, .conflict)
             }
+            profile.lifestyle.markTyped(from: original.lifestyle, to: draft.lifestyle)
             var changed = profile != data.profile
             if let goal {
                 if let originalApex {
