@@ -187,6 +187,143 @@ final class AppDataMergeTests: XCTestCase {
         XCTAssertEqual(result.profile.lifestyle.exerciseMinutesPerWeek, LifestyleData.default.exerciseMinutesPerWeek)
     }
 
+    // MARK: - Values imported from Apple Health (#282)
+
+    private func assertConflict(base: AppData, local: AppData, cloud: AppData, _ message: String,
+                                line: UInt = #line) {
+        XCTAssertThrowsError(try merge(base: base, local: local, cloud: cloud), message, line: line) {
+            XCTAssertTrue($0 is SharedStoreDocument.Conflict, message, line: line)
+        }
+    }
+
+    /// Every value that both an import and a form (or PortOS) can write.
+    private func withSharedValues(_ value: Double, imported: Bool, over base: AppData) -> AppData {
+        var data = base
+        if imported {
+            XCTAssertTrue(data.profile.lifestyle.applyHealthImport(
+                sleepHours: value, exerciseMinutes: Int(value), bmi: value))
+        } else {
+            var typed = data.profile.lifestyle
+            typed.sleepHoursPerNight = value
+            typed.exerciseMinutesPerWeek = Int(value)
+            typed.bmi = value
+            data.profile.lifestyle = typed
+        }
+        data.bodyEntries[0].weightLbs = value
+        data.bodyEntries[0].bodyFatPct = value
+        data.bodyEntries[0].weightFromHealthKit = imported ? true : nil
+        data.bodyEntries[0].bodyFatFromHealthKit = imported ? true : nil
+        data.healthMetrics[0].bloodPressureSystolic = value
+        data.healthMetrics[0].bloodPressureDiastolic = value
+        if imported { data.healthMetrics[0].recordImportedBloodPressure() }
+        return data
+    }
+
+    private func sharedValues(_ data: AppData) -> [Double?] {
+        let lifestyle = data.profile.lifestyle
+        return [lifestyle.sleepHoursPerNight, Double(lifestyle.exerciseMinutesPerWeek), lifestyle.bmi,
+                data.bodyEntries[0].weightLbs, data.bodyEntries[0].bodyFatPct,
+                data.healthMetrics[0].bloodPressureSystolic, data.healthMetrics[0].bloodPressureDiastolic]
+    }
+
+    private var importBase: AppData {
+        var base = AppData.empty
+        base.bodyEntries = [BodyEntry(date: "2026-12-27")]
+        base.healthMetrics = [HealthMetricEntry(date: "2026-12-27", steps: 100, sleepHours: 5)]
+        return base
+    }
+
+    func testDifferentImportsKeepTheCloudValuesAndTheirRecords() throws {
+        for base in [importBase, withSharedValues(4, imported: true, over: importBase),
+                     withSharedValues(4, imported: false, over: importBase)] {
+            var local = withSharedValues(6, imported: true, over: base)
+            var cloud = withSharedValues(8, imported: true, over: base)
+            local.healthMetrics[0].steps = 850
+            cloud.healthMetrics[0].steps = 900
+            local.healthMetrics[0].sleepHours = 7.5
+            cloud.healthMetrics[0].sleepHours = nil
+            local.healthMetrics[0].hrv = 40
+
+            let result = try merge(base: base, local: local, cloud: cloud)
+            cloud.healthMetrics[0].hrv = 40
+            XCTAssertEqual(result.profile, cloud.profile)
+            XCTAssertEqual(result.bodyEntries, cloud.bodyEntries)
+            XCTAssertEqual(result.healthMetrics, cloud.healthMetrics)
+        }
+    }
+
+    func testATypedValueThatDiffersFromAnImportStillRequiresRecovery() {
+        let base = withSharedValues(4, imported: true, over: importBase)
+        // One field at a time, so that no other field can raise the conflict.
+        let fields: [(name: String, copy: (AppData, inout AppData) -> Void)] = [
+            ("sleep", {
+                $1.profile.lifestyle.sleepHoursPerNight = $0.profile.lifestyle.sleepHoursPerNight
+                $1.profile.lifestyle.sleepHoursFromHealthKit = $0.profile.lifestyle.sleepHoursFromHealthKit
+            }),
+            ("exercise", {
+                $1.profile.lifestyle.exerciseMinutesPerWeek = $0.profile.lifestyle.exerciseMinutesPerWeek
+                $1.profile.lifestyle.exerciseMinutesFromHealthKit = $0.profile.lifestyle.exerciseMinutesFromHealthKit
+            }),
+            ("BMI", {
+                $1.profile.lifestyle.bmi = $0.profile.lifestyle.bmi
+                $1.profile.lifestyle.bmiFromHealthKit = $0.profile.lifestyle.bmiFromHealthKit
+            }),
+            ("weight", {
+                $1.bodyEntries[0].weightLbs = $0.bodyEntries[0].weightLbs
+                $1.bodyEntries[0].weightFromHealthKit = $0.bodyEntries[0].weightFromHealthKit
+            }),
+            ("body fat", {
+                $1.bodyEntries[0].bodyFatPct = $0.bodyEntries[0].bodyFatPct
+                $1.bodyEntries[0].bodyFatFromHealthKit = $0.bodyEntries[0].bodyFatFromHealthKit
+            }),
+            ("systolic", {
+                $1.healthMetrics[0].bloodPressureSystolic = $0.healthMetrics[0].bloodPressureSystolic
+                $1.healthMetrics[0].systolicFromHealthKit = $0.healthMetrics[0].systolicFromHealthKit
+            }),
+            ("diastolic", {
+                $1.healthMetrics[0].bloodPressureDiastolic = $0.healthMetrics[0].bloodPressureDiastolic
+                $1.healthMetrics[0].diastolicFromHealthKit = $0.healthMetrics[0].diastolicFromHealthKit
+            }),
+        ]
+        for field in fields {
+            // Typed values keep the older import's record, as a writer that
+            // doesn't know about records leaves it.
+            var typed = base, imported = base, otherTyped = base
+            field.copy(withSharedValues(6, imported: false, over: base), &typed)
+            field.copy(withSharedValues(8, imported: true, over: base), &imported)
+            field.copy(withSharedValues(9, imported: false, over: base), &otherTyped)
+            assertConflict(base: base, local: typed, cloud: imported, "\(field.name) typed here")
+            assertConflict(base: base, local: imported, cloud: typed, "\(field.name) typed on the other device")
+            assertConflict(base: base, local: typed, cloud: otherTyped, "\(field.name) typed on both")
+        }
+    }
+
+    func testAValueChangedOnOneSideKeepsItsOrigin() throws {
+        let base = withSharedValues(4, imported: true, over: importBase)
+        let typed = withSharedValues(6, imported: false, over: base)
+        let imported = withSharedValues(6, imported: true, over: base)
+        for (local, cloud) in [(typed, base), (base, typed), (typed, imported), (imported, typed)] {
+            let result = try merge(base: base, local: local, cloud: cloud)
+            XCTAssertEqual(sharedValues(result), Array(repeating: 6, count: 7))
+            // The typed value must still be protected in a later merge.
+            assertConflict(base: base, local: result, cloud: withSharedValues(8, imported: true, over: base),
+                           "Expected a typed value")
+        }
+    }
+
+    func testClearingATypedOrImportedBloodPressureIsNotAnImport() {
+        let base = withSharedValues(4, imported: true, over: importBase)
+        var cleared = base
+        cleared.healthMetrics[0].bloodPressureSystolic = nil
+        cleared.healthMetrics[0].bloodPressureDiastolic = nil
+        var imported = base
+        imported.healthMetrics[0].bloodPressureSystolic = 8
+        imported.healthMetrics[0].bloodPressureDiastolic = 8
+        imported.healthMetrics[0].recordImportedBloodPressure()
+        assertConflict(base: base, local: cleared, cloud: imported, "cleared here")
+        assertConflict(base: base, local: imported, cloud: cleared, "cleared on the other device")
+    }
+
     func testMissingProfileValueDistinguishesNoEditFromExplicitRemoval() throws {
         var local = AppData.empty
         local.profile.birthDate = "1979-07-31"

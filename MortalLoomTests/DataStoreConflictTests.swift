@@ -51,6 +51,7 @@ final class DataStoreConflictTests: XCTestCase {
         }
 
         func relaunched() -> DataStore { Self.makeStore(folder: folder, state: state) }
+        func setStatus(_ value: DataStore.CloudStatus) { state.withLock { $0.status = value } }
         func setUploaded(_ value: Bool) { state.withLock { $0.isUploaded = value } }
         func cloudBytes() throws -> Data { try Data(contentsOf: cloud) }
 
@@ -166,6 +167,107 @@ final class DataStoreConflictTests: XCTestCase {
         XCTAssertEqual(onlineTitles, combined.union(["Queued"]))
         let published = try JSONDecoder().decode(AppData.self, from: online.cloudBytes())
         XCTAssertEqual(Set(published.goals.map(\.title)), onlineTitles)
+    }
+
+    private enum SleepSource { case imported, typed }
+
+    /// What a Health import saves for one day, plus average sleep from the
+    /// import or from the Lifestyle form.
+    private func saveHealthData(steps: Double, sleep: Double, from source: SleepSource, in store: DataStore) async {
+        let imported: Bool? = await store.mutate { data in
+            var day = HealthMetricEntry(date: "2026-12-27", steps: steps, bloodPressureSystolic: steps)
+            day.recordImportedBloodPressure()
+            _ = data.upsertHealthMetrics([day])
+            if source == .imported { _ = data.profile.lifestyle.applyHealthImport(sleepHours: sleep) }
+            return (true, true)
+        }
+        XCTAssertEqual(imported, true)
+        guard source == .typed else { return }
+        let original = await store.getData().profile
+        var draft = original
+        draft.lifestyle.sleepHoursPerNight = sleep
+        let result = await store.saveProfile(draft, replacing: original)
+        XCTAssertEqual(result, .saved)
+    }
+
+    /// Opens the last synced copy, so saves are queued until iCloud is current.
+    private func relaunchedWhileDownloading(_ device: Device) async -> DataStore {
+        device.setStatus(.notDownloaded)
+        let store = device.relaunched()
+        if case .usingLocal(.updating) = await store.ensureLoaded() {} else { XCTFail("Expected a local session") }
+        return store
+    }
+
+    func testPendingHealthImportMergesWithADifferentImportInTheCloud() async throws {
+        for relaunches in [false, true] {
+            let (offline, online) = try await makeDevices()
+            await saveHealthData(steps: 100, sleep: 6, from: .imported, in: online.store)
+            try offline.deliver(online.cloudBytes())
+            _ = await offline.store.reloadIfNeeded()
+
+            let waiting = await relaunchedWhileDownloading(offline)
+            await saveHealthData(steps: 850, sleep: 6.4, from: .imported, in: waiting)
+            await waiting.addGoal(Goal(title: "Offline"))
+            XCTAssertTrue(offline.history.isPendingLocal(try Data(contentsOf: offline.local)))
+            await saveHealthData(steps: 900, sleep: 6.9, from: .imported, in: online.store)
+            await online.store.addGoal(Goal(title: "Online"))
+
+            try offline.deliver(online.cloudBytes())
+            offline.setStatus(.current)
+            let store = relaunches ? offline.relaunched() : waiting
+            _ = await store.reloadIfNeeded()
+            guard case .ready(let data) = await store.ensureLoaded() else { return XCTFail("Expected no recovery screen") }
+            let published = try JSONDecoder().decode(AppData.self, from: offline.cloudBytes())
+            for result in [data, published] {
+                XCTAssertEqual(result.healthMetrics.map(\.steps), [900])
+                XCTAssertEqual(result.healthMetrics.map(\.bloodPressureSystolic), [900])
+                XCTAssertEqual(result.profile.lifestyle.sleepHoursPerNight, 6.9)
+                XCTAssertEqual(Set(result.goals.map(\.title)), ["Shared", "Removable", "Offline", "Online"])
+            }
+
+            // The next import on this device saves its own values again.
+            await saveHealthData(steps: 950, sleep: 6.4, from: .imported, in: store)
+            let latest = try JSONDecoder().decode(AppData.self, from: offline.cloudBytes())
+            XCTAssertEqual(latest.healthMetrics.map(\.steps), [950])
+            XCTAssertEqual(latest.profile.lifestyle.sleepHoursPerNight, 6.4)
+        }
+    }
+
+    func testImportsSavedAsAnICloudFileConflictMerge() async throws {
+        let (offline, online) = try await makeDevices()
+        await saveHealthData(steps: 850, sleep: 6.4, from: .imported, in: offline.store)
+        await saveHealthData(steps: 900, sleep: 6.9, from: .imported, in: online.store)
+        try offline.deliverConflict(current: online.cloudBytes(), others: [offline.cloudBytes()])
+
+        _ = await offline.store.reloadIfNeeded()
+        guard case .ready(let data) = await offline.store.ensureLoaded() else { return XCTFail("Expected a merge") }
+        XCTAssertEqual(data.healthMetrics.map(\.steps), [900])
+        XCTAssertEqual(data.profile.lifestyle.sleepHoursPerNight, 6.9)
+    }
+
+    func testPendingSleepFromAFormStillRequiresReviewAgainstAnImport() async throws {
+        for (ours, theirs) in [(SleepSource.typed, SleepSource.imported), (.imported, .typed), (.typed, .typed)] {
+            let (offline, online) = try await makeDevices()
+            // The import this form value replaces also stored 6.4, so typing it
+            // again must not pass for that import.
+            await saveHealthData(steps: 100, sleep: 6.4, from: .imported, in: online.store)
+            await saveHealthData(steps: 100, sleep: 6, from: .typed, in: online.store)
+            try offline.deliver(online.cloudBytes())
+            _ = await offline.store.reloadIfNeeded()
+
+            let waiting = await relaunchedWhileDownloading(offline)
+            await saveHealthData(steps: 850, sleep: 6.4, from: ours, in: waiting)
+            await saveHealthData(steps: 900, sleep: 6.9, from: theirs, in: online.store)
+            let pending = try Data(contentsOf: offline.local)
+            let remote = try online.cloudBytes()
+
+            try offline.deliver(remote)
+            offline.setStatus(.current)
+            _ = await waiting.reloadIfNeeded()
+            await assertRecovery(waiting, .divergentEdits)
+            XCTAssertEqual(try Data(contentsOf: offline.local), pending)
+            XCTAssertEqual(try offline.cloudBytes(), remote)
+        }
     }
 
     func testDeletionsOnEitherDeviceSurviveAMergeAtLaunch() async throws {

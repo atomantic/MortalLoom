@@ -389,6 +389,10 @@ extension HealthKitSyncThrottleTests {
         for (index, row) in rows.enumerated() {
             XCTAssertEqual(entry[keyPath: row.field], Double(index + 1) / 128 * row.scale, row.identifier.rawValue)
         }
+        XCTAssertNotNil(entry.systolicFromHealthKit)
+        XCTAssertEqual(entry.systolicFromHealthKit, entry.bloodPressureSystolic)
+        XCTAssertNotNil(entry.diastolicFromHealthKit)
+        XCTAssertEqual(entry.diastolicFromHealthKit, entry.bloodPressureDiastolic)
         XCTAssertEqual(entry.mindfulMinutes, 12)
         XCTAssertEqual(entry.sleepHours, 7)
         XCTAssertEqual(entry.sleepDeepHours, 1)
@@ -413,6 +417,7 @@ extension HealthKitSyncThrottleTests {
         XCTAssertEqual(data.bodyEntries.first?.weightLbs, 150)
         XCTAssertEqual(data.bodyEntries.first?.bodyFatPct, 25)
         XCTAssertEqual(data.profile.lifestyle.bmi, 23)
+        XCTAssertEqual(data.profile.lifestyle.bmiFromHealthKit, 23)
         XCTAssertFalse(HealthKitSync.applyBodyReadings(
             weight: (150, t0), bodyFat: (0.25, t0), bmi: (23, t0), to: &data))
     }

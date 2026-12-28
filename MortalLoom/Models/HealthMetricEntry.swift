@@ -37,6 +37,10 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
     // Cardiovascular (device synced)
     var bloodPressureSystolic: Double?  // mmHg
     var bloodPressureDiastolic: Double? // mmHg
+    // The values the last Health import stored. PortOS and older app versions
+    // save typed readings in the two fields above, which then don't match.
+    var systolicFromHealthKit: Double?
+    var diastolicFromHealthKit: Double?
 
     // Gait & mobility
     var walkingSpeed: Double?       // m/s (daily average)
@@ -197,6 +201,8 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
         if let v = source.breathingDisturbances { breathingDisturbances = v }
         if let v = source.bloodPressureSystolic { bloodPressureSystolic = v }
         if let v = source.bloodPressureDiastolic { bloodPressureDiastolic = v }
+        if let v = source.systolicFromHealthKit { systolicFromHealthKit = v }
+        if let v = source.diastolicFromHealthKit { diastolicFromHealthKit = v }
         if let v = source.bloodGlucose { bloodGlucose = v }
         if let v = source.bodyTemperature { bodyTemperature = v }
         if let v = source.wristTemperature { wristTemperature = v }
@@ -206,6 +212,12 @@ struct HealthMetricEntry: Codable, Sendable, Equatable, Identifiable {
         if let v = source.environmentalAudioExposure { environmentalAudioExposure = v }
         if let v = source.headphoneAudioExposure { headphoneAudioExposure = v }
         if let v = source.walkingSteadiness { walkingSteadiness = v }
+    }
+
+    /// Record that this entry's blood pressure was read from Apple Health.
+    mutating func recordImportedBloodPressure() {
+        systolicFromHealthKit = bloodPressureSystolic
+        diastolicFromHealthKit = bloodPressureDiastolic
     }
 
     /// Exact JSON key names owned by `HealthMetricEntry`'s synthesized `Codable` schema.

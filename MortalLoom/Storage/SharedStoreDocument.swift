@@ -271,6 +271,45 @@ enum SharedStoreDocument: Codable, Equatable {
             && path[2] != "id" && path[2] != "date"
     }
 
+    /// Values that both forms and Health imports write, by containing object,
+    /// each with the sibling key that shows an import wrote it: either `true`
+    /// or a copy of the imported value.
+    private static let importRecords: [[String]: [String: String]] = [
+        ["profile", "lifestyle"]: [
+            "sleepHoursPerNight": "sleepHoursFromHealthKit",
+            "exerciseMinutesPerWeek": "exerciseMinutesFromHealthKit",
+            "bmi": "bmiFromHealthKit"
+        ],
+        ["bodyEntries", "*"]: [
+            "weightLbs": "weightFromHealthKit",
+            "bodyFatPct": "bodyFatFromHealthKit"
+        ],
+        ["healthMetrics", "*"]: [
+            "bloodPressureSystolic": "systolicFromHealthKit",
+            "bloodPressureDiastolic": "diastolicFromHealthKit"
+        ]
+    ]
+
+    /// The side whose value and import record to keep. Two imports that differ
+    /// aren't a conflict, since both read Apple Health and nobody typed either
+    /// value: keep the cloud's. A typed value on either side needs review.
+    private static func importableSource(
+        _ value: String, record: String, base: [String: Self], local: [String: Self], remote: [String: Self]
+    ) throws -> [String: Self] {
+        func stored(_ fields: [String: Self]) -> Self? { fields[value] == .null ? nil : fields[value] }
+        func isImported(_ fields: [String: Self]) -> Bool {
+            guard let number = stored(fields), number.number != nil, let record = fields[record] else { return false }
+            return record == .boolean(true) || record == number
+        }
+        if stored(local) == stored(remote) {
+            return isImported(remote) && !isImported(local) ? local : remote
+        }
+        if stored(local) == stored(base) { return remote }
+        if stored(remote) == stored(base) { return local }
+        guard isImported(local), isImported(remote) else { throw Conflict() }
+        return remote
+    }
+
     private static func isTopLevelHealthMetricRow(_ path: [String]) -> Bool {
         path == ["healthMetrics", "*"]
     }
@@ -461,6 +500,10 @@ enum SharedStoreDocument: Codable, Equatable {
                 let normalizedRemote = remote == .null ? nil : remote
                 if normalizedLocal == normalizedBase { return remote }
                 if normalizedRemote == normalizedBase || normalizedLocal == normalizedRemote { return local }
+                // Only Health imports write these measurements, so a difference
+                // is never a lost edit. Blood pressure can be typed and doesn't
+                // get here: `importRecords` settles it with its row.
+                if [normalizedLocal, normalizedRemote].allSatisfy({ $0 == nil || $0?.number != nil }) { return remote }
             }
         }
         // The scan record is recounted from the genome file, so two devices
@@ -475,7 +518,14 @@ enum SharedStoreDocument: Codable, Equatable {
         if let left = local?.fields, let right = remote?.fields, base == nil || base?.fields != nil {
             let previous = base?.fields ?? [:]
             var merged: [String: Self] = [:]
-            for field in Set(previous.keys).union(left.keys).union(right.keys) {
+            let importable = importRecords[path] ?? [:]
+            for (value, record) in importable {
+                let source = try importableSource(value, record: record, base: previous, local: left, remote: right)
+                merged[value] = source[value]
+                merged[record] = source[record]
+            }
+            let settled = Set(importable.keys).union(importable.values)
+            for field in Set(previous.keys).union(left.keys).union(right.keys).subtracting(settled) {
                 merged[field] = try mergeValue(previous[field], left[field], right[field], path: path + [field])
             }
             return .object(merged)
