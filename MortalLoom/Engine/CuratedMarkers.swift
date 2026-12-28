@@ -564,18 +564,18 @@ extension GenomeEngine {
         CuratedMarker(
             rsid: "rs602662",
             gene: "FUT2",
-            name: "Vitamin B12 Absorption (Secretor Status)",
+            name: "Vitamin B12 Levels (FUT2 Secretor Status)",
             category: .nutrient,
-            description: "FUT2 determines \"secretor status\" \u{2014} whether you secrete blood type antigens into mucus and saliva. Non-secretors have altered gut microbiome composition and reduced Vitamin B12 absorption.",
+            description: "FUT2 determines \"secretor status\" \u{2014} whether you secrete blood type antigens into mucus and saliva. The A allele, linked to non-secretor status, is associated with higher blood vitamin B12 levels, and the G allele with lower levels.",
             implications: [
-                .beneficial: "G/G \u{2014} secretor. Normal B12 absorption and gut microbiome interaction.",
-                .typical: "A/G \u{2014} secretor (one functional copy sufficient). Generally adequate B12 absorption.",
-                .concern: "A/A \u{2014} non-secretor (~20% of population). Reduced B12 absorption. Monitor B12 levels, especially on plant-based diets. Also associated with resistance to norovirus."
+                .beneficial: "A/A \u{2014} likely non-secretor. Associated with higher blood B12 levels and resistance to some noroviruses.",
+                .typical: "A/G \u{2014} likely secretor. Intermediate blood B12 levels.",
+                .concern: "G/G \u{2014} likely secretor. Associated with lower blood B12 levels on average. A blood test shows your actual level, which matters most on plant-based diets."
             ],
             rules: [
-                MarkerRule(genotypes: ["G/G"], status: .beneficial),
+                MarkerRule(genotypes: ["A/A"], status: .beneficial),
                 MarkerRule(genotypes: ["A/G", "G/A"], status: .typical),
-                MarkerRule(genotypes: ["A/A"], status: .concern)
+                MarkerRule(genotypes: ["G/G"], status: .concern)
             ]
         ),
         CuratedMarker(
@@ -740,16 +740,16 @@ extension GenomeEngine {
             gene: "ABCA7",
             name: "ABCA7 Lipid Transport & Amyloid",
             category: .cognitiveDecline,
-            description: "ABCA7 is involved in lipid transport and amyloid precursor protein processing. Loss-of-function variants increase Alzheimer\u{2019}s risk ~1.8x, particularly in African-ancestry populations where the effect is stronger.",
+            description: "ABCA7 is involved in lipid transport and amyloid precursor protein processing. The G allele is associated with higher Alzheimer\u{2019}s risk (~1.2x per copy).",
             implications: [
-                .beneficial: "G/G \u{2014} normal ABCA7 function. Standard lipid transport and amyloid processing.",
+                .beneficial: "T/T \u{2014} no risk allele at this ABCA7 variant.",
                 .typical: "G/T \u{2014} one risk allele. Mildly elevated Alzheimer\u{2019}s risk.",
-                .concern: "T/T \u{2014} reduced ABCA7 function. ~1.8x increased Alzheimer\u{2019}s risk."
+                .concern: "G/G \u{2014} two risk alleles. Elevated Alzheimer\u{2019}s risk from this locus."
             ],
             rules: [
-                MarkerRule(genotypes: ["G/G"], status: .beneficial),
+                MarkerRule(genotypes: ["T/T"], status: .beneficial),
                 MarkerRule(genotypes: ["G/T", "T/G"], status: .typical),
-                MarkerRule(genotypes: ["T/T"], status: .concern)
+                MarkerRule(genotypes: ["G/G"], status: .concern)
             ]
         ),
         CuratedMarker(
@@ -805,19 +805,19 @@ extension GenomeEngine {
         ),
         CuratedMarker(
             rsid: "rs9349407",
-            gene: "PICALM",
-            name: "PICALM Endocytic Clearance",
+            gene: "CD2AP",
+            name: "CD2AP Alzheimer\u{2019}s Risk Variant",
             category: .cognitiveDecline,
-            description: "PICALM mediates clathrin-mediated endocytosis and amyloid-beta clearance across the blood-brain barrier. Variants affect the efficiency of cellular waste removal in the brain.",
+            description: "CD2AP is involved in endocytosis and blood-brain barrier integrity. The C allele is associated with slightly higher Alzheimer\u{2019}s risk (~1.1x per copy).",
             implications: [
-                .beneficial: "C/C \u{2014} efficient PICALM function. Better endocytic clearance of amyloid.",
-                .typical: "C/G \u{2014} intermediate clearance capacity.",
-                .concern: "G/G \u{2014} reduced PICALM efficiency. Impaired endocytic amyloid clearance."
+                .beneficial: "G/G \u{2014} no risk allele at this CD2AP variant.",
+                .typical: "C/G \u{2014} one risk allele. Slightly elevated Alzheimer\u{2019}s risk.",
+                .concern: "C/C \u{2014} two risk alleles. Elevated Alzheimer\u{2019}s risk from this locus."
             ],
             rules: [
-                MarkerRule(genotypes: ["C/C"], status: .beneficial),
+                MarkerRule(genotypes: ["G/G"], status: .beneficial),
                 MarkerRule(genotypes: ["C/G", "G/C"], status: .typical),
-                MarkerRule(genotypes: ["G/G"], status: .concern)
+                MarkerRule(genotypes: ["C/C"], status: .concern)
             ]
         ),
         CuratedMarker(
@@ -860,17 +860,18 @@ extension GenomeEngine {
             gene: "MS4A6A",
             name: "MS4A6A Microglial Activation",
             category: .cognitiveDecline,
-            description: "MS4A6A is part of the membrane-spanning 4A gene cluster expressed in myeloid cells. Variants affect microglial activation patterns and soluble TREM2 levels, both relevant to Alzheimer\u{2019}s neuroinflammation.",
+            description: "MS4A6A is part of the membrane-spanning 4A gene cluster expressed in immune cells of the brain. The G allele is associated with slightly lower Alzheimer\u{2019}s risk (~0.9x per copy).",
             implications: [
-                .beneficial: "A/A \u{2014} protective microglial activation pattern. Higher soluble TREM2.",
-                .typical: "A/G \u{2014} intermediate microglial function.",
-                .concern: "G/G \u{2014} altered microglial activation. Lower soluble TREM2 associated with increased neuroinflammation."
+                .beneficial: "G/G \u{2014} two lower-risk alleles. Slightly reduced Alzheimer\u{2019}s risk.",
+                .typical: "A/G \u{2014} one lower-risk allele.",
+                .concern: "A/A \u{2014} no lower-risk allele at this locus. This is a common genotype."
             ],
             rules: [
-                MarkerRule(genotypes: ["A/A"], status: .beneficial),
+                MarkerRule(genotypes: ["G/G"], status: .beneficial),
                 MarkerRule(genotypes: ["A/G", "G/A"], status: .typical),
-                MarkerRule(genotypes: ["G/G"], status: .concern)
-            ]
+                MarkerRule(genotypes: ["A/A"], status: .concern)
+            ],
+            polarity: .protective
         ),
 
         // ===================================================================
@@ -1110,16 +1111,16 @@ extension GenomeEngine {
             gene: "HLA-DQA1 (DQ2.5)",
             name: "Celiac Disease Risk (HLA-DQ2.5)",
             category: .gutHealth,
-            description: "HLA-DQ2.5 is carried by ~90% of celiac disease patients. Homozygous carriers have the highest celiac risk (~1 in 10 lifetime). Necessary but not sufficient \u{2014} ~30% of the general population carries DQ2.5 but only ~3% develop celiac.",
+            description: "The T allele is a proxy (tag) for the HLA-DQ2.5 haplotype; HLA typing confirms it. HLA-DQ2.5 is carried by ~90% of celiac disease patients. Confirmed homozygous carriers have the highest celiac risk (~1 in 10 lifetime). Necessary for most cases but not sufficient \u{2014} most people who carry DQ2.5 never develop celiac.",
             implications: [
-                .beneficial: "T/T \u{2014} does not carry the DQ2.5 risk haplotype. Lower celiac risk.",
-                .typical: "C/T \u{2014} heterozygous DQ2.5 carrier. Celiac possible but most carriers never develop it. If symptomatic, consider tTG-IgA antibody testing.",
-                .concern: "C/C \u{2014} homozygous DQ2.5 carrier. Highest genetic celiac risk (~5-10% lifetime). Screen with tTG-IgA if GI symptoms, iron deficiency, or family history."
+                .beneficial: "C/C \u{2014} no copies of the DQ2.5 tag allele detected. Lower celiac risk. This is not HLA typing, which can confirm haplotype status; DQ8 is not covered.",
+                .typical: "C/T \u{2014} one DQ2.5 tag allele, so you likely carry one copy. Celiac possible but most carriers never develop it. If symptomatic, consider tTG-IgA antibody testing.",
+                .concern: "T/T \u{2014} two DQ2.5 tag alleles, so you likely carry two copies. If HLA typing confirms this, lifetime celiac risk is about 1 in 10, the highest genetic level. Screen with tTG-IgA if GI symptoms, iron deficiency, or family history."
             ],
             rules: [
-                MarkerRule(genotypes: ["T/T"], status: .beneficial),
+                MarkerRule(genotypes: ["C/C"], status: .beneficial),
                 MarkerRule(genotypes: ["C/T", "T/C"], status: .typical),
-                MarkerRule(genotypes: ["C/C"], status: .concern)
+                MarkerRule(genotypes: ["T/T"], status: .concern)
             ]
         ),
 
@@ -1169,13 +1170,13 @@ extension GenomeEngine {
         CuratedMarker(
             rsid: "rs965513",
             gene: "FOXE1",
-            name: "Thyroid Disease Susceptibility (FOXE1)",
+            name: "Thyroid Cancer Susceptibility (FOXE1)",
             category: .thyroid,
-            description: "FOXE1 (TTF-2) is a thyroid transcription factor essential for thyroid development. This variant is the strongest common genetic risk factor for both hypothyroidism and thyroid cancer. The A allele increases risk ~1.4x per copy.",
+            description: "FOXE1 (TTF-2) is a thyroid transcription factor essential for thyroid development. The A allele is the strongest common genetic risk factor for thyroid cancer, increasing risk ~1.7x per copy. The same allele is linked to a lower risk of hypothyroidism.",
             implications: [
-                .beneficial: "G/G \u{2014} lower genetic risk for thyroid disease.",
-                .typical: "A/G \u{2014} one risk allele. Mildly elevated thyroid disease susceptibility.",
-                .concern: "A/A \u{2014} two risk alleles. Elevated risk for hypothyroidism and thyroid cancer. Regular TSH screening recommended."
+                .beneficial: "G/G \u{2014} lower genetic risk for thyroid cancer at this locus.",
+                .typical: "A/G \u{2014} one risk allele. Elevated thyroid cancer susceptibility.",
+                .concern: "A/A \u{2014} two risk alleles. Elevated thyroid cancer risk. Mention any neck lump or family history to your doctor."
             ],
             rules: [
                 MarkerRule(genotypes: ["G/G"], status: .beneficial),
@@ -1190,14 +1191,14 @@ extension GenomeEngine {
             category: .thyroid,
             description: "DIO2 encodes type 2 deiodinase, converting T4 (inactive) to T3 (active thyroid hormone) in brain and muscle. The Ala92 variant reduces local T3 production. Some patients report persistent hypothyroid symptoms despite normal TSH.",
             implications: [
-                .beneficial: "C/C (Thr/Thr) \u{2014} normal DIO2 activity. Efficient T4-to-T3 conversion.",
+                .beneficial: "T/T (Thr/Thr) \u{2014} normal DIO2 activity. Efficient T4-to-T3 conversion.",
                 .typical: "C/T \u{2014} one Ala allele. Mildly reduced tissue T3 levels. Some hypothyroid patients benefit from combination T4+T3 therapy.",
-                .concern: "T/T (Ala/Ala) \u{2014} reduced local T3 production. May experience hypothyroid symptoms despite normal TSH. Discuss T3/T4 ratio with endocrinologist."
+                .concern: "C/C (Ala/Ala) \u{2014} reduced local T3 production. May experience hypothyroid symptoms despite normal TSH. Discuss T3/T4 ratio with endocrinologist."
             ],
             rules: [
-                MarkerRule(genotypes: ["C/C"], status: .beneficial),
+                MarkerRule(genotypes: ["T/T"], status: .beneficial),
                 MarkerRule(genotypes: ["C/T", "T/C"], status: .typical),
-                MarkerRule(genotypes: ["T/T"], status: .concern)
+                MarkerRule(genotypes: ["C/C"], status: .concern)
             ]
         ),
 
@@ -1266,16 +1267,14 @@ extension GenomeEngine {
             gene: "TPH2",
             name: "Tryptophan Hydroxylase 2 / Serotonin Synthesis",
             category: .mentalHealth,
-            description: "TPH2 is the rate-limiting enzyme for serotonin synthesis in the brain. The T allele is associated with reduced amygdala regulation, increased anxiety, and susceptibility to depression. Replicated in neuroimaging and psychiatric genetics studies.",
+            description: "TPH2 is the rate-limiting enzyme for serotonin synthesis in the brain. Studies of the T allele disagree: some link it to weaker emotion regulation, while a meta-analysis found lower odds of major depression.",
             implications: [
-                .beneficial: "G/G \u{2014} normal TPH2 expression. Standard brain serotonin synthesis.",
-                .typical: "G/T \u{2014} one variant allele. Mildly altered serotonin synthesis. May have increased emotional reactivity.",
-                .concern: "T/T \u{2014} reduced TPH2 expression. Lower brain serotonin synthesis. Increased anxiety and depression susceptibility. Regular exercise and stress management particularly beneficial."
+                .typical: "Evidence on the mood effects of this variant is mixed, so no genotype is rated better or worse."
             ],
             rules: [
-                MarkerRule(genotypes: ["G/G"], status: .beneficial),
+                MarkerRule(genotypes: ["G/G"], status: .typical),
                 MarkerRule(genotypes: ["G/T", "T/G"], status: .typical),
-                MarkerRule(genotypes: ["T/T"], status: .concern)
+                MarkerRule(genotypes: ["T/T"], status: .typical)
             ]
         ),
         // ===================================================================
@@ -1421,16 +1420,16 @@ extension GenomeEngine {
             gene: "20p11.22",
             name: "Male Pattern Baldness Risk (20p11)",
             category: .hair,
-            description: "This locus on chromosome 20p11 is one of the strongest non-X-linked genetic contributors to androgenetic alopecia (male pattern baldness). The C allele increases baldness risk ~1.6x per copy. Unlike X-linked AR gene variants, this is autosomal and inherited from both parents.",
+            description: "This locus on chromosome 20p11 is one of the strongest non-X-linked genetic contributors to androgenetic alopecia (male pattern baldness). The T allele increases baldness risk. Unlike X-linked AR gene variants, this is autosomal and inherited from both parents.",
             implications: [
-                .beneficial: "T/T \u{2014} lower genetic risk for androgenetic alopecia from this locus.",
+                .beneficial: "C/C \u{2014} lower genetic risk for androgenetic alopecia from this locus.",
                 .typical: "C/T \u{2014} one risk allele. Moderate genetic predisposition to hair loss.",
-                .concern: "C/C \u{2014} two risk alleles. ~2.5x increased androgenetic alopecia risk. Consider early intervention if hair thinning begins."
+                .concern: "T/T \u{2014} two risk alleles. Increased androgenetic alopecia risk. Consider early intervention if hair thinning begins."
             ],
             rules: [
-                MarkerRule(genotypes: ["T/T"], status: .beneficial),
+                MarkerRule(genotypes: ["C/C"], status: .beneficial),
                 MarkerRule(genotypes: ["C/T", "T/C"], status: .typical),
-                MarkerRule(genotypes: ["C/C"], status: .concern)
+                MarkerRule(genotypes: ["T/T"], status: .concern)
             ]
         ),
 
@@ -1488,16 +1487,16 @@ extension GenomeEngine {
             gene: "FADS1",
             name: "Omega-3/6 Fatty Acid Desaturase",
             category: .nutrient,
-            description: "FADS1 encodes delta-5 desaturase, the rate-limiting enzyme for converting plant-based ALA to EPA/DHA omega-3 fatty acids. The C allele has higher activity. The T allele reduces conversion, making dietary preformed EPA/DHA (fish oil) more important.",
+            description: "FADS1 encodes delta-5 desaturase, a rate-limiting enzyme for converting plant-based omega-3 and omega-6 fats into long-chain forms such as EPA and arachidonic acid. The C allele is associated with lower activity, making dietary preformed EPA/DHA (fish oil) more important.",
             implications: [
-                .beneficial: "C/C \u{2014} higher FADS1 activity. Efficient ALA-to-EPA/DHA conversion. Plant omega-3 sources more effective.",
+                .beneficial: "T/T \u{2014} higher FADS1 activity. Better ALA-to-EPA/DHA conversion. Plant omega-3 sources more effective.",
                 .typical: "C/T \u{2014} intermediate desaturase activity. Moderate omega-3 conversion efficiency.",
-                .concern: "T/T \u{2014} lower FADS1 activity. Poor ALA-to-EPA/DHA conversion. Direct EPA/DHA supplementation (fish oil or algal oil) recommended over plant sources alone."
+                .concern: "C/C \u{2014} lower FADS1 activity. Poorer ALA-to-EPA/DHA conversion. Consider direct EPA/DHA sources (fish or algal oil) over plant sources alone."
             ],
             rules: [
-                MarkerRule(genotypes: ["C/C"], status: .beneficial),
+                MarkerRule(genotypes: ["T/T"], status: .beneficial),
                 MarkerRule(genotypes: ["C/T", "T/C"], status: .typical),
-                MarkerRule(genotypes: ["T/T"], status: .concern)
+                MarkerRule(genotypes: ["C/C"], status: .concern)
             ]
         ),
 
@@ -1526,16 +1525,16 @@ extension GenomeEngine {
             gene: "TERC",
             name: "Telomere Length (TERC)",
             category: .longevity,
-            description: "TERC encodes the RNA component of telomerase. Shorter telomeres are associated with cellular aging and age-related diseases. The C allele is associated with shorter leukocyte telomere length. Strongly replicated in the largest telomere GWAS meta-analyses.",
+            description: "TERC encodes the RNA component of telomerase. Shorter telomeres are associated with cellular aging and age-related diseases. The T allele is associated with shorter leukocyte telomere length. Strongly replicated in the largest telomere GWAS meta-analyses.",
             implications: [
-                .beneficial: "T/T \u{2014} associated with longer telomeres. Favorable cellular aging trajectory.",
+                .beneficial: "C/C \u{2014} associated with longer telomeres. Favorable cellular aging trajectory.",
                 .typical: "C/T \u{2014} intermediate telomere length.",
-                .concern: "C/C \u{2014} associated with shorter telomeres. Accelerated cellular aging. Exercise, stress management, adequate sleep, and Mediterranean diet support telomere maintenance."
+                .concern: "T/T \u{2014} associated with shorter telomeres. Exercise, stress management, adequate sleep, and Mediterranean diet support telomere maintenance."
             ],
             rules: [
-                MarkerRule(genotypes: ["T/T"], status: .beneficial),
+                MarkerRule(genotypes: ["C/C"], status: .beneficial),
                 MarkerRule(genotypes: ["C/T", "T/C"], status: .typical),
-                MarkerRule(genotypes: ["C/C"], status: .concern)
+                MarkerRule(genotypes: ["T/T"], status: .concern)
             ]
         ),
 
@@ -1738,12 +1737,12 @@ extension GenomeEngine {
             category: .cancerBreast,
             description: "Ashkenazi Jewish founder mutation in BRCA1 (5382insC). FDA-approved 23andMe test. Carriers have substantially elevated lifetime breast and ovarian cancer risk. High-penetrance pathogenic variant.",
             implications: [
-                .beneficial: "I/I \u{2014} no insertion detected. Standard population-level risk.",
+                .beneficial: "D/D \u{2014} no insertion detected. Standard population-level risk.",
                 .majorConcern: "D/I \u{2014} insertion carrier. Very high lifetime risk for breast and ovarian cancer. Genetic counseling strongly recommended."
             ],
             rules: [
-                MarkerRule(genotypes: ["I/I"], status: .beneficial),
-                MarkerRule(genotypes: ["D/I", "I/D", "D/D"], status: .majorConcern)
+                MarkerRule(genotypes: ["D/D"], status: .beneficial),
+                MarkerRule(genotypes: ["D/I", "I/D", "I/I"], status: .majorConcern)
             ]
         ),
         CuratedMarker(
@@ -1893,18 +1892,18 @@ extension GenomeEngine {
         CuratedMarker(
             rsid: "rs4939827",
             gene: "SMAD7",
-            name: "SMAD7 Colorectal Cancer Protection",
+            name: "SMAD7 Colorectal Cancer Susceptibility",
             category: .cancerColorectal,
-            description: "SMAD7 at 18q21 modulates TGF-\u{03B2} signaling. The T allele is protective, reducing colorectal cancer risk ~0.77x per copy. Stronger association with rectal than colon cancer.",
+            description: "SMAD7 at 18q21 modulates TGF-\u{03B2} signaling. The T allele increases colorectal cancer risk ~1.16x per copy. Stronger association with rectal than colon cancer.",
             implications: [
-                .beneficial: "T/T \u{2014} protective genotype. Reduced colorectal cancer risk.",
-                .typical: "C/T \u{2014} one protective allele. Modestly reduced colorectal cancer risk.",
-                .concern: "C/C \u{2014} standard risk genotype for colorectal cancer."
+                .beneficial: "C/C \u{2014} lower genetic risk at this locus.",
+                .typical: "C/T \u{2014} one risk allele. Modestly increased colorectal cancer risk.",
+                .concern: "T/T \u{2014} two risk alleles. Increased colorectal cancer risk."
             ],
             rules: [
-                MarkerRule(genotypes: ["T/T"], status: .beneficial),
+                MarkerRule(genotypes: ["C/C"], status: .beneficial),
                 MarkerRule(genotypes: ["C/T", "T/C"], status: .typical),
-                MarkerRule(genotypes: ["C/C"], status: .concern)
+                MarkerRule(genotypes: ["T/T"], status: .concern)
             ]
         ),
         CuratedMarker(
@@ -1985,16 +1984,16 @@ extension GenomeEngine {
             gene: "TYRP1",
             name: "TYRP1 Melanoma Susceptibility",
             category: .cancerMelanoma,
-            description: "TYRP1 (Tyrosinase-Related Protein 1) at 9p23 is involved in melanin biosynthesis. The T allele increases melanoma risk ~1.30x.",
+            description: "TYRP1 (Tyrosinase-Related Protein 1) at 9p23 is involved in melanin biosynthesis. The C allele, also linked to lighter eye color, is associated with slightly higher melanoma risk (~1.15x per copy).",
             implications: [
-                .beneficial: "C/C \u{2014} lower genetic risk for melanoma at this locus.",
-                .typical: "C/T \u{2014} one risk allele. Modestly increased melanoma risk.",
-                .concern: "T/T \u{2014} two risk alleles. ~1.30x increased melanoma risk."
+                .beneficial: "T/T \u{2014} lower genetic risk for melanoma at this locus.",
+                .typical: "C/T \u{2014} one risk allele. Slightly increased melanoma risk.",
+                .concern: "C/C \u{2014} two risk alleles. Increased melanoma risk at this locus. This is a common genotype."
             ],
             rules: [
-                MarkerRule(genotypes: ["C/C"], status: .beneficial),
+                MarkerRule(genotypes: ["T/T"], status: .beneficial),
                 MarkerRule(genotypes: ["C/T", "T/C"], status: .typical),
-                MarkerRule(genotypes: ["T/T"], status: .concern)
+                MarkerRule(genotypes: ["C/C"], status: .concern)
             ]
         ),
 
@@ -2080,16 +2079,16 @@ extension GenomeEngine {
             gene: "8q24",
             name: "8q24 Bladder Cancer Locus",
             category: .cancerBladder,
-            description: "Variant at the 8q24 multi-cancer risk region specifically associated with bladder cancer. The G allele increases risk ~1.19x per copy.",
+            description: "Variant at the 8q24 multi-cancer risk region specifically associated with bladder cancer. The T allele increases risk ~1.2x per copy.",
             implications: [
-                .beneficial: "T/T \u{2014} lower genetic risk for bladder cancer at this locus.",
+                .beneficial: "G/G \u{2014} lower genetic risk for bladder cancer at this locus.",
                 .typical: "G/T \u{2014} one risk allele. Modestly increased bladder cancer risk.",
-                .concern: "G/G \u{2014} two risk alleles. ~1.40x increased bladder cancer risk."
+                .concern: "T/T \u{2014} two risk alleles. ~1.5x increased bladder cancer risk."
             ],
             rules: [
-                MarkerRule(genotypes: ["T/T"], status: .beneficial),
+                MarkerRule(genotypes: ["G/G"], status: .beneficial),
                 MarkerRule(genotypes: ["G/T", "T/G"], status: .typical),
-                MarkerRule(genotypes: ["G/G"], status: .concern)
+                MarkerRule(genotypes: ["T/T"], status: .concern)
             ]
         ),
         CuratedMarker(
@@ -2248,16 +2247,16 @@ extension GenomeEngine {
             gene: "DIRC3",
             name: "DIRC3 Papillary Thyroid Cancer Risk",
             category: .thyroid,
-            description: "DIRC3 (Disrupted in Renal Carcinoma 3) at 2q35. The T allele is associated with increased papillary thyroid cancer risk.",
+            description: "DIRC3 (Disrupted in Renal Carcinoma 3) at 2q35. The C allele is associated with increased thyroid cancer risk.",
             implications: [
-                .beneficial: "C/C \u{2014} lower genetic risk for thyroid cancer at this locus.",
+                .beneficial: "T/T \u{2014} lower genetic risk for thyroid cancer at this locus.",
                 .typical: "C/T \u{2014} one risk allele. Modestly increased thyroid cancer risk.",
-                .concern: "T/T \u{2014} two risk alleles. Increased papillary thyroid cancer risk."
+                .concern: "C/C \u{2014} two risk alleles. Increased thyroid cancer risk."
             ],
             rules: [
-                MarkerRule(genotypes: ["C/C"], status: .beneficial),
+                MarkerRule(genotypes: ["T/T"], status: .beneficial),
                 MarkerRule(genotypes: ["C/T", "T/C"], status: .typical),
-                MarkerRule(genotypes: ["T/T"], status: .concern)
+                MarkerRule(genotypes: ["C/C"], status: .concern)
             ]
         )
     ]
