@@ -1075,7 +1075,14 @@ actor DataStore {
                 if case .present(let basis) = cloudBaseline { parent = basis } else { parent = nil }
                 encoded = try SharedStoreDocument.explicitReplacement(bytes, predecessor: parent)
             } else if let rawDocument {
-                encoded = try SharedStoreDocument.applyingNativeChange(from: encode(data), to: encode(newData), over: rawDocument)
+                var before = data, after = newData
+                // The overlay keeps the raw rows of unchanged metrics, so don't
+                // encode and parse the whole health history twice for that.
+                if before.healthMetrics == after.healthMetrics {
+                    before.healthMetrics = []
+                    after.healthMetrics = []
+                }
+                encoded = try SharedStoreDocument.applyingNativeChange(from: encode(before), to: encode(after), over: rawDocument)
             } else {
                 encoded = try encode(newData)
             }
