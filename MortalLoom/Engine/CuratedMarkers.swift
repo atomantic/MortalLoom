@@ -1111,11 +1111,11 @@ extension GenomeEngine {
             gene: "HLA-DQA1 (DQ2.5)",
             name: "Celiac Disease Risk (HLA-DQ2.5)",
             category: .gutHealth,
-            description: "HLA-DQ2.5, tagged by the T allele, is carried by ~90% of celiac disease patients. Homozygous carriers have the highest celiac risk (~1 in 10 lifetime). Necessary for most cases but not sufficient \u{2014} most people who carry DQ2.5 never develop celiac.",
+            description: "The T allele is a proxy (tag) for the HLA-DQ2.5 haplotype; HLA typing confirms it. HLA-DQ2.5 is carried by ~90% of celiac disease patients. Confirmed homozygous carriers have the highest celiac risk (~1 in 10 lifetime). Necessary for most cases but not sufficient \u{2014} most people who carry DQ2.5 never develop celiac.",
             implications: [
                 .beneficial: "C/C \u{2014} DQ2.5 risk haplotype not detected. Lower celiac risk; other HLA types such as DQ8 are not covered by this SNP.",
-                .typical: "C/T \u{2014} heterozygous DQ2.5 carrier. Celiac possible but most carriers never develop it. If symptomatic, consider tTG-IgA antibody testing.",
-                .concern: "T/T \u{2014} homozygous DQ2.5 carrier. Highest genetic celiac risk (~1 in 10 lifetime). Screen with tTG-IgA if GI symptoms, iron deficiency, or family history."
+                .typical: "C/T \u{2014} one DQ2.5 tag allele, so you likely carry one copy. Celiac possible but most carriers never develop it. If symptomatic, consider tTG-IgA antibody testing.",
+                .concern: "T/T \u{2014} two DQ2.5 tag alleles, so you likely carry two copies. If HLA typing confirms this, lifetime celiac risk is about 1 in 10, the highest genetic level. Screen with tTG-IgA if GI symptoms, iron deficiency, or family history."
             ],
             rules: [
                 MarkerRule(genotypes: ["C/C"], status: .beneficial),
@@ -1269,14 +1269,12 @@ extension GenomeEngine {
             category: .mentalHealth,
             description: "TPH2 is the rate-limiting enzyme for serotonin synthesis in the brain. Studies of the T allele disagree: some link it to weaker emotion regulation, while a meta-analysis found lower odds of major depression.",
             implications: [
-                .beneficial: "G/G \u{2014} most common genotype.",
-                .typical: "G/T \u{2014} one variant allele. Evidence on mood effects is mixed.",
-                .concern: "T/T \u{2014} two variant alleles. Evidence on mood effects is mixed, so this is not a prediction of anxiety or depression."
+                .typical: "Evidence on the mood effects of this variant is mixed, so no genotype is rated better or worse."
             ],
             rules: [
-                MarkerRule(genotypes: ["G/G"], status: .beneficial),
+                MarkerRule(genotypes: ["G/G"], status: .typical),
                 MarkerRule(genotypes: ["G/T", "T/G"], status: .typical),
-                MarkerRule(genotypes: ["T/T"], status: .concern)
+                MarkerRule(genotypes: ["T/T"], status: .typical)
             ]
         ),
         // ===================================================================

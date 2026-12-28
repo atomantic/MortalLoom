@@ -154,7 +154,8 @@ final class GenomeMarkerStrandTests: XCTestCase {
             let middle = try rank(risk, other)
             let best = try rank(other, other)
             XCTAssertGreaterThan(worst, best, marker.rsid)
-            XCTAssertTrue((best...worst).contains(middle), marker.rsid)
+            XCTAssertGreaterThanOrEqual(middle, best, marker.rsid)
+            XCTAssertLessThanOrEqual(middle, worst, marker.rsid)
         }
     }
 
