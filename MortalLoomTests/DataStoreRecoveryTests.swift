@@ -1253,6 +1253,42 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertTrue(afterReopen.goals.isEmpty)
     }
 
+    func testSaveKeepsRawMetricRowsUnlessMetricsChange() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let value = try SharedStoreDocument.encoded(existingData())
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: value) as? [String: Any])
+        raw["healthMetrics"] = [
+            ["id": UUID().uuidString, "date": "2026-11-25", "steps": 100, "futureSensor": ["source": "PortOS"]],
+            ["id": UUID().uuidString, "date": "2026-11-25", "hrv": 42, "futureScore": 7]
+        ]
+        try JSONSerialization.data(withJSONObject: raw).write(to: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected valid snapshot") }
+        func storedRows() throws -> [[String: Any]] {
+            let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cloud)) as? [String: Any])
+            return try XCTUnwrap(doc["healthMetrics"] as? [[String: Any]])
+        }
+
+        let drinkSaved = await store.addAlcoholDrink(AlcoholDrink(name: "Beer", oz: 12, abv: 5, date: "2026-11-26"))
+        XCTAssertTrue(drinkSaved)
+        var rows = try storedRows()
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?["steps"] as? Int, 100)
+        XCTAssertEqual(rows.first?["hrv"] as? Int, 42)
+        XCTAssertEqual(rows.first?["futureSensor"] as? [String: String], ["source": "PortOS"])
+        XCTAssertEqual(rows.first?["futureScore"] as? Int, 7)
+
+        let metricSaved = await store.upsertHealthMetric(HealthMetricEntry(date: "2026-11-25", steps: 250))
+        XCTAssertTrue(metricSaved)
+        rows = try storedRows()
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?["steps"] as? Int, 250)
+        XCTAssertEqual(rows.first?["futureScore"] as? Int, 7)
+    }
+
     func testPartialCurrentCloudAfterRestartCannotReplaceLastGood() async throws {
         let dir = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1377,6 +1413,30 @@ final class DataStoreRecoveryTests: XCTestCase {
         await f.store.saveGenomeFile("second import", removalMarker: marker)
         let content = await f.store.loadGenomeFile()
         XCTAssertEqual(content, "second import")
+    }
+
+    func testGenomeScanStampFollowsImportsAndRemoval() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let first = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertNotNil(first)
+        let again = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertEqual(again, first)
+        let other = await f.store.genomeScanStamp(for: Date(timeIntervalSince1970: 1))
+        XCTAssertNil(other)
+
+        await f.store.saveGenomeFile("second import", removalMarker: nil)
+        let replaced = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertNotEqual(replaced, first)
+
+        // Another device's file arriving does not go through this store.
+        try Data("a later import from elsewhere".utf8).write(to: f.cloudGenome)
+        let arrived = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertNotEqual(arrived, replaced)
+
+        _ = await f.store.clearGenomeData()
+        let removed = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertNil(removed)
     }
 
     func testResetErasesBothGenomeCopies() async throws {
