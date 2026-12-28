@@ -2523,13 +2523,14 @@ actor DataStore {
         return bytes
     }
 
-    func canRecoverLastKnownGood() -> Bool { recoveryBytes() != nil }
-
-    /// True when that recovery would use this device's copy, which may be older
-    /// than an iCloud file that has yet to arrive.
-    func recoveryUsesDeviceCopy() -> Bool {
-        recoveryReason == .missingCloudFile && (try? syncHistory())?.lastVerified() == nil && recoveryBytes() != nil
+    enum RecoverySource: Sendable {
+        /// `deviceCopy` is this device's restored file, which may be older than
+        /// an iCloud file that has yet to arrive.
+        case lastVerified, deviceCopy
     }
+
+    /// What `recoverLastKnownGood` would use, or nil if there is nothing to offer.
+    func recoveryOffer() -> RecoverySource? { recoveryCopy()?.source }
 
     private var reviewedCloudRecoveryBytes: Data?
 
@@ -2567,18 +2568,20 @@ actor DataStore {
     }
 
     func recoverLastKnownGood() -> Bool {
-        guard let bytes = recoveryBytes() else { return false }
+        guard let bytes = recoveryCopy()?.bytes else { return false }
         return recoverFromBackup(bytes, permitVerifiedEmpty: true)
     }
 
-    private func recoveryBytes() -> Data? {
+    private func recoveryCopy() -> (bytes: Data, source: RecoverySource)? {
         guard recoveryReason != .accountChanged,
               let history = try? syncHistory(), (try? history.matchesLocalOwner()) == true else { return nil }
-        if let good = history.lastVerified() { return good }
+        if let good = history.lastVerified() { return (good, .lastVerified) }
         // A restored copy is the only way out if the file is really gone, even
         // when it is empty. `recoverFromBackup` refuses if the file returns.
-        if recoveryReason == .missingCloudFile { return restoredCopy(readStoreFile(localURL), history: history) }
-        if case .readable(let value, let bytes) = readStoreFile(localURL), value.hasUserData { return bytes }
+        if recoveryReason == .missingCloudFile {
+            return restoredCopy(readStoreFile(localURL), history: history).map { ($0, .deviceCopy) }
+        }
+        if case .readable(let value, let bytes) = readStoreFile(localURL), value.hasUserData { return (bytes, .lastVerified) }
         return nil
     }
 

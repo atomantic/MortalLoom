@@ -184,10 +184,8 @@ final class DataStoreRecoveryTests: XCTestCase {
             let restored = try restoreDevice(value, local: local, cloud: cloud)
             let store = DataStore(fixtureURLs: (local, cloud))
             guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected to wait") }
-            let offered = await store.canRecoverLastKnownGood()
-            let fromDevice = await store.recoveryUsesDeviceCopy()
-            XCTAssertTrue(offered)
-            XCTAssertTrue(fromDevice)
+            let offer = await store.recoveryOffer()
+            XCTAssertEqual(offer, .deviceCopy)
 
             let created = await store.recoverLastKnownGood()
             XCTAssertTrue(created)
