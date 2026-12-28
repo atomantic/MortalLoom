@@ -159,6 +159,13 @@ final class GenomeMarkerStrandTests: XCTestCase {
         }
     }
 
+    func testTPH2IsNotRatedInEitherDirection() throws {
+        let marker = try XCTUnwrap(GenomeEngine.allCuratedMarkers.first { $0.rsid == "rs4570625" })
+        for genotype in ["GG", "GT", "TG", "TT"] {
+            XCTAssertEqual(GenomeEngine.classifyGenotype(marker: marker, rawGenotype: genotype), .typical, genotype)
+        }
+    }
+
     func testCeliacRiskIsFlaggedForTheTAlleleOnly() throws {
         let marker = try XCTUnwrap(GenomeEngine.allCuratedMarkers.first { $0.rsid == "rs2187668" })
         XCTAssertEqual(GenomeEngine.classifyGenotype(marker: marker, rawGenotype: "CC"), .beneficial)

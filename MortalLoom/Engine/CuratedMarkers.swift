@@ -1113,7 +1113,7 @@ extension GenomeEngine {
             category: .gutHealth,
             description: "The T allele is a proxy (tag) for the HLA-DQ2.5 haplotype; HLA typing confirms it. HLA-DQ2.5 is carried by ~90% of celiac disease patients. Confirmed homozygous carriers have the highest celiac risk (~1 in 10 lifetime). Necessary for most cases but not sufficient \u{2014} most people who carry DQ2.5 never develop celiac.",
             implications: [
-                .beneficial: "C/C \u{2014} DQ2.5 risk haplotype not detected. Lower celiac risk; other HLA types such as DQ8 are not covered by this SNP.",
+                .beneficial: "C/C \u{2014} no copies of the DQ2.5 tag allele detected. Lower celiac risk. This is not HLA typing, which can confirm haplotype status; DQ8 is not covered.",
                 .typical: "C/T \u{2014} one DQ2.5 tag allele, so you likely carry one copy. Celiac possible but most carriers never develop it. If symptomatic, consider tTG-IgA antibody testing.",
                 .concern: "T/T \u{2014} two DQ2.5 tag alleles, so you likely carry two copies. If HLA typing confirms this, lifetime celiac risk is about 1 in 10, the highest genetic level. Screen with tTG-IgA if GI symptoms, iron deficiency, or family history."
             ],
@@ -1170,7 +1170,7 @@ extension GenomeEngine {
         CuratedMarker(
             rsid: "rs965513",
             gene: "FOXE1",
-            name: "Thyroid Disease Susceptibility (FOXE1)",
+            name: "Thyroid Cancer Susceptibility (FOXE1)",
             category: .thyroid,
             description: "FOXE1 (TTF-2) is a thyroid transcription factor essential for thyroid development. The A allele is the strongest common genetic risk factor for thyroid cancer, increasing risk ~1.7x per copy. The same allele is linked to a lower risk of hypothyroidism.",
             implications: [
