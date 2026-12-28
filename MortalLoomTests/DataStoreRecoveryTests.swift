@@ -348,13 +348,25 @@ final class DataStoreRecoveryTests: XCTestCase {
         let cloud = dir.appendingPathComponent("cloud.json")
         var value = existingData()
         let offline = try await signedOutStore(syncing: value, local: local, cloud: cloud)
+        let foreignScope = history(for: cloud).directory.appendingPathComponent("foreign-account-scope")
         // Once on an unedited copy, once with an edit already queued.
         for title in ["First", "Second"] {
+            try FileManager.default.createDirectory(at: foreignScope, withIntermediateDirectories: false)
             let purged = await offline.purgeLocalBackupsAndRecoveryHistory()
             XCTAssertTrue(purged)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: foreignScope.path))
             let saved = await offline.addGoal(Goal(title: title))
             XCTAssertTrue(saved)
         }
+        // A copy that can't be read may still hold queued edits, so keep its state.
+        let held = dir.appendingPathComponent("held.json")
+        try FileManager.default.moveItem(at: local, to: held)
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: false)
+        let blocked = await offline.purgeLocalBackupsAndRecoveryHistory()
+        XCTAssertFalse(blocked)
+        XCTAssertNotNil(history(for: cloud).lastVerified())
+        try FileManager.default.removeItem(at: local)
+        try FileManager.default.moveItem(at: held, to: local)
         value.goals.append(Goal(title: "On the Mac"))
         try SharedStoreDocument.encoded(value).write(to: cloud)
 
