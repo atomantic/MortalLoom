@@ -166,6 +166,16 @@ final class GenomeMarkerStrandTests: XCTestCase {
         }
     }
 
+    /// 23andMe reports indels as D (shorter allele) and I (longer), so the
+    /// non-carrier result is II for a deletion marker and DD for an insertion.
+    func testBRCAFounderNonCarrierResultIsNotFlagged() throws {
+        for (rsid, nonCarrier) in [("i4000377", "I/I"), ("i4000378", "D/D"), ("i4000379", "I/I")] {
+            let marker = try XCTUnwrap(GenomeEngine.allCuratedMarkers.first { $0.rsid == rsid })
+            XCTAssertEqual(marker.rules.first { $0.genotypes.contains(nonCarrier) }?.status, .beneficial, rsid)
+            XCTAssertEqual(marker.rules.first { $0.genotypes.contains("D/I") }?.status, .majorConcern, rsid)
+        }
+    }
+
     func testCeliacRiskIsFlaggedForTheTAlleleOnly() throws {
         let marker = try XCTUnwrap(GenomeEngine.allCuratedMarkers.first { $0.rsid == "rs2187668" })
         XCTAssertEqual(GenomeEngine.classifyGenotype(marker: marker, rawGenotype: "CC"), .beneficial)
