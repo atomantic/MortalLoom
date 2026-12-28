@@ -664,7 +664,7 @@ final class GenomeViewModel {
         genomeBuild = parseResult.build
         allGenomeVariants = parseResult.variants
         genomeVariants = Array(parseResult.variants.prefix(1000))
-        runMarkerScan()
+        runMarkerScan(followsImport: true)
         // Tell a Genome page opened since this import started.
         NotificationCenter.default.post(name: .dataDidSync, object: nil)
     }
@@ -698,7 +698,9 @@ final class GenomeViewModel {
 
     // MARK: - Marker Scan Logic
 
-    private func runMarkerScan() {
+    /// A scan that follows a new import is always saved: an older scan still
+    /// queued at import time may have re-dated the record.
+    private func runMarkerScan(followsImport: Bool = false) {
         // A marker scan supersedes any in-flight scan: cancel the prior marker
         // task and the dependent ClinVar task so neither writes stale results
         // (scanSummary / GenomeScanRecord / clinvarHits) for the previous
@@ -718,7 +720,7 @@ final class GenomeViewModel {
             if Task.isCancelled { return }
             let record = GenomeScanRecord.from(summary)
             await DataStore.shared.saveGenomeScanRecord(record, removalMarker: marker,
-                                                        onlyIfResultsChanged: true)
+                                                        onlyIfResultsChanged: !followsImport)
             // Deleted mid-scan: don't show results; the sync reload clears up.
             guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
             await MainActor.run {
