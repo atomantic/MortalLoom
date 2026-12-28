@@ -1595,6 +1595,23 @@ actor DataStore {
         return save(d)
     }
 
+    @discardableResult
+    func addBloodPressureReading(_ reading: BloodPressureReading) -> Bool {
+        mutate { data -> (persist: Bool, result: Bool) in
+            data.bloodPressureReadings.append(reading)
+            return (true, true)
+        } ?? false
+    }
+
+    @discardableResult
+    func removeBloodPressureReading(id: UUID) -> Bool {
+        mutate { data -> (persist: Bool, result: Bool) in
+            let count = data.bloodPressureReadings.count
+            data.bloodPressureReadings.removeAll { $0.id == id }
+            return (data.bloodPressureReadings.count != count, true)
+        } ?? false
+    }
+
     // MARK: - Goals
 
     @discardableResult
