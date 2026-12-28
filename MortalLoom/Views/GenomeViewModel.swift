@@ -827,6 +827,7 @@ final class GenomeViewModel {
                 }
                 self.recomputePriorities()
                 self.tryResolvePendingFinding()
+                if !isUnchanged { self.loadClinVarStatus() }
             }
         }
     }
