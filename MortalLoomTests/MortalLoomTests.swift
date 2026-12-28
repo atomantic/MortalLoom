@@ -1881,10 +1881,10 @@ final class SubstanceEngineTests: XCTestCase {
         let now = DateFormatting.dateFromString("2024-01-10")!
         let sessions = [
             SaunaSession(saunaType: .infrared, temperatureF: 140, durationMinutes: 30, date: "2024-01-08"),
-            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 15, date: "2024-01-03"),
+            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 15, date: "2024-01-04"),
             SaunaSession(saunaType: .infrared, temperatureF: 150, durationMinutes: 99, date: "2023-12-30"),
         ]
-        // Two sessions fall on/after the 2024-01-03 cutoff; the December one is out.
+        // Two sessions fall on/after the 2024-01-04 cutoff; the December one is out.
         XCTAssertEqual(SubstanceEngine.weeklySessionCount(sessions: sessions, now: now), 2)
     }
 }
