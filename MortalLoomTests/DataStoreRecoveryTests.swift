@@ -217,7 +217,7 @@ final class DataStoreRecoveryTests: XCTestCase {
             let changed = await store.reloadIfNeeded()
             XCTAssertTrue(changed)
             let published = try Data(contentsOf: cloud)
-            XCTAssertEqual(try SharedStoreDocument.parse(published), try SharedStoreDocument.parse(pending))
+            XCTAssertTrue(try SharedStoreDocument.sameContent(published, pending))
             XCTAssertEqual(history.lastVerified(), published)
             XCTAssertFalse(history.isPendingLocal(published))
             let repeated = await store.reloadIfNeeded()
@@ -661,10 +661,12 @@ final class DataStoreRecoveryTests: XCTestCase {
         try old.write(to: cloud)
         let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: {
             FileManager.default.fileExists(atPath: conflict.path) ? .conflicted : .current
+        }, fixtureConflictVersions: {
+            [DataStore.ConflictVersion(url: conflict) { XCTFail("The conflict must stay unresolved") }]
         })
         guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected readable store") }
 
-        try Data().write(to: conflict)
+        try SharedStoreDocument.encoded(AppData.empty).write(to: conflict)
         let saved: Bool? = await store.mutate { data in
             data.goals.removeAll()
             return (true, true)

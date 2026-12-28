@@ -176,7 +176,12 @@ struct ContentView: View {
 
     private var waitingForCloud: Bool {
         startupScreen == .waiting || (startupScreen == .ready && localSession != nil)
-            || (startupScreen == .recovery && recoveryReason == .missingCloudFile)
+            || (startupScreen == .recovery && recoveryCanEndByItself)
+    }
+
+    /// Another device can restore the file or combine the conflicting versions.
+    private var recoveryCanEndByItself: Bool {
+        recoveryReason == .missingCloudFile || recoveryReason == .conflictingVersions
     }
 
     // Bridge for OverviewView's Int-based selectedTab binding
@@ -296,7 +301,9 @@ struct ContentView: View {
                 }
             }
         } message: {
-            Text("This doesn’t change the iCloud file. MortalLoom keeps your earlier local copy separately.")
+            Text(recoveryReason == .conflictingVersions
+                 ? "Changes that are only in the other version won’t be included. MortalLoom keeps that version and your earlier local copy separately on this device."
+                 : "This doesn’t change the iCloud file. MortalLoom keeps your earlier local copy separately.")
         }
         .fileImporter(isPresented: $showRecoveryPicker, allowedContentTypes: [.json]) { result in
             guard let url = try? result.get() else { return }
@@ -326,7 +333,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .cloudFileRecovered)) { _ in
             showToast($recoveryNotice, message: "Recovered the iCloud file. The original copy is still available.", duration: 5)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .cloudFileMissing)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .cloudWaitDidStart)) { _ in
             guard startupScreen == .ready else { return }
             Task { await openDataStore() }
         }
@@ -449,9 +456,7 @@ struct ContentView: View {
 
     private func localCopyNotice(_ reason: DataStore.CloudWait) -> some View {
         VStack(spacing: 6) {
-            Text(reason == .missingFile
-                 ? "Checking iCloud copies automatically. Edits are saved on this device."
-                 : "Using saved data. Edits stay on this device until iCloud syncs.")
+            Text(localCopyExplanation(reason))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 16) {
@@ -461,6 +466,10 @@ struct ContentView: View {
                         Button("Review iCloud Copies…") { showSyncRecoveryCopies = true }
                         Button("Create from This Device…") { showRecreateConfirmation = true }
                     }
+                } else if reason == .conflict {
+                    Button("Review Versions…") {
+                        Task { if await DataStore.shared.reviewConflict() { await showSyncRecovery() } }
+                    }
                 }
             }
             .buttonStyle(.bordered)
@@ -469,6 +478,14 @@ struct ContentView: View {
         .padding(8)
         .frame(maxWidth: .infinity)
         .background(.regularMaterial)
+    }
+
+    private func localCopyExplanation(_ reason: DataStore.CloudWait) -> String {
+        switch reason {
+        case .updating: "Using saved data. Edits stay on this device until iCloud syncs."
+        case .missingFile: "Checking iCloud copies automatically. Edits are saved on this device."
+        case .conflict: "Open MortalLoom on your other device to combine its changes. Edits are saved on this device until then."
+        }
     }
 
     private var recoveryExplanation: String {
@@ -483,6 +500,8 @@ struct ContentView: View {
             "The local copy belongs to a different iCloud account. MortalLoom won’t upload it to this account automatically."
         case .historyUnavailable:
             "MortalLoom couldn’t save a verified recovery copy. Check your available storage before trying again."
+        case .conflictingVersions:
+            "Two devices made changes that MortalLoom couldn’t combine safely. It kept each version and paused writes. You can review the versions and choose one here."
         case .missingCloudFile:
             "The main file is missing. MortalLoom checks for a verified match automatically. You can also review saved copies and choose one here."
         }
@@ -498,7 +517,7 @@ struct ContentView: View {
         hasVerifiedRecoveryCopy = await DataStore.shared.canRecoverLastKnownGood()
         canUseCurrentCloud = await DataStore.shared.canAcceptCurrentCloudForRecovery()
         startupScreen = .recovery
-        if recoveryReason == .missingCloudFile { ICloudMonitor.shared.start() }
+        if recoveryCanEndByItself { ICloudMonitor.shared.start() }
     }
 
     private func openDataStore(retry: Bool = false) async {
