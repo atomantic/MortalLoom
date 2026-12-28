@@ -163,7 +163,7 @@ struct GenomeScanView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes the raw DNA file from this device and iCloud and clears your scan results. Visit notes, action progress, habits and goals are kept.")
+            Text("This deletes the raw DNA file and scan results from this device and the connected iCloud account. If you’re signed out, copies in iCloud may remain until you sign in again. Visit notes, action progress, habits and goals are kept.")
         }
     }
 

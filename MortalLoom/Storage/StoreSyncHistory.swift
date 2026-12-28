@@ -2,7 +2,7 @@ import Foundation
 
 /// Retained only within the app's local sandbox, never in the shared iCloud
 /// directory. Files are complete, verified JSON snapshots, not summary counts.
-struct StoreSyncHistory {
+struct StoreSyncHistory: Equatable {
     let directory: URL
     let scope: String
 
@@ -79,6 +79,23 @@ struct StoreSyncHistory {
     }
 
     func lastVerified() -> Data? { verified(at: baseline) }
+
+    /// Recovery may be needed precisely because an unrelated field no longer
+    /// decodes. Read only the deletion marker, with the same limit as AppData.
+    static func genomeRemoval(in bytes: Data?) -> Int? {
+        struct Marker: Decodable { let genomeDataRemovedAt: Int }
+        guard let bytes, let value = try? JSONDecoder().decode(Marker.self, from: bytes).genomeDataRemovedAt,
+              (1..<AppData.genomeRemovalMarkerLimit).contains(value) else { return nil }
+        return value
+    }
+
+    /// Only check this account's verified revisions. Archived candidates
+    /// and exports may never have been installed.
+    func latestVerifiedGenomeRemoval() throws -> Int? {
+        try [baseline, previous, uploaded].compactMap {
+            Self.genomeRemoval(in: try Self.existingData(at: $0))
+        }.max()
+    }
 
     /// A copy that was already beside a healthy main document cannot prove
     /// a later rename, even if its contents happen to be a byte-for-byte match.

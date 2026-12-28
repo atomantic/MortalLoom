@@ -4,6 +4,10 @@ import os
 
 private let logger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTracker", category: "HealthKit")
 
+#if os(iOS)
+extension HealthKitService: HealthKitImportSource {}
+#endif
+
 /// Logs a failed query once. Successful queries, including empty results, log nothing.
 /// Non-isolated so it can be called from HealthKit's completion handlers.
 private func logQueryFailure(_ identifier: String, _ error: Error?) {

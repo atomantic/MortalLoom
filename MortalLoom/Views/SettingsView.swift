@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var showExporter = false
     @State private var showImporter = false
     @State private var exportDocument: MortalLoomExportDocument? = nil
+    @State private var accountGeneration = 0
     @State private var showSyncRecoveryCopies = false
     @State private var syncStatus: DataStore.DocumentSyncStatus?
     @State private var syncStatusRequest = 0
@@ -29,6 +30,8 @@ struct SettingsView: View {
     /// Days after which we consider the last export stale and nag the user.
     private let exportStaleAfterDays: Double = 14
     @State private var showResetConfirmation = false
+    @State private var showLocalResetNotice = false
+    @State private var isResetting = false
     @State private var showPurgeBackupsConfirmation = false
     @State private var importMessage: String? = nil
     @State private var backups: [URL] = []
@@ -105,6 +108,21 @@ struct SettingsView: View {
             // refreshes this screen.
             .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
                 Task { await loadCountdownMode() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .cloudIdentityDidReset)) { _ in
+                // The Mac Settings window can outlive the main scene and
+                // its recovery screen. Drop documents prepared before the switch.
+                accountGeneration += 1
+                showExporter = false
+                exportDocument = nil
+                showImporter = false
+                showSyncRecoveryCopies = false
+                showRestoreConfirmation = false
+                showPurgeBackupsConfirmation = false
+                showResetConfirmation = false
+                selectedBackup = nil
+                backups = []
+                Task { await refreshBackups() }
             }
             .sheet(isPresented: $showPaywall) { PaywallView() }
             .sheet(isPresented: $showCitations) { CitationsView() }
@@ -955,12 +973,14 @@ struct SettingsView: View {
     }
 
     private func prepareExport() async {
+        let generation = accountGeneration
         isPreparingExport = true
         defer { isPreparingExport = false }
         guard let data = await DataStore.shared.exportData() else {
             exportMessage = "No data to export."
             return
         }
+        guard generation == accountGeneration else { return }
         let stamp = Self.exportTimestamp()
         exportFilename = "MortalLoom-\(stamp).json"
         exportDocument = MortalLoomExportDocument(data: data)
@@ -1179,7 +1199,9 @@ struct SettingsView: View {
     }
 
     private func refreshBackups() async {
-        backups = await DataStore.shared.listBackups()
+        let generation = accountGeneration
+        let current = await DataStore.shared.listBackups()
+        if generation == accountGeneration { backups = current }
     }
 
     private func performRestore(_ url: URL) async {
@@ -1353,6 +1375,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(.danger)
+            .disabled(isResetting)
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1371,11 +1394,19 @@ struct SettingsView: View {
             // confirmationDialog button aren't reliably surfaced by the system
             // presentation, so the title carries the meaning instead.
             Button("Reset All Data", role: .destructive) {
+                isResetting = true
                 Task { await resetAllData() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This clears your current MortalLoom and iCloud data. A local pre-reset snapshot is saved under Restore from Backup, where you can permanently delete all local backups and recovery copies. Your imported genome file is deleted from this device and iCloud and is not in the snapshot.")
+            Text("This clears MortalLoom data, including your imported genome file, on this device and in the connected iCloud account. If you’re signed out, only this device is reset. Data in iCloud may return when you sign in again. Restore from Backup keeps a local snapshot without the genome file. You can delete backups and recovery copies there.")
+        }
+        .alert("Only this device was reset", isPresented: $showLocalResetNotice) {
+            Button("Continue to Setup") {
+                NotificationCenter.default.post(name: .showOnboarding, object: nil)
+            }
+        } message: {
+            Text("Your iCloud data was left untouched. Records and any genome file stored there may return when you sign in again.")
         }
     }
 
@@ -1519,9 +1550,14 @@ struct SettingsView: View {
     }
 
     private func resetAllData() async {
+        defer { isResetting = false }
         let result = await DataStore.shared.resetAllDataDetailed()
         let defaults = UserDefaults.standard
         if result.storeCleared {
+            defaults.set(false, forKey: AppConstants.hasCompletedOnboardingKey)
+            #if os(iOS)
+            HealthKitSync.shared.clearAfterReset()
+            #endif
             await NotificationService.shared.clearGoalAndDeliveredNotifications()
             defaults.removeObject(forKey: WeeklyReview.lastDateKey)
             defaults.removeObject(forKey: MonthlyRethink.lastDateKey)
@@ -1532,13 +1568,17 @@ struct SettingsView: View {
         guard result.succeeded else {
             importSuccess = false
             importMessage = "Reset didn’t finish. MortalLoom couldn’t safely save or delete all of its data, so some may already be erased. Try again."
+                + (result.cloudDataMayReturn ? " Data in iCloud may return when you sign in again." : "")
             NotificationCenter.default.post(name: .dataDidSync, object: nil)
             return
         }
         importMessage = nil
         NotificationCenter.default.post(name: .dataDidSync, object: nil)
-        defaults.set(false, forKey: AppConstants.hasCompletedOnboardingKey)
-        NotificationCenter.default.post(name: .showOnboarding, object: nil)
+        if result.cloudDataMayReturn {
+            showLocalResetNotice = true
+        } else {
+            NotificationCenter.default.post(name: .showOnboarding, object: nil)
+        }
     }
 }
 
@@ -1626,6 +1666,13 @@ struct SyncRecoveryCopiesView: View {
         .task {
             copies = await DataStore.shared.listSyncRecoveryCopies(archiveCloudConflicts: archiveCloudConflicts)
             isLoading = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudIdentityDidReset)) { _ in
+            showExport = false
+            document = nil
+            review = nil
+            copies = []
+            dismiss()
         }
         .confirmationDialog("Use this iCloud copy?", isPresented: $showCopyConfirmation,
                             titleVisibility: .visible, presenting: review) { copy in

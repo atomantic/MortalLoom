@@ -1,4 +1,7 @@
 import XCTest
+#if os(iOS)
+import HealthKit
+#endif
 @testable import MortalLoom
 
 final class DataStoreWidgetPublishTests: XCTestCase {
@@ -227,9 +230,75 @@ final class DataStoreWidgetPublishTests: XCTestCase {
             widgetClearer: { rec.recordClear(); return true }
         )
         guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected ready") }
-        let resetOK = await store.resetAllData()
-        XCTAssertTrue(resetOK)
+        let result = await store.resetAllDataDetailed()
+        XCTAssertTrue(result.succeeded)
+        XCTAssertFalse(result.cloudDataMayReturn)
         XCTAssertEqual(rec.clearCount, 1, "resetAllData must clear the widget snapshot")
+    }
+
+    func testSignedOutResetReportsPreviousCloudCopyWithoutDeletingIt() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let neverSynced = DataStore(fixtureURLs: (dir.appendingPathComponent("never-synced.json"), nil))
+        let localReset = await neverSynced.resetAllDataDetailed()
+        XCTAssertTrue(localReset.succeeded)
+        XCTAssertFalse(localReset.cloudDataMayReturn)
+
+        let synced = try encoded("Saved in iCloud")
+        try synced.write(to: cloud)
+        let online = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await online.ensureLoaded() else { return XCTFail("Expected initial sync") }
+        let offline = DataStore(fixtureURLs: (local, nil))
+        let result = await offline.resetAllDataDetailed()
+        XCTAssertTrue(result.succeeded)
+        XCTAssertTrue(result.cloudDataMayReturn)
+        XCTAssertEqual(try Data(contentsOf: cloud), synced)
+        XCTAssertFalse(try JSONDecoder().decode(AppData.self, from: Data(contentsOf: local)).hasUserData)
+
+        let returned = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready(let restored) = await returned.ensureLoaded() else { return XCTFail("Expected cloud copy") }
+        XCTAssertEqual(restored.goals.map(\.title), ["Saved in iCloud"])
+    }
+
+    func testResetBlocksLateMutationEvenIfWidgetCleanupFails() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let store = DataStore(fixtureURLs: (local, nil), widgetClearer: { false })
+        let generation = await store.resetGeneration
+        let result = await store.resetAllDataDetailed()
+        XCTAssertTrue(result.storeCleared)
+        XCTAssertFalse(result.succeeded)
+        let stale = await store.mutate(ifGeneration: generation) { data in
+            data.bodyEntries.append(BodyEntry(date: "2026-01-01", weightLbs: 150))
+            return (persist: true, result: true)
+        }
+        XCTAssertNil(stale)
+        XCTAssertFalse(try JSONDecoder().decode(AppData.self, from: Data(contentsOf: local)).hasUserData)
+    }
+
+    func testMutationRetryCannotRepopulateAResetFromAnotherDevice() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let before = try encoded("Before reset")
+        try before.write(to: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected ready") }
+        let generation = await store.resetGeneration
+        let reset = try SharedStoreDocument.explicitReplacement(SharedStoreDocument.encoded(AppData.empty),
+                                                                predecessor: before)
+        try reset.write(to: cloud, options: .atomic)
+        let result = await store.mutate(ifGeneration: generation) { data in
+            data.bodyEntries.append(BodyEntry(date: "2026-01-01", weightLbs: 150))
+            return (persist: true, result: true)
+        }
+        XCTAssertNil(result)
+        XCTAssertEqual(try Data(contentsOf: cloud), reset)
+        XCTAssertEqual(try Data(contentsOf: local), reset)
     }
 
     func testWidgetBridgeSerializesUpdateAndClearAndOmitsHealthScore() throws {
@@ -291,3 +360,92 @@ final class DataStoreWidgetPublishTests: XCTestCase {
         await store.publishWidgetSnapshot() // no-op, must not touch the app group
     }
 }
+
+#if os(iOS)
+extension DataStoreWidgetPublishTests {
+    @MainActor
+    private struct ResettingHealthSource: HealthKitImportSource {
+        enum Fetch: CaseIterable, Sendable { case latest, weightHistory, metrics }
+        let beforeReturning: @MainActor (Fetch) async -> Void
+        let isAvailable = true
+        let authorizationRequestCompleted = true
+
+        func latestValue(for identifier: HKQuantityTypeIdentifier, unit: HKUnit) async -> (value: Double, date: Date)? {
+            guard identifier == .bodyMass else { return nil }
+            await beforeReturning(.latest)
+            return (150, Date())
+        }
+
+        func dailyStats(for identifier: HKQuantityTypeIdentifier, unit: HKUnit,
+                        aggregation: HealthKitService.StatAggregation, from: Date, to: Date) async -> [(date: Date, value: Double)] {
+            guard identifier == .bodyMass else { return [] }
+            await beforeReturning(.weightHistory)
+            return [(from, 149)]
+        }
+
+        func dailySleepStages(from: Date, to: Date) async -> SleepEngine.Nights {
+            await beforeReturning(.metrics)
+            return .init(nights: [.init(date: to, totalHours: 8, deepHours: nil, remHours: nil, coreHours: nil)])
+        }
+
+        func dailyMindfulMinutes(from: Date, to: Date) async -> [(date: Date, value: Double)] { [] }
+    }
+
+    @MainActor
+    func testResetDuringEachHealthFetchKeepsBothStoresAndWidgetClear() async throws {
+        for stage in ResettingHealthSource.Fetch.allCases {
+            let dir = try makeDirectory()
+            let suite = "HealthReset-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer {
+                try? FileManager.default.removeItem(at: dir)
+                defaults.removePersistentDomain(forName: suite)
+            }
+            let local = dir.appendingPathComponent("local.json")
+            let cloud = dir.appendingPathComponent("cloud.json")
+            try encoded("Before reset").write(to: cloud)
+            let rec = Recorder()
+            let store = DataStore(fixtureURLs: (local, cloud), widgetPublisher: { rec.record($0) },
+                                  widgetClearer: { rec.recordClear(); return true })
+            guard case .ready = await store.ensureLoaded() else { return XCTFail("Expected ready") }
+
+            // Reset inside the query and let the suspended importer resume.
+            // Deliberately skip UI cancellation to exercise the actor guard.
+            var publicationsAtReset: Int?
+            let source = ResettingHealthSource { fetch in
+                guard fetch == stage, publicationsAtReset == nil else { return }
+                let reset = await store.resetAllDataDetailed()
+                XCTAssertTrue(reset.succeeded)
+                publicationsAtReset = rec.all.count
+            }
+            let sync = HealthKitSync(hk: source, store: store, defaults: defaults)
+            let generation = await store.resetGeneration
+            await sync.syncAll(generation: generation)
+            XCTAssertEqual(rec.clearCount, 1)
+            XCTAssertEqual(publicationsAtReset, rec.all.count)
+            for url in [local, cloud] {
+                let cleared = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: url))
+                XCTAssertFalse(cleared.hasUserData, "\(stage)")
+                XCTAssertEqual(cleared.profile, AppData.empty.profile)
+            }
+            XCTAssertNil(sync.lastSuccessfulSync)
+            let repairs = [HealthKitSync.HistoryRepair.partialDays, .sleepNights]
+            for repair in repairs { XCTAssertNil(defaults.object(forKey: repair.repairedFromKey)) }
+
+            // A request still awaiting authorization when reset happened
+            // cannot start, but an immediate fresh request must get through.
+            await sync.syncAll(generation: generation)
+            XCTAssertNil(sync.lastSuccessfulSync)
+            await sync.syncAll(generation: store.resetGeneration, throttled: true)
+            XCTAssertNotNil(sync.lastSuccessfulSync)
+            let fresh = await store.getData()
+            XCTAssertEqual(fresh.bodyEntries.count, 2)
+            XCTAssertEqual(fresh.healthMetrics.first?.sleepHours, 8)
+            for repair in repairs { XCTAssertNotNil(defaults.object(forKey: repair.repairedFromKey)) }
+            sync.clearAfterReset()
+            XCTAssertNil(sync.lastSuccessfulSync)
+            for repair in repairs { XCTAssertNil(defaults.object(forKey: repair.repairedFromKey)) }
+        }
+    }
+}
+#endif

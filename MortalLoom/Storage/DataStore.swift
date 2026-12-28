@@ -164,6 +164,7 @@ actor DataStore {
     /// and the App Group widget snapshot so the previous account's goals do
     /// not linger after a mid-session sign-out or account switch.
     func invalidateICloudCaches() {
+        resetGeneration = UUID()
         invalidateGenomeRead()
         if !sampleDataMode { data = .empty }
         genomePurgeMarker = nil
@@ -174,6 +175,7 @@ actor DataStore {
         cloudBaseline = nil
         rawDocument = nil
         needsRecovery = false
+        reviewedCloud = nil
         lastPublishedCloudBytes = nil
         isICloudReachable = nil
         didWarnICloudUnavailable = false
@@ -192,6 +194,9 @@ actor DataStore {
         !sampleDataMode && iCloudURL != nil
     }
 
+    /// Asynchronous imports must finish against the same store they started
+    /// with. Ordinary edits and cloud merges can still be replayed.
+    private(set) var resetGeneration = UUID()
     private var data: AppData = .empty
     private var loaded = false
     private var needsRecovery = false
@@ -430,7 +435,7 @@ actor DataStore {
     /// bulk replace). Prunes to the last `maxBackups` entries.
     @discardableResult
     func backupCurrentFile(reason: String) -> URL? {
-        guard !sampleDataMode else { return nil }
+        guard recoveryAccount() != nil else { return nil }
         let fm = FileManager.default
         guard fm.fileExists(atPath: localURL.path) else {
             logger.info("💾 backup skipped — no local file yet (\(reason, privacy: .public))")
@@ -590,7 +595,7 @@ actor DataStore {
     /// that can still be merged: its owner's sync state is kept.
     @discardableResult
     func purgeLocalBackupsAndRecoveryHistory() -> Bool {
-        guard !sampleDataMode else { return false }
+        guard let account = recoveryAccount() else { return false }
         let fm = FileManager.default
         var succeeded = true
 
@@ -604,9 +609,10 @@ actor DataStore {
         }
 
         do {
-            if let history = try syncHistory() {
+            guard recoveryAccount() == account else { return false }
+            if let history = account.active {
                 try history.purgeArchivedSnapshots()
-            } else if let owner = try StoreSyncHistory.localOwner(in: syncHistoryDirectory),
+            } else if let owner = account.owner,
                       let localBytes = try StoreSyncHistory.existingData(at: localURL),
                       try owner.canQueueEdit(over: localBytes) {
                 // An unreadable marker or copy throws, so nothing a queued
@@ -648,13 +654,13 @@ actor DataStore {
     /// List current backups (most recent first). Used by the Restore from
     /// Backup UI in Settings.
     func listBackups() -> [URL] {
-        guard !sampleDataMode else { return [] }
+        guard let account = recoveryAccount() else { return [] }
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: backupsDirectory,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
-        ) else { return [] }
+        ), recoveryAccount() == account else { return [] }
         return urls.sorted { lhs, rhs in
             let ld = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             let rd = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -668,7 +674,7 @@ actor DataStore {
     /// back one more step. Returns true on success.
     @discardableResult
     func restoreFromBackup(_ url: URL) -> Bool {
-        guard !sampleDataMode else { return false }
+        guard let account = recoveryAccount() else { return false }
         guard let fileData = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(AppData.self, from: fileData) else {
             logger.error("💾 restore failed to decode backup at \(url.lastPathComponent, privacy: .public)")
@@ -678,7 +684,8 @@ actor DataStore {
         // Snapshot the current state before overwriting so the restore is
         // itself reversible. Uses a different "reason" so the user can see
         // which rolling backup was the pre-restore snapshot.
-        guard save(decoded, replacementBackupReason: "pre-restore", replacementBytes: fileData) else { return false }
+        guard recoveryAccount() == account,
+              save(decoded, replacementBackupReason: "pre-restore", replacementBytes: fileData) else { return false }
         logger.info("💾 restored from backup \(url.lastPathComponent, privacy: .public) (\(decoded.alcoholDrinks.count, privacy: .private) drinks, \(decoded.nicotineEntries.count, privacy: .private) nic)")
         return true
     }
@@ -782,6 +789,7 @@ actor DataStore {
 
     private func blockWritesForRecovery(_ reason: RecoveryReason = .unreadable) {
         guard !needsRecovery else { return }
+        resetGeneration = UUID()
         if reason == .missingCloudFile { cloudWait = .missingFile }
         if reason == .accountChanged {
             data = .empty
@@ -1075,6 +1083,12 @@ actor DataStore {
         }
         if history?.lastVerified() != baseline { try history?.rememberCloud(baseline) }
         if candidate == baseline { try history?.clearPendingLocal() }
+        // A reset from another device can arrive during mutate's first save.
+        // A retry must not put the old import back into that replacement.
+        if case .present(let previous) = cloudBaseline,
+           SharedStoreDocument.isExplicitReplacement(baseline, of: previous) {
+            resetGeneration = UUID()
+        }
         data = decoded
         rawDocument = candidate
         cloudBaseline = .present(baseline)
@@ -1260,6 +1274,7 @@ actor DataStore {
                       replayOnReconcile: Bool = false, fromMonitor: Bool = false) -> Bool {
         guard newData.goalValidationError == nil, (100...500).contains(newData.profile.levTargetAge) else { return false }
         if sampleDataMode {
+            if replacementBackupReason != nil { resetGeneration = UUID() }
             data = newData
             return true
         }
@@ -1340,7 +1355,13 @@ actor DataStore {
                 coordinator.coordinate(writingItemAt: cloudURL, options: [], error: &error) { url in
                     var needsRebase = false
                     var rebasedCloudBytes: Data?
-                    switch readStoreFile(url, cloud: true) {
+                    let cloud = readStoreFile(url, cloud: true)
+                    // Coordination may have waited across an account change.
+                    guard let history, storeAccount()?.active == history else {
+                        blockWritesForRecovery(.accountChanged)
+                        return
+                    }
+                    switch cloud {
                     case .readable(let remote, let bytes):
                         rememberIfUploaded(bytes, at: url, history: history)
                         needsRebase = cloudBaseline != .present(bytes)
@@ -1372,7 +1393,7 @@ actor DataStore {
                                 encoded = try SharedStoreDocument.withoutReplacementMarker(rebased)
                                 rebasedCloudBytes = bytes
                             } catch {
-                                do { try history?.preserveCandidate(encoded, as: "ConflictingEdit") }
+                                do { try history.preserveCandidate(encoded, as: "ConflictingEdit") }
                                 catch { blockWritesForRecovery(.historyUnavailable); return }
                                 blockWritesForRecovery(.divergentEdits)
                                 return
@@ -1383,8 +1404,8 @@ actor DataStore {
                         if let reason = replacementBackupReason,
                            !backupCloudBytes(bytes, reason: reason) { return }
                         do {
-                            if history?.lastVerified() != bytes {
-                                try history?.rememberCloud(bytes)
+                            if history.lastVerified() != bytes {
+                                try history.rememberCloud(bytes)
                             }
                         } catch {
                             blockWritesForRecovery(.historyUnavailable)
@@ -1422,7 +1443,6 @@ actor DataStore {
                         // The caller's draft predates the other version. Queue
                         // it here and let the next reload combine everything.
                         do {
-                            guard let history else { throw SharedStoreDocument.Conflict() }
                             if let conflict = try inspectConflict(at: url, history: history), conflict.plan == .review {
                                 try archive(conflict, in: history)
                                 try history.preserveCandidate(encoded, as: "ConflictingEdit")
@@ -1466,8 +1486,8 @@ actor DataStore {
                             savedLocally = true
                         }
                         do {
-                            try history?.rememberCloud(encoded)
-                            try history?.clearPendingLocal()
+                            try history.rememberCloud(encoded)
+                            try history.clearPendingLocal()
                         } catch {
                             // The exact preimage was already retained, but
                             // this install should not proceed without a fresh baseline.
@@ -1498,7 +1518,10 @@ actor DataStore {
         data = committed
         rawDocument = encoded
 
-        if replacementBackupReason != nil { pruneBackups() }
+        if replacementBackupReason != nil {
+            resetGeneration = UUID()
+            pruneBackups()
+        }
         publishWidgetSnapshot()
         // The UI cannot claim a destructive import/reset completed when
         // only the local side of a configured cloud replacement was saved.
@@ -1540,7 +1563,11 @@ actor DataStore {
     /// queued, or the merge would carry it into iCloud as deletions.
     private func writeSignedOut(_ bytes: Data, isReplacement: Bool) -> Bool {
         do {
-            let owner = try StoreSyncHistory.localOwner(in: syncHistoryDirectory)
+            guard let account = storeAccount(), account.active == nil else {
+                blockWritesForRecovery(.accountChanged)
+                return false
+            }
+            let owner = account.owner
             if !isReplacement, let owner, let rawDocument, try owner.canQueueEdit(over: rawDocument) {
                 return writePendingLocal(bytes, history: owner)
             }
@@ -1595,10 +1622,13 @@ actor DataStore {
     /// must not overwrite a remote edit compares its snapshot in the closure.
     /// A refused commit returns nil, so a caller cannot report success.
     @discardableResult
-    func mutate<R: Sendable>(_ body: @Sendable (inout AppData) -> (persist: Bool, result: R)) -> R? {
+    func mutate<R: Sendable>(ifGeneration expected: UUID? = nil,
+                             _ body: @Sendable (inout AppData) -> (persist: Bool, result: R)) -> R? {
         for _ in 0..<2 {
+            if let expected, expected != resetGeneration { return nil }
             var draft = load()
             guard (loaded || sampleDataMode), !needsRecovery else { return nil }
+            if let expected, expected != resetGeneration { return nil }
             let baseline = cloudBaseline
             let (persist, result) = body(&draft)
             if !persist || save(draft, replacementBackupReason: nil, replayOnReconcile: true) { return result }
@@ -2585,7 +2615,7 @@ actor DataStore {
 
     func exportData() -> Data? {
         let snapshot = load()
-        guard loaded, !needsRecovery else { return nil }
+        guard loaded, !needsRecovery, sampleDataMode || storeAccount() != nil else { return nil }
         return rawDocument ?? (try? encode(snapshot))
     }
 
@@ -2600,6 +2630,8 @@ actor DataStore {
         let storeCleared: Bool
         let genomeDeleted: Bool
         let widgetCleared: Bool
+        /// A signed-out reset never queues deletion for a previous account.
+        let cloudDataMayReturn: Bool
         var succeeded: Bool { storeCleared && genomeDeleted && widgetCleared }
     }
 
@@ -2619,11 +2651,48 @@ actor DataStore {
         var empty = AppData.empty
         empty.genomeDataRemovedAt = nextGenomeRemovalMarker()
         guard save(empty, replacementBackupReason: "reset") else {
-            return ResetResult(storeCleared: false, genomeDeleted: false, widgetCleared: false)
+            return ResetResult(storeCleared: false, genomeDeleted: false, widgetCleared: false, cloudDataMayReturn: false)
         }
+        let signedOutWithHistory = !sampleDataMode && cloudBaseline == nil
+            && (try? StoreSyncHistory.localOwner(in: syncHistoryDirectory)) != nil
         let widgetCleared = sampleDataMode ? true : clearWidgetSnapshot()
         let genomeDeleted = deleteGenomeFile()
-        return ResetResult(storeCleared: true, genomeDeleted: genomeDeleted, widgetCleared: widgetCleared)
+        return ResetResult(storeCleared: true, genomeDeleted: genomeDeleted, widgetCleared: widgetCleared,
+                           cloudDataMayReturn: signedOutWithHistory)
+    }
+
+    /// Keep signed-out access to this device's own copy distinct from an
+    /// unreadable owner or a different signed-in account. Pin both scopes
+    /// across file coordination, which may wait for another writer.
+    private struct StoreAccount: Equatable {
+        let active: StoreSyncHistory?
+        let owner: StoreSyncHistory?
+
+        init?(active: StoreSyncHistory?, owner: StoreSyncHistory?) {
+            if let active, let owner, active != owner { return nil }
+            self.active = active
+            self.owner = owner
+        }
+    }
+
+    private func storeAccount() -> StoreAccount? {
+        try? StoreAccount(active: syncHistory(), owner: StoreSyncHistory.localOwner(in: syncHistoryDirectory))
+    }
+
+    private func recoveryAccount() -> StoreAccount? {
+        guard !sampleDataMode, !needsRecovery || recoveryReason != .accountChanged else { return nil }
+        return storeAccount()
+    }
+
+    /// Choosing an older document must never revive a removed genome. Preserve
+    /// the newest deletion even when the chosen revision predates the marker.
+    private func keepingGenomeRemoval(_ bytes: Data, for account: StoreAccount, local: Data?,
+                                      cloud: Data? = nil, conflictRemoval: Int? = nil) throws -> Data {
+        let history = account.active ?? account.owner
+        let markers = [loaded ? data.genomeDataRemovedAt : nil, try history?.latestVerifiedGenomeRemoval(),
+                       StoreSyncHistory.genomeRemoval(in: local), StoreSyncHistory.genomeRemoval(in: cloud),
+                       conflictRemoval]
+        return try SharedStoreDocument.keepingGenomeRemoval(bytes, at: markers.compactMap { $0 }.max())
     }
 
     /// Explicit recovery only. Do not let an ordinary save, reset, or
@@ -2663,21 +2732,21 @@ actor DataStore {
     /// Only a current, structurally valid cloud copy can be offered for use.
     /// An evicted candidate gets a download request and is retried later.
     func reviewNumberedCopy(_ url: URL) -> CloudCopyReview? {
-        guard !sampleDataMode, cloudWait == .missingFile,
+        guard let account = recoveryAccount(), let history = account.active, cloudWait == .missingFile,
               !needsRecovery || recoveryReason == .missingCloudFile,
-              let main = iCloudURL, let history = try? syncHistory(),
-              (try? history.matchesLocalOwner()) == true,
+              let main = iCloudURL,
               (try? RenamedCloudDocument.siblings(of: main).contains(url)) == true,
               RenamedCloudDocument.isRegularFile(url),
               case .readable(let value, let bytes) = readStoreFile(url, cloud: true),
-              value.hasUserData, (try? SharedStoreDocument.parse(bytes)) != nil else { return nil }
+              value.hasUserData, (try? SharedStoreDocument.parse(bytes)) != nil,
+              recoveryAccount() == account else { return nil }
         return CloudCopyReview(id: url, goals: value.goals.count, habits: value.habits.count,
                                days: value.healthMetrics.count, scope: history.scope,
                                revision: SharedStoreDocument.signature(bytes))
     }
 
-    /// Restore the last verified *cloud* bytes first. Pending device edits
-    /// must still pass the normal coordinated merge and publication checks.
+    /// Restore the last verified cloud revision, honoring genome deletions.
+    /// Other pending edits still pass through the normal merge and publication checks.
     @discardableResult
     private func attemptRenameRepair(at main: URL) -> Bool {
         guard let missingSince, missingSince.duration(to: .now) >= renameGracePeriod,
@@ -2696,10 +2765,9 @@ actor DataStore {
     /// In either path, pin the source through the coordinated read and never
     /// replace a returning main document, resolve conflicts or delete siblings.
     func useNumberedCopy(_ review: CloudCopyReview, automatically: Bool = false) -> Bool {
-        guard !sampleDataMode, cloudWait == .missingFile,
+        guard let account = recoveryAccount(), let history = account.active, cloudWait == .missingFile,
               !needsRecovery || recoveryReason == .missingCloudFile,
-              let main = iCloudURL, let history = try? syncHistory(),
-              review.scope == history.scope, (try? history.matchesLocalOwner()) == true else { return false }
+              let main = iCloudURL, review.scope == history.scope else { return false }
         var error: NSError?
         var created = false
         NSFileCoordinator().coordinate(readingItemAt: review.id, options: .withoutChanges,
@@ -2707,8 +2775,7 @@ actor DataStore {
             do {
                 guard source.standardizedFileURL == review.id.standardizedFileURL,
                       target.standardizedFileURL == main.standardizedFileURL,
-                      let current = try syncHistory(), current.scope == review.scope,
-                      try current.matchesLocalOwner(),
+                      recoveryAccount() == account,
                       case .missing = readStoreFile(target, cloud: true),
                       RenamedCloudDocument.isRegularFile(source),
                       try cloudStatus(at: source) == .current else { return }
@@ -2716,25 +2783,28 @@ actor DataStore {
                 guard siblings.contains(review.id) else { return }
                 let bytes = try Data(contentsOf: source)
                 guard SharedStoreDocument.signature(bytes) == review.revision else { return }
+                let local = try StoreSyncHistory.existingData(at: localURL)
                 if automatically {
                     guard RenamedCloudDocument.candidate(in: siblings) == review.id,
-                          try !current.knownNumberedCopies().contains(review.id.lastPathComponent),
-                          current.lastVerified() == bytes else { return }
-                    switch readStoreFile(localURL) {
-                    case .readable(_, let local):
-                        guard local == bytes || current.isPendingLocal(local) else { return }
-                    case .missing: guard !loaded else { return }
-                    default: return
+                          try !history.knownNumberedCopies().contains(review.id.lastPathComponent),
+                          history.lastVerified() == bytes else { return }
+                    if let local {
+                        guard local == bytes || (history.isPendingLocal(local)
+                            && (try? JSONDecoder().decode(AppData.self, from: local)) != nil) else { return }
+                    } else if loaded {
+                        return
                     }
                 }
-                try RenamedCloudDocument.create(bytes, at: target)
-                lastPublishedCloudBytes = bytes
+                let restored = try keepingGenomeRemoval(bytes, for: account, local: local)
+                guard recoveryAccount() == account else { return }
+                try RenamedCloudDocument.create(restored, at: target)
+                lastPublishedCloudBytes = restored
                 created = true
             } catch {
                 logger.error("☁️ Could not restore the renamed iCloud document")
             }
         }
-        guard created, error == nil else { return false }
+        guard created, error == nil, recoveryAccount() == account else { return false }
         rememberNumberedCopies(beside: main, history: history)
         if fixtureURLs == nil {
             Task { @MainActor in
@@ -2749,7 +2819,7 @@ actor DataStore {
     func recreateMissingCloudFile() -> Bool {
         guard !sampleDataMode, loaded, !needsRecovery, cloudWait == .missingFile,
               let url = iCloudURL, let rawDocument, case .present(let base) = cloudBaseline,
-              let history = try? syncHistory(), (try? history.matchesLocalOwner()) == true,
+              let account = recoveryAccount(), let history = account.active,
               history.lastVerified() == base,
               rawDocument == base || history.isPendingLocal(rawDocument),
               (try? Data(contentsOf: localURL)) == rawDocument,
@@ -2760,16 +2830,20 @@ actor DataStore {
         var error: NSError?
         var created = false
         NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &error) { target in
-            guard case .missing = readStoreFile(target, cloud: true) else { return }
+            guard target.standardizedFileURL == url.standardizedFileURL,
+                  recoveryAccount() == account, case .missing = readStoreFile(target, cloud: true),
+                  history.lastVerified() == base, (try? Data(contentsOf: localURL)) == rawDocument else { return }
             do {
-                try RenamedCloudDocument.create(bytes, at: target)
-                lastPublishedCloudBytes = bytes
+                let restored = try keepingGenomeRemoval(bytes, for: account, local: rawDocument)
+                guard recoveryAccount() == account else { return }
+                try RenamedCloudDocument.create(restored, at: target)
+                lastPublishedCloudBytes = restored
                 created = true
             } catch {
                 logger.error("☁️ Could not recreate the missing iCloud file")
             }
         }
-        guard created, error == nil else { return false }
+        guard created, error == nil, recoveryAccount() == account else { return false }
         rememberNumberedCopies(beside: url, history: history)
         return true
     }
@@ -2798,44 +2872,47 @@ actor DataStore {
     /// Only private snapshots and numbered siblings of a missing main file
     /// can be exported. Reviewing iCloud versions never resolves them.
     func listSyncRecoveryCopies(archiveCloudConflicts: Bool = false) -> [SyncRecoveryCopy] {
-        guard !sampleDataMode else { return [] }
+        guard let account = recoveryAccount() else { return [] }
         let fm = FileManager.default
-        let history = try? syncHistory()
-        if archiveCloudConflicts, needsRecovery, recoveryReason != .accountChanged,
-           let history, let cloudURL = iCloudURL {
+        let history = account.active
+        if archiveCloudConflicts, needsRecovery, let history, let cloudURL = iCloudURL {
             var error: NSError?
             NSFileCoordinator().coordinate(readingItemAt: cloudURL, options: .withoutChanges, error: &error) { url in
-                let status = try? self.cloudStatus(at: url)
-                if status == .current || status == .conflicted,
-                   let bytes = try? Data(contentsOf: url) {
-                    try? history.preserveCandidate(bytes, as: "ReviewedCloudCopy")
-                }
+                guard url.standardizedFileURL == cloudURL.standardizedFileURL, recoveryAccount() == account,
+                      let status = try? cloudStatus(at: url), status == .current || status == .conflicted else { return }
+                let bytes = try? Data(contentsOf: url)
                 let conflicts = conflictVersions(at: url).compactMap { try? Data(contentsOf: $0.url) }
+                guard recoveryAccount() == account else { return }
+                if let bytes { try? history.preserveCandidate(bytes, as: "ReviewedCloudCopy") }
                 try? history.preserveCandidates(conflicts, as: "ArchivedCloudConflict")
             }
         }
         let legacyFolders = (try? fm.contentsOfDirectory(at: recoveryBackupsDirectory, includingPropertiesForKeys: nil)) ?? []
-        let numbered = cloudWait == .missingFile && recoveryReason != .accountChanged
+        let numbered = cloudWait == .missingFile && history != nil
             ? iCloudURL.flatMap { try? RenamedCloudDocument.siblings(of: $0) } ?? [] : []
         let copies = numbered + (history?.snapshotURLs() ?? []) + legacyFolders.flatMap {
             (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? []
         }
-        return copies.compactMap { url in
+        let results = copies.compactMap { url -> SyncRecoveryCopy? in
             guard let label = Self.syncRecoveryCopyLabel(for: url, numbered: numbered) else { return nil }
             let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
             return SyncRecoveryCopy(id: url, label: label, date: date,
                                     isNumberedCloudCopy: numbered.contains(url))
         }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+        return recoveryAccount() == account ? results : []
     }
 
     func exportSyncRecoveryCopy(_ id: URL) -> Data? {
-        guard listSyncRecoveryCopies().contains(where: { $0.id == id }) else { return nil }
+        guard let account = recoveryAccount(),
+              listSyncRecoveryCopies().contains(where: { $0.id == id }) else { return nil }
         var bytes: Data?
         var error: NSError?
         NSFileCoordinator().coordinate(readingItemAt: id, options: .withoutChanges, error: &error) { url in
+            guard url.standardizedFileURL == id.standardizedFileURL, recoveryAccount() == account,
+                  RenamedCloudDocument.isRegularFile(url) else { return }
             bytes = try? Data(contentsOf: url)
         }
-        return bytes
+        return error == nil && recoveryAccount() == account ? bytes : nil
     }
 
     enum RecoverySource: Sendable {
@@ -2845,9 +2922,13 @@ actor DataStore {
     }
 
     /// What `recoverLastKnownGood` would use, or nil if there is nothing to offer.
-    func recoveryOffer() -> RecoverySource? { recoveryCopy()?.source }
+    func recoveryOffer() -> RecoverySource? {
+        guard let account = recoveryAccount() else { return nil }
+        return recoveryCopy(for: account)?.source
+    }
 
     private struct CloudReview: Equatable {
+        let account: StoreAccount
         let current: Data
         let conflicts: Set<Data>
     }
@@ -2856,7 +2937,7 @@ actor DataStore {
     /// The device that made the other edit may never come back. Let the user
     /// stop waiting and choose a version. Queued edits stay on this device.
     func reviewConflict() -> Bool {
-        guard loaded, !needsRecovery, cloudWait == .conflict else { return false }
+        guard loaded, !needsRecovery, cloudWait == .conflict, recoveryAccount()?.active != nil else { return false }
         blockWritesForRecovery(.conflictingVersions)
         return true
     }
@@ -2865,17 +2946,18 @@ actor DataStore {
     /// choice, then pin those exact versions until the user decides.
     func canAcceptCurrentCloudForRecovery() -> Bool {
         reviewedCloud = nil
-        guard needsRecovery,
+        guard needsRecovery, let account = recoveryAccount(), account.active != nil,
               [.unexpectedReduction, .divergentEdits, .conflictingVersions].contains(recoveryReason),
-              let cloudURL = iCloudURL, let review = cloudForReview(at: cloudURL) else { return false }
+              let cloudURL = iCloudURL, let review = cloudForReview(at: cloudURL, account: account),
+              recoveryAccount() == account else { return false }
         reviewedCloud = review
         return true
     }
 
     /// iCloud keeps one version of a conflict as the current file.
-    private func cloudForReview(at url: URL) -> CloudReview? {
+    private func cloudForReview(at url: URL, account: StoreAccount) -> CloudReview? {
         switch readStoreFile(url, cloud: true) {
-        case .readable(_, let bytes): return CloudReview(current: bytes, conflicts: [])
+        case .readable(_, let bytes): return CloudReview(account: account, current: bytes, conflicts: [])
         case .conflicted:
             let versions = conflictVersions(at: url)
             let conflicts = versions.compactMap { $0.hasLocalContents ? try? Data(contentsOf: $0.url) : nil }
@@ -2883,37 +2965,44 @@ actor DataStore {
             // is nothing to choose between or resolve until it does.
             guard !versions.isEmpty, conflicts.count == versions.count, let bytes = try? Data(contentsOf: url),
                   (try? JSONDecoder().decode(AppData.self, from: bytes)) != nil else { return nil }
-            return CloudReview(current: bytes, conflicts: Set(conflicts))
+            return CloudReview(account: account, current: bytes, conflicts: Set(conflicts))
         case .missing, .waiting, .unavailable: return nil
         }
     }
 
     /// Discard no source. Keep the last verified local revision and any other
     /// conflict versions, then switch this device to the reviewed cloud
-    /// snapshot without writing it.
+    /// snapshot. Any newer genome deletion is queued for normal sync.
     func acceptCurrentCloudForRecovery() -> Bool {
-        guard needsRecovery, let reviewed = reviewedCloud, let cloudURL = iCloudURL else { return false }
+        guard needsRecovery, let reviewed = reviewedCloud, let cloudURL = iCloudURL,
+              let account = recoveryAccount(), account == reviewed.account, let history = account.active else { return false }
         let expected = reviewed.current
         var accepted = false
         var error: NSError?
         NSFileCoordinator().coordinate(writingItemAt: cloudURL, options: [], error: &error) { url in
-            guard cloudForReview(at: url) == reviewed else { return }
+            guard url.standardizedFileURL == cloudURL.standardizedFileURL, recoveryAccount() == account,
+                  cloudForReview(at: url, account: account) == reviewed else { return }
             do {
-                guard let history = try syncHistory(), try history.matchesLocalOwner() else { return }
                 let versions = conflictVersions(at: url)
-                try history.preserveCandidates(versions.map { try Data(contentsOf: $0.url) },
-                                               as: "ArchivedCloudConflict")
-                if case .readable(_, let local) = readStoreFile(localURL), local != expected {
+                let conflicts = try versions.map { try Data(contentsOf: $0.url) }
+                guard Set(conflicts) == reviewed.conflicts, recoveryAccount() == account else { return }
+                try history.preserveCandidates(conflicts, as: "ArchivedCloudConflict")
+                let local = try StoreSyncHistory.existingData(at: localURL)
+                if let local, local != expected {
                     try history.preserveCandidate(local, as: "LocalBeforeCloudAcceptance")
                 }
-                try installRemote(expected, baseline: expected, history: history)
+                let deletion = conflicts.compactMap { StoreSyncHistory.genomeRemoval(in: $0) }.max()
+                let candidate = try keepingGenomeRemoval(expected, for: account, local: local, conflictRemoval: deletion)
+                guard recoveryAccount() == account else { return }
+                try installRemote(candidate, baseline: expected, history: history)
+                guard recoveryAccount()?.active == history else { return }
                 for version in versions { version.markResolved() }
                 accepted = true
             } catch {
                 logger.error("💾 Could not switch to the current iCloud copy")
             }
         }
-        guard accepted else { return false }
+        guard accepted, error == nil, recoveryAccount()?.active == history else { return false }
         cloudWait = nil
         needsRecovery = false
         loaded = true
@@ -2924,13 +3013,12 @@ actor DataStore {
 
     /// Refuses if the copy is no longer the kind the user confirmed.
     func recoverLastKnownGood(expecting source: RecoverySource) -> Bool {
-        guard let copy = recoveryCopy(), copy.source == source else { return false }
-        return recoverFromBackup(copy.bytes, permitVerifiedEmpty: true)
+        guard let account = recoveryAccount(), let copy = recoveryCopy(for: account), copy.source == source else { return false }
+        return recoverFromBackup(copy.bytes, for: account, permitVerifiedEmpty: true)
     }
 
-    private func recoveryCopy() -> (bytes: Data, source: RecoverySource)? {
-        guard recoveryReason != .accountChanged,
-              let history = try? syncHistory(), (try? history.matchesLocalOwner()) == true else { return nil }
+    private func recoveryCopy(for account: StoreAccount) -> (bytes: Data, source: RecoverySource)? {
+        guard needsRecovery, let history = account.active else { return nil }
         if let good = history.lastVerified() { return (good, .lastVerified) }
         // A restored copy is the only way out if the file is really gone, even
         // when it is empty. `recoverFromBackup` refuses if the file returns.
@@ -2942,76 +3030,102 @@ actor DataStore {
     }
 
     func recoverFromBackup(_ backup: Data) -> Bool {
-        recoverFromBackup(backup, permitVerifiedEmpty: false)
+        guard let account = recoveryAccount() else { return false }
+        return recoverFromBackup(backup, for: account, permitVerifiedEmpty: false)
     }
 
-    private func recoverFromBackup(_ backup: Data, permitVerifiedEmpty: Bool) -> Bool {
-        guard needsRecovery, !sampleDataMode,
+    /// Check the effective contents after removing any obsolete scan. A
+    /// scan-only export must not turn into an unconfirmed empty replacement.
+    private func recoveryDocument(_ backup: Data, for account: StoreAccount, permitVerifiedEmpty: Bool,
+                                  local: Data?, cloud: Data? = nil, conflictRemoval: Int? = nil) throws -> Data {
+        let bytes = try keepingGenomeRemoval(backup, for: account, local: local, cloud: cloud,
+                                            conflictRemoval: conflictRemoval)
+        let incoming = try JSONDecoder().decode(AppData.self, from: bytes)
+        guard incoming.hasUserData || permitVerifiedEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        guard let cloud, cloud != bytes, let prior = try? JSONDecoder().decode(AppData.self, from: cloud),
+              SharedStoreDocument.suspiciousContraction(previous: prior, incoming: incoming) else { return bytes }
+        return try SharedStoreDocument.explicitReplacement(bytes, predecessor: cloud)
+    }
+
+    private func recoverFromBackup(_ backup: Data, for account: StoreAccount, permitVerifiedEmpty: Bool) -> Bool {
+        guard needsRecovery, recoveryAccount() == account,
               let restored = try? JSONDecoder().decode(AppData.self, from: backup),
               restored.hasUserData || permitVerifiedEmpty else { return false }
 
         let cloudURL = iCloudURL
         let fm = FileManager.default
-        guard cloudURL != nil || fixtureURLs != nil || fm.ubiquityIdentityToken == nil else { return false }
+        guard (cloudURL != nil) == (account.active != nil) else { return false }
         let folder = recoveryBackupsDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var restoredBytes = backup
         do {
             restoredBytes = try SharedStoreDocument.withoutLineage(backup)
             if let cloudURL, !ensureICloudReachable(cloudURL) { return false }
-            try fm.createPrivateExcludedDirectory(at: recoveryBackupsDirectory)
-            try fm.createPrivateExcludedDirectory(at: folder)
-            try preserveRecoveryCopy(at: localURL, in: folder, as: "Local.json")
-            if let cloudURL {
+            guard recoveryAccount() == account else { return false }
+            if let cloudURL, let history = account.active {
                 let coordinator = NSFileCoordinator()
                 var coordinationError: NSError?
                 var writeError: Error?
                 coordinator.coordinate(writingItemAt: cloudURL, options: [], error: &coordinationError) { url in
                     do {
+                        guard url.standardizedFileURL == cloudURL.standardizedFileURL,
+                              recoveryAccount() == account else { throw CocoaError(.fileWriteNoPermission) }
                         if recoveryReason == .missingCloudFile {
                             guard case .missing = readStoreFile(url, cloud: true) else {
                                 throw CocoaError(.fileWriteFileExists)
                             }
                         }
-                        switch try cloudStatus(at: url) {
+                        let status = try cloudStatus(at: url)
+                        guard recoveryAccount() == account else { throw CocoaError(.fileWriteNoPermission) }
+                        let local = try preserveLocalForRecovery(in: folder)
+                        switch status {
                         case .downloaded, .notDownloaded, .uploading:
                             if fixtureURLs == nil { try? fm.startDownloadingUbiquitousItem(at: url) }
                             throw CocoaError(.fileReadUnknown)
                         case .current, .conflicted: break
                         }
-                        try preserveRecoveryCopy(at: url, in: folder, as: "iCloud.json")
+                        let preimage = try preserveRecoveryCopy(at: url, in: folder, as: "iCloud.json")
                         let conflicts = conflictVersions(at: url)
-                        for (index, conflict) in conflicts.enumerated() {
+                        let deletion = try conflicts.enumerated().compactMap { index, conflict in
                             let original = try Data(contentsOf: conflict.url)
                             try writeRecoveryCopy(original, to: folder.appendingPathComponent("iCloud Conflict \(index + 1).json"))
-                        }
-                        let preimage = try? Data(contentsOf: folder.appendingPathComponent("iCloud.json"))
-                        if let preimage, preimage != backup,
-                           let prior = try? JSONDecoder().decode(AppData.self, from: preimage),
-                           SharedStoreDocument.suspiciousContraction(previous: prior, incoming: restored) {
-                            restoredBytes = try SharedStoreDocument.explicitReplacement(backup, predecessor: preimage)
-                        }
+                            return StoreSyncHistory.genomeRemoval(in: original)
+                        }.max()
+                        restoredBytes = try recoveryDocument(restoredBytes, for: account, permitVerifiedEmpty: permitVerifiedEmpty,
+                                                             local: local, cloud: preimage, conflictRemoval: deletion)
+                        guard try StoreSyncHistory.existingData(at: localURL) == local,
+                              recoveryAccount() == account else { throw CocoaError(.fileWriteNoPermission) }
                         let creation: Data.WritingOptions = recoveryReason == .missingCloudFile ? .withoutOverwriting : .atomic
                         try restoredBytes.write(to: url, options: [creation, .completeFileProtectionUnlessOpen])
-                        guard try Data(contentsOf: url) == restoredBytes else { throw CocoaError(.fileWriteUnknown) }
-                        try restoredBytes.write(to: localURL, options: [.atomic, .completeFileProtection])
-                        guard try Data(contentsOf: localURL) == restoredBytes else { throw CocoaError(.fileWriteUnknown) }
-                        if let history = try syncHistory() {
-                            try history.rememberCloud(restoredBytes)
-                            try history.clearPendingLocal()
+                        guard try Data(contentsOf: url) == restoredBytes, recoveryAccount() == account else {
+                            throw CocoaError(.fileWriteUnknown)
                         }
+                        try restoredBytes.write(to: localURL, options: [.atomic, .completeFileProtection])
+                        guard try Data(contentsOf: localURL) == restoredBytes, recoveryAccount() == account else {
+                            throw CocoaError(.fileWriteUnknown)
+                        }
+                        try history.rememberCloud(restoredBytes)
+                        try history.clearPendingLocal()
+                        guard recoveryAccount()?.active == history else { throw CocoaError(.fileWriteNoPermission) }
                         for conflict in conflicts { conflict.markResolved() }
                     } catch { writeError = error }
                 }
                 if let error = writeError ?? coordinationError { throw error }
             } else {
-                try backup.write(to: localURL, options: [.atomic, .completeFileProtection])
+                let local = try preserveLocalForRecovery(in: folder)
+                restoredBytes = try recoveryDocument(restoredBytes, for: account, permitVerifiedEmpty: permitVerifiedEmpty,
+                                                     local: local)
+                guard try StoreSyncHistory.existingData(at: localURL) == local, recoveryAccount() == account,
+                      writeSignedOut(restoredBytes, isReplacement: true), try Data(contentsOf: localURL) == restoredBytes else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
             }
         } catch {
             logger.error("💾 Explicit recovery could not complete: \(error.localizedDescription, privacy: .private)")
-            cleanupFailedRecoveryFolder(folder)
+            if recoveryAccount() == account { cleanupFailedRecoveryFolder(folder) }
             return false
         }
         pruneRecoveryBackups()
+        reviewedCloud = nil
         needsRecovery = false
         loaded = false
         cloudBaseline = nil
@@ -3059,19 +3173,21 @@ actor DataStore {
         return false
     }
 
-    private func preserveRecoveryCopy(at source: URL, in folder: URL, as name: String) throws {
+    private func preserveLocalForRecovery(in folder: URL) throws -> Data? {
+        try FileManager.default.createPrivateExcludedDirectory(at: recoveryBackupsDirectory)
+        try FileManager.default.createPrivateExcludedDirectory(at: folder)
+        return try preserveRecoveryCopy(at: localURL, in: folder, as: "Local.json")
+    }
+
+    private func preserveRecoveryCopy(at source: URL, in folder: URL, as name: String) throws -> Data? {
         let downloadStatus = try? source.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
         if downloadStatus?.ubiquitousItemDownloadingStatus == .notDownloaded {
             try? FileManager.default.startDownloadingUbiquitousItem(at: source)
             throw CocoaError(.fileReadUnknown)
         }
-        let bytes: Data
-        do {
-            bytes = try Data(contentsOf: source)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            return
-        }
+        guard let bytes = try StoreSyncHistory.existingData(at: source) else { return nil }
         try writeRecoveryCopy(bytes, to: folder.appendingPathComponent(name))
+        return bytes
     }
 
     private func writeRecoveryCopy(_ bytes: Data, to url: URL) throws {

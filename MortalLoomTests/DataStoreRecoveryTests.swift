@@ -465,6 +465,107 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: cloud), synced)
     }
 
+    func testDifferentAccountCannotBrowseRestoreOrTakeOwnershipOfGenomeAndBackups() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let fm = FileManager.default
+        let device = f.local.deletingLastPathComponent()
+        let owner = device.appendingPathComponent(StoreSyncHistory.ownerFilename)
+        let originalOwner = try Data(contentsOf: owner)
+        let original = try Data(contentsOf: f.local)
+        let raw = try Data(contentsOf: f.localGenome)
+        let folder = device.appendingPathComponent("Recovery Backups/first")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let recovery = folder.appendingPathComponent("Local.json")
+        try original.write(to: recovery)
+        let rolling = await f.store.backupCurrentFile(reason: "test")
+        let backup = try XCTUnwrap(rolling)
+        let listed = await f.store.listSyncRecoveryCopies()
+        let previouslyListed = try XCTUnwrap(listed.first { $0.label == "Local before restore" }?.id)
+        let exported = await f.store.exportSyncRecoveryCopy(previouslyListed)
+        XCTAssertEqual(exported, original)
+
+        let other = f.dir.appendingPathComponent("second-account/cloud.json")
+        try fm.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let second = try SharedStoreDocument.encoded(existingData())
+        try second.write(to: other)
+        let switched = DataStore(fixtureURLs: (f.local, other))
+        // Settings can ask for backups before the startup screen has loaded.
+        let early = await switched.listSyncRecoveryCopies()
+        XCTAssertTrue(early.isEmpty)
+        guard case .needsRecovery = await switched.ensureLoaded() else { return XCTFail("Expected account warning") }
+        let reason = await switched.currentRecoveryReason()
+        XCTAssertEqual(reason, .accountChanged)
+        let copies = await switched.listSyncRecoveryCopies(archiveCloudConflicts: true)
+        let backups = await switched.listBackups()
+        let stale = await switched.exportSyncRecoveryCopy(previouslyListed)
+        let restored = await switched.recoverFromBackup(second)
+        let rolledBack = await switched.restoreFromBackup(backup)
+        let purged = await switched.purgeLocalBackupsAndRecoveryHistory()
+        let genome = await switched.loadGenomeFile()
+        XCTAssertTrue(copies.isEmpty)
+        XCTAssertTrue(backups.isEmpty)
+        XCTAssertNil(stale)
+        XCTAssertFalse(restored)
+        XCTAssertFalse(rolledBack)
+        XCTAssertFalse(purged)
+        XCTAssertNil(genome)
+        XCTAssertEqual(try Data(contentsOf: owner), originalOwner)
+        XCTAssertEqual(try Data(contentsOf: other), second)
+        XCTAssertEqual(try Data(contentsOf: f.localGenome), raw)
+        XCTAssertFalse(fm.fileExists(atPath: other.deletingLastPathComponent().appendingPathComponent("genome-raw.txt").path))
+        for url in [f.local, f.cloud, backup, recovery] { XCTAssertEqual(try Data(contentsOf: url), original) }
+        let reopened = DataStore(fixtureURLs: (f.local, f.cloud))
+        let available = await reopened.loadGenomeFile()
+        XCTAssertEqual(available, "raw genome")
+    }
+
+    func testRecoveryRechecksOwnerInsideCoordinatedAccess() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("cloud.json")
+        let history = history(for: cloud)
+        let owner = StoreSyncHistory.ownerURL(forHistoryDirectory: history.directory)
+        var full = existingData()
+        full.goals += [Goal(title: "Second"), Goal(title: "Third")]
+        let original = try SharedStoreDocument.encoded(full)
+        let reduced = try SharedStoreDocument.encoded(AppData.empty)
+        try original.write(to: local)
+        try history.rememberCloud(original)
+        try reduced.write(to: cloud)
+        let changeOwner = dir.appendingPathComponent("switch")
+        let foreign = Data("another-account".utf8)
+        let store = DataStore(fixtureURLs: (local, cloud), fixtureCloudStatus: {
+            if FileManager.default.fileExists(atPath: changeOwner.path) {
+                try? foreign.write(to: owner, options: .atomic)
+            }
+            return .current
+        })
+        guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery") }
+        let offer = await store.canAcceptCurrentCloudForRecovery()
+        XCTAssertTrue(offer)
+        let copies = await store.listSyncRecoveryCopies()
+        let previouslyListed = try XCTUnwrap(copies.first?.id)
+        try Data().write(to: changeOwner)
+        let accepted = await store.acceptCurrentCloudForRecovery()
+        XCTAssertFalse(accepted)
+        let stale = await store.exportSyncRecoveryCopy(previouslyListed)
+        XCTAssertNil(stale)
+        try Data(history.scope.utf8).write(to: owner)
+        let archived = await store.listSyncRecoveryCopies(archiveCloudConflicts: true)
+        XCTAssertTrue(archived.isEmpty)
+        XCTAssertFalse(history.snapshotURLs().contains { $0.lastPathComponent.hasPrefix("ReviewedCloudCopy-") })
+        try Data(history.scope.utf8).write(to: owner)
+        let recovered = await store.recoverFromBackup(original)
+        XCTAssertFalse(recovered)
+        XCTAssertEqual(try Data(contentsOf: owner), foreign)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("Recovery Backups").path))
+        XCTAssertEqual(try Data(contentsOf: local), original)
+        XCTAssertEqual(try Data(contentsOf: cloud), reduced)
+        XCTAssertEqual(history.lastVerified(), original)
+    }
+
     func testSavingWithoutEverUsingICloudCreatesNoSyncState() async throws {
         let dir = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1784,6 +1885,141 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertNil(final.genomeScanRecord)
     }
 
+    func testExplicitReplacementKeepsNewestGenomeDeletionFromLocalHistoryOrCloud() async throws {
+        for (onDevice, verified, remote) in [(30, 20, 10), (10, 30, 20), (10, 20, 30)] {
+            let dir = try makeDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let local = dir.appendingPathComponent("local.json")
+            let cloud = dir.appendingPathComponent("cloud.json")
+            let raw = dir.appendingPathComponent("genome-raw.txt")
+            let history = history(for: cloud)
+            var backup = existingData()
+            backup.genomeScanRecord = GenomeScanRecord(scannedAt: .distantPast, apoeHaplotype: "e3/e4",
+                                                       apoeStatus: nil, categoryRisks: [:])
+            let old = try SharedStoreDocument.encoded(backup)
+            var full = existingData()
+            full.goals += (1...12).map { Goal(title: "Extra \($0)") }
+            full.genomeDataRemovedAt = verified
+            try history.rememberCloud(SharedStoreDocument.encoded(full))
+            full.genomeDataRemovedAt = onDevice
+            // An invalid goal doesn't make the deletion marker unreadable.
+            let damaged = try malformedGoalFile(full)
+            try damaged.write(to: local)
+            full.genomeDataRemovedAt = remote
+            let current = try SharedStoreDocument.encoded(full)
+            try current.write(to: cloud)
+            try Data("# MortalLoom genomeDataRemovedAt=0\nstale".utf8).write(to: raw)
+            let store = DataStore(fixtureURLs: (local, cloud))
+            guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery") }
+            let recovered = await store.recoverFromBackup(old)
+            XCTAssertTrue(recovered)
+            let bytes = try Data(contentsOf: cloud)
+            XCTAssertTrue(SharedStoreDocument.isExplicitReplacement(bytes, of: current))
+            XCTAssertEqual(try Data(contentsOf: local), bytes)
+            XCTAssertEqual(history.lastVerified(), bytes)
+            guard case .ready(let value) = await store.ensureLoaded() else { return XCTFail("Expected restored data") }
+            XCTAssertEqual(value.goals.map(\.id), backup.goals.map(\.id))
+            XCTAssertEqual(value.genomeDataRemovedAt, 30)
+            XCTAssertNil(value.genomeScanRecord)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: raw.path))
+            let copies = await store.listSyncRecoveryCopies()
+            let originals = try copies.filter { $0.label.hasSuffix("before restore") }.map { try Data(contentsOf: $0.id) }
+            XCTAssertEqual(Set(originals), [damaged, current])
+        }
+    }
+
+    func testLocalOnlyRecoveryHonorsDeletionAndAllowsASubsequentImport() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        var deleted = existingData()
+        deleted.genomeDataRemovedAt = 42
+        try malformedGoalFile(deleted).write(to: local)
+        var backup = existingData()
+        backup.genomeScanRecord = GenomeScanRecord(scannedAt: .distantPast, apoeHaplotype: "e3/e4",
+                                                   apoeStatus: nil, categoryRisks: [:])
+        let store = DataStore(fixtureURLs: (local, nil))
+        guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery") }
+        var onlyScan = AppData.empty
+        onlyScan.genomeScanRecord = backup.genomeScanRecord
+        let emptyReplacement = await store.recoverFromBackup(try SharedStoreDocument.encoded(onlyScan))
+        XCTAssertFalse(emptyReplacement, "A removed scan alone cannot authorize erasing the rest of the store")
+        let restored = await store.recoverFromBackup(try SharedStoreDocument.encoded(backup))
+        XCTAssertTrue(restored)
+        let relaunched = DataStore(fixtureURLs: (local, nil))
+        guard case .ready(let value) = await relaunched.ensureLoaded() else { return XCTFail("Expected local copy") }
+        XCTAssertEqual(value.genomeDataRemovedAt, 42)
+        XCTAssertNil(value.genomeScanRecord)
+        let imported = await relaunched.saveGenomeFile("new import", removalMarker: 42)
+        XCTAssertEqual(imported, .saved)
+        let content = await relaunched.loadGenomeFile()
+        XCTAssertEqual(content, "new import")
+    }
+
+    func testChoosingCurrentCloudQueuesTheLocalGenomeDeletionWithoutRevivingAnEarlierScan() async throws {
+        let f = try await makeGenomeFixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        var older = await f.store.getData()
+        older.goals = []
+        let stale = try SharedStoreDocument.encoded(older)
+        let raw = try Data(contentsOf: f.localGenome)
+        let cleared = await f.store.clearGenomeData()
+        XCTAssertEqual(cleared, .removed)
+        var deleted = await f.store.getData()
+        deleted.goals += [Goal(title: "Second"), Goal(title: "Third")]
+        let saved = await f.store.save(deleted)
+        XCTAssertTrue(saved)
+        let marker = try XCTUnwrap(deleted.genomeDataRemovedAt)
+        try stale.write(to: f.cloud)
+        try raw.write(to: f.localGenome)
+        let reviewing = DataStore(fixtureURLs: (f.local, f.cloud))
+        guard case .needsRecovery = await reviewing.ensureLoaded() else { return XCTFail("Expected review") }
+        let offered = await reviewing.canAcceptCurrentCloudForRecovery()
+        XCTAssertTrue(offered)
+        let accepted = await reviewing.acceptCurrentCloudForRecovery()
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(try Data(contentsOf: f.cloud), stale, "Acceptance leaves the reviewed cloud revision intact")
+        let pending = await reviewing.documentSyncStatus()
+        XCTAssertEqual(pending, .pendingUpload)
+        let reopened = DataStore(fixtureURLs: (f.local, f.cloud))
+        guard case .ready(let chosen) = await reopened.ensureLoaded() else { return XCTFail("Expected chosen copy") }
+        XCTAssertTrue(chosen.goals.isEmpty)
+        XCTAssertEqual(chosen.genomeDataRemovedAt, marker)
+        XCTAssertNil(chosen.genomeScanRecord)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.localGenome.path))
+        _ = await reopened.reloadIfNeeded()
+        let synced = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: f.cloud))
+        XCTAssertEqual(synced.genomeDataRemovedAt, marker)
+        XCTAssertNil(synced.genomeScanRecord)
+    }
+
+    func testNumberedCloudRecoveryDoesNotUndoAGenomeDeletion() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("MortalLoom.json")
+        let numbered = dir.appendingPathComponent("MortalLoom 8.json")
+        var original = existingData()
+        original.genomeScanRecord = GenomeScanRecord(scannedAt: .distantPast, apoeHaplotype: "e3/e4",
+                                                     apoeStatus: nil, categoryRisks: [:])
+        let stale = try SharedStoreDocument.encoded(original)
+        try stale.write(to: numbered)
+        original.genomeScanRecord = nil
+        original.genomeDataRemovedAt = 11
+        let deleted = try SharedStoreDocument.encoded(original)
+        try history(for: cloud).rememberCloud(deleted)
+        try deleted.write(to: local)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .usingLocal(.missingFile) = await store.ensureLoaded() else { return XCTFail("Expected local copy") }
+        guard let review = await store.reviewNumberedCopy(numbered) else { return XCTFail("Expected preview") }
+        let chosen = await store.useNumberedCopy(review)
+        XCTAssertTrue(chosen)
+        let result = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: cloud))
+        XCTAssertEqual(result.genomeDataRemovedAt, 11)
+        XCTAssertNil(result.genomeScanRecord)
+        XCTAssertEqual(try Data(contentsOf: numbered), stale, "The reviewed source is preserved verbatim")
+    }
+
     func testGenomeImportReportsWhenNoCopyWasWritten() async throws {
         let dir = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -2026,6 +2262,12 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(exported, try Data(contentsOf: pending))
         let cannotExportOthers = await native.exportSyncRecoveryCopy(cloud)
         XCTAssertNil(cannotExportOthers)
+
+        // An earlier listing is no authority to follow a replacement link.
+        try FileManager.default.removeItem(at: pending)
+        try FileManager.default.createSymbolicLink(at: pending, withDestinationURL: cloud)
+        let redirected = await native.exportSyncRecoveryCopy(pending)
+        XCTAssertNil(redirected)
     }
 
     func testMutationWrappersReportRefusedWritesWhileICloudIsDownloading() async throws {
