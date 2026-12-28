@@ -87,7 +87,8 @@ enum ClinVarService {
         cloud: URL? = DataStore.iCloudDocumentsDirectory
     ) -> SyncStatus {
         guard let data = try? Data(contentsOf: newestFileURL(metaFileName, local: local, cloud: cloud)),
-              let status = try? JSONDecoder().decode(SyncStatus.self, from: data) else {
+              let status = try? JSONDecoder().decode(SyncStatus.self, from: data),
+              FileManager.default.fileExists(atPath: newestFileURL(indexFileName, local: local, cloud: cloud).path) else {
             let outdated = anyFileExists(fileURLs(legacyFileNames, local: local, cloud: cloud))
             return SyncStatus(synced: false, outdated: outdated ? true : nil)
         }
