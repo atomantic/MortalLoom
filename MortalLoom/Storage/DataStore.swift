@@ -2023,6 +2023,36 @@ actor DataStore {
         return localFirst ? nil : content(at: local)
     }
 
+    /// What a genome scan kept in memory depends on.
+    struct GenomeScanStamp: Equatable, Sendable {
+        let scannedAt: Date
+        /// Moves when this store writes or deletes the file, or changes account.
+        let revision: Int
+        /// Moves when any device removes the genome data.
+        let removedAt: Int?
+        /// Another device's file can arrive after its scan record.
+        let files: [String]
+    }
+
+    /// Nil unless the store holds the scan made at `scannedAt` and this account
+    /// may read its genome file.
+    func genomeScanStamp(for scannedAt: Date) -> GenomeScanStamp? {
+        let current = load()
+        guard current.genomeScanRecord?.scannedAt == scannedAt,
+              sampleDataMode || canAccessGenomeFiles else { return nil }
+        return GenomeScanStamp(scannedAt: scannedAt, revision: genomeRevision,
+                               removedAt: current.genomeDataRemovedAt,
+                               files: [localGenomeURL, iCloudGenomeURL].compactMap { $0.map(Self.fileState) })
+    }
+
+    /// Read from the file's metadata, without opening or downloading it.
+    private static func fileState(_ url: URL) -> String {
+        let values = try? url.resourceValues(forKeys: [
+            .contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey])
+        return "\(values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0) "
+            + "\(values?.fileSize ?? 0) \(values?.ubiquitousItemDownloadingStatus?.rawValue ?? "")"
+    }
+
     /// iCloud can stall a synchronous read even when it reports the file as
     /// current. Share one read and leave the store free to sync, edit and export.
     func loadGenomeFile() async -> String? {
