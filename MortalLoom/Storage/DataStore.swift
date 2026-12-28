@@ -2023,6 +2023,8 @@ actor DataStore {
         let revision: Int
         /// Moves when any device removes the genome data.
         let removedAt: Int?
+        /// Another device's file can arrive after its scan record.
+        let files: [String]
     }
 
     /// Nil unless the store holds the scan made at `scannedAt` and this account
@@ -2032,7 +2034,16 @@ actor DataStore {
         guard current.genomeScanRecord?.scannedAt == scannedAt,
               sampleDataMode || canAccessGenomeFiles else { return nil }
         return GenomeScanStamp(scannedAt: scannedAt, revision: genomeRevision,
-                               removedAt: current.genomeDataRemovedAt)
+                               removedAt: current.genomeDataRemovedAt,
+                               files: [localGenomeURL, iCloudGenomeURL].compactMap { $0.map(Self.fileState) })
+    }
+
+    /// Read from the file's metadata, without opening or downloading it.
+    private static func fileState(_ url: URL) -> String {
+        let values = try? url.resourceValues(forKeys: [
+            .contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey])
+        return "\(values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0) "
+            + "\(values?.fileSize ?? 0) \(values?.ubiquitousItemDownloadingStatus?.rawValue ?? "")"
     }
 
     /// iCloud can stall a synchronous read even when it reports the file as

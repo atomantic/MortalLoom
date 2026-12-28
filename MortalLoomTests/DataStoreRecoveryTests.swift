@@ -1391,6 +1391,11 @@ final class DataStoreRecoveryTests: XCTestCase {
         let replaced = await f.store.genomeScanStamp(for: f.record.scannedAt)
         XCTAssertNotEqual(replaced, first)
 
+        // Another device's file arriving does not go through this store.
+        try Data("a later import from elsewhere".utf8).write(to: f.cloudGenome)
+        let arrived = await f.store.genomeScanStamp(for: f.record.scannedAt)
+        XCTAssertNotEqual(arrived, replaced)
+
         _ = await f.store.clearGenomeData()
         let removed = await f.store.genomeScanStamp(for: f.record.scannedAt)
         XCTAssertNil(removed)
