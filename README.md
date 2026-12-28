@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Privacy-first life planning for iOS and macOS. Name your North Star, build life pillars, set concrete goals, and measure whether your time really aligns with what matters. Then extend the runway with deep longevity tracking.
+  Privacy-first life planning for iOS and macOS. Name your North Star, build life pillars, and track the goals and habits that support them. Explore how your health and lifestyle affect your longevity estimate.
 </p>
 
 <p align="center">
@@ -20,25 +20,30 @@
 
 **Align your time**
 
-- **North Star**: Name your single lifelong purpose
-- **Life Pillars**: 3-6 supporting areas that shape the rest
-- **Concrete Goals**: Dated, progress-trackable goals that feed a pillar
-- **Alignment Score**: How much recent effort has actually moved the needle
-- **Stagnation Prompts**: Reflection cues when a pillar or goal goes quiet
-- **Weekly Review**: Five-minute reset to plan the week around what matters
+- **North Star** names your lifelong purpose.
+- **Life Pillars** break that purpose into three to six areas of focus.
+- **Concrete Goals** give you a deadline and a way to track progress in each pillar.
+- **Alignment Score** combines average progress on active supporting goals with how often you meet your linked habit targets.
+- **Stagnation Prompts** invite you to reflect when a pillar or goal goes quiet.
+- **Weekly Review** guides you through five minutes of reflection and planning.
 
 **Extend your runway**
 
-- **Longevity Clock**: Life expectancy adjusted for genetics, biomarkers, lifestyle, and Apple Health
-- **Epigenetic Age**: Track biological vs chronological age
-- **Blood Tests**: 40+ lab markers with reference ranges and trend tracking
-- **Body Composition**: Weight, body fat, and eye prescription history
-- **Substance Tracking**: Alcohol and nicotine logging with NIAAA risk levels
-- **Genome Analysis**: Upload 23andMe/AncestryDNA data, cross-reference ClinVar
-- **Apple Health**: Steps, heart rate, HRV, sleep, VO2 max, and more
-- **Lifestyle Assessment**: Quantify how habits affect your longevity estimate
-- **Life Calendar**: 4000-weeks grid visualization of your entire lifespan
-- **LEV Tracker**: Monitor progress toward Longevity Escape Velocity (2045)
+- **Longevity Clock** estimates life expectancy using your profile, lifestyle and available health data.
+- **Blood Tests** include reference ranges for 40+ markers so you can compare your results.
+- **Body Composition** tracks your weight and body fat.
+- **Substance Tracking** logs alcohol and nicotine use and shows NIAAA risk levels for alcohol.
+- **Apple Health** integration imports steps, heart rate, HRV, sleep, VO₂ max and more with your permission.
+- **Lifestyle Assessment** shows how habits affect your longevity estimate.
+- **Life Calendar** places goal dates on a timeline of your life in years, months or weeks.
+- **LEV Tracker** counts down to 2045, a hypothetical target for Longevity Escape Velocity.
+
+**MortalLoom Pro** is an optional one-time purchase. It unlocks four features.
+
+- **Genome Analysis** lets you import 23andMe or AncestryDNA data and compare variants with ClinVar on your device.
+- **Blood Marker Insights** adds trend alerts and shows how your results correlate with daily activity.
+- **Epigenetic Age** compares your biological age with your chronological age over time.
+- **Eye Prescription History** tracks changes across eye exams.
 
 ## Privacy
 

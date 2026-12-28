@@ -14,7 +14,7 @@ enum RecommendationEngine {
         /// `nil` for recs targeting any other page.
         let targetHabitTab: HabitTab?
         /// When `targetPage` is the Genome page, this picks the specific sub-tab
-        /// to land on (e.g. "Upload genome data" lands on `.genome` rather than
+        /// to land on (e.g. "Import genome data" lands on `.genome` rather than
         /// `.bioAge`). `nil` for recs targeting any other page.
         let targetGenomeTab: GenomeTab?
         /// Finding key (`PriorityFindingSource.findingKey`) for DNA-derived
@@ -341,7 +341,7 @@ enum RecommendationEngine {
             recs.append(Recommendation(
                 id: "upload-genome",
                 icon: "allergens",
-                title: "Upload genome data",
+                title: "Import genome data",
                 detail: "Import 23andMe or AncestryDNA results to refine your life expectancy with genetic risk factors.",
                 yearsGained: 0,
                 targetPage: 6, // genome

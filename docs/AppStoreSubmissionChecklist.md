@@ -1,11 +1,33 @@
 # App Store Submission Checklist
 
-Manual steps that live in App Store Connect (not in the codebase) and must be
-re-verified for each submission. The on-device `PrivacyInfo.xcprivacy` manifest is
-the source of truth for accessed-API reasons; this file tracks the **nutrition
-label** declarations that are configured in the ASC web console.
+Check the product descriptions and privacy declarations in App Store Connect for
+each submission. Editing this checklist or the local StoreKit file leaves the
+live listings unchanged.
+
+## Product descriptions
+
+Use the following wording for the Alignment Score, blood tests and Pro sections
+of **both** English (U.S.) descriptions.
+
+> Your Alignment Score combines average progress on active supporting goals with how often you meet your linked habit targets.
+>
+> Log results for 40+ blood test markers and compare them with reference ranges for free.
+>
+> MortalLoom Pro is an optional one-time purchase. It unlocks genome analysis, blood marker trend alerts and activity correlations, epigenetic age tracking, and eye prescription history.
+
+For each platform, check the marker count against `BloodMarkers.all`, the score
+against `GoalEngine.alignmentScore` and `HabitEngine.alignmentContribution`, and
+the Pro list against `PaywallView`. Remove any conflicting claims elsewhere in
+the description. Use “import” for genome files. Keep blood test entry, body
+composition, substance tracking and data export out of the paid feature list.
+
+- [ ] **iOS** — Save the version’s Description in App Store Connect, reopen it and verify all three passages.
+- [ ] **macOS** — Save the Mac version’s Description separately, reopen it and verify all three passages.
+- [ ] **MortalLoom Pro** — Check the in-app purchase description against `MortalLoom/App/Products.storekit` and confirm the product is non-consumable.
 
 ## Privacy Nutrition Labels
+
+The on-device `PrivacyInfo.xcprivacy` manifest is the source of truth for accessed-API reasons.
 
 MortalLoom is privacy-first: no accounts, no telemetry, no third-party tracking. The
 only outbound network calls are to public, keyless, account-less APIs.

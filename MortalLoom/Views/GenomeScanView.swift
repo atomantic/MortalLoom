@@ -42,7 +42,7 @@ struct GenomeScanView: View {
                 VStack(spacing: 12) {
                     EmptyStateView(
                         icon: "doc.text",
-                        title: "Upload raw genome data from 23andMe or AncestryDNA",
+                        title: "Import raw genome data from 23andMe or AncestryDNA",
                         subtitle: "Supports .txt files with rsID, chromosome, position, and genotype columns. Data stays on your device and in your personal iCloud."
                     )
 
@@ -60,7 +60,7 @@ struct GenomeScanView: View {
                         .cornerRadius(8)
                     }
                     .accessibilityLabel("Import genome file")
-                    .accessibilityHint("Upload raw genome data from 23andMe or AncestryDNA")
+                    .accessibilityHint("Import raw genome data from 23andMe or AncestryDNA")
                     .disabled(vm.isImporting)
                     .opacity(vm.isImporting ? 0.5 : 1)
                 }

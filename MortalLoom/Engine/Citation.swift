@@ -254,7 +254,7 @@ enum CitationLibrary {
 
     static let nchsEducationLE2012 = Citation(
         id: "nchs-education-2012",
-        title: "Educational Attainment and Mortality in the United States",
+        title: "Differences In Life Expectancy Due To Race And Educational Differences Are Widening, And Many May Not Catch Up",
         authors: "Olshansky SJ, Antonucci T, Berkman L, et al.",
         detail: "Health Aff (Millwood). 2012;31(8):1803-1813. U.S. adults with a graduate degree live ~4-5 years longer than those without a high-school diploma. Basis for MortalLoom's education-based adjustment.",
         url: "https://doi.org/10.1377/hlthaff.2011.0746"

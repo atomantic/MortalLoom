@@ -74,14 +74,15 @@ MortalLoom/
 ```
 
 ### Key Features
+- Alignment Score combines average progress on active supporting goals with how often linked habits meet their targets (`GoalEngine.alignmentScore`, `HabitEngine.alignmentContribution`).
 - Longevity clock countdown with life expectancy calculation
-- Epigenetic age tracking
 - Alcohol & nicotine substance tracking with NIAAA risk levels
-- Blood test results with 40+ reference ranges
-- Body composition & eye prescription tracking
-- Genome analysis with ClinVar cross-reference
+- Blood test entry and reference ranges for 40+ markers
+- Body composition tracking
 - Apple Health integration
 - Lifestyle questionnaire for mortality calculations
+
+**MortalLoom Pro** is a one-time purchase. Keep descriptions in sync with `PaywallView` and the feature gates. Pro unlocks genome analysis with ClinVar, blood marker trend alerts and activity correlations, epigenetic age tracking, and eye prescription history. Blood test entry, body composition, substance tracking and data export are free.
 
 ### Data Source
 - **XcodeGen** (`project.yml`) is the source of truth — never edit xcodeproj directly
