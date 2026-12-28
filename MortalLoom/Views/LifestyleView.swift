@@ -329,6 +329,9 @@ struct LifestyleView: View {
         isAutoDetecting = true
         defer { isAutoDetecting = false }
         await locationService.detect()
+        if case .failed(let message) = locationService.status {
+            showToast($toastMessage, message: message)
+        }
         // Take the transient coordinate before any further suspension so it is
         // cleared on every path and never lingers in memory or gets persisted.
         let coordinate = locationService.takeCoordinate()
