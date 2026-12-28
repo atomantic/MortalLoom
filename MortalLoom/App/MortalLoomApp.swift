@@ -298,7 +298,7 @@ struct ContentView: View {
         } message: {
             Text("This replaces your data with the selected backup. MortalLoom saves a separate copy of the current files before replacing them.")
         }
-        .confirmationDialog(recoveryOffer == .deviceCopy ? "Restore this device’s copy?" : "Restore the last verified copy?",
+        .confirmationDialog(recoveryOffer == .lastVerified ? "Restore the last verified copy?" : "Restore this device’s copy?",
                             isPresented: $showVerifiedRecoveryConfirmation, titleVisibility: .visible) {
             Button(recoveryActionTitle) {
                 guard let confirmed = recoveryOffer else { return }
@@ -314,7 +314,7 @@ struct ContentView: View {
                 }
             }
         } message: {
-            Text(verifiedRecoveryWarning)
+            Text(recoveryWarning)
         }
         .confirmationDialog("Use the current iCloud copy?", isPresented: $showCurrentCloudConfirmation, titleVisibility: .visible) {
             Button("Use Current Copy") {
@@ -521,20 +521,25 @@ struct ContentView: View {
         case .historyUnavailable:
             "MortalLoom couldn’t save a verified recovery copy. Check your available storage before trying again."
         case .missingCloudFile:
-            recoveryOffer == .deviceCopy
+            recoveryOffer == .restoredDeviceCopy
                 ? "Your iCloud file hasn’t arrived on this device. MortalLoom keeps checking and opens when it does. You can also review iCloud copies. The copy on this device may be older."
                 : "The main file is missing. MortalLoom checks for a verified match automatically. You can also review saved copies and choose one here."
         }
     }
 
     private var recoveryActionTitle: String {
-        recoveryOffer == .deviceCopy ? "Restore This Device’s Copy" : "Restore Last Verified Copy"
+        recoveryOffer == .lastVerified ? "Restore Last Verified Copy" : "Restore This Device’s Copy"
     }
 
-    private var verifiedRecoveryWarning: String {
-        recoveryOffer == .deviceCopy
-            ? "Only do this if the iCloud file is gone. This creates it from a copy that may lack recent changes, and can conflict with a file that hasn’t arrived yet."
-            : "MortalLoom keeps the existing files separately before replacing them."
+    private var recoveryWarning: String {
+        switch recoveryOffer {
+        case .restoredDeviceCopy:
+            "Only do this if the iCloud file is gone. This creates it from a copy that may lack recent changes, and can conflict with a file that hasn’t arrived yet."
+        case .unverifiedDeviceCopy:
+            "iCloud never verified this copy. MortalLoom keeps the existing files separately before replacing them."
+        case .lastVerified, nil:
+            "MortalLoom keeps the existing files separately before replacing them."
+        }
     }
 
     private func showSyncRecovery() async {

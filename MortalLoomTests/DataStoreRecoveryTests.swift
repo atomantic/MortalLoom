@@ -185,12 +185,12 @@ final class DataStoreRecoveryTests: XCTestCase {
             let store = DataStore(fixtureURLs: (local, cloud))
             guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected to wait") }
             let offer = await store.recoveryOffer()
-            XCTAssertEqual(offer, .deviceCopy)
+            XCTAssertEqual(offer, .restoredDeviceCopy)
 
             let unconfirmed = await store.recoverLastKnownGood(expecting: .lastVerified)
             XCTAssertFalse(unconfirmed)
             XCTAssertFalse(FileManager.default.fileExists(atPath: cloud.path))
-            let created = await store.recoverLastKnownGood(expecting: .deviceCopy)
+            let created = await store.recoverLastKnownGood(expecting: .restoredDeviceCopy)
             XCTAssertTrue(created)
             XCTAssertEqual(try Data(contentsOf: cloud), restored)
             XCTAssertEqual(history(for: cloud).lastVerified(), restored)
@@ -210,10 +210,28 @@ final class DataStoreRecoveryTests: XCTestCase {
         let returning = try SharedStoreDocument.encoded(existingData())
         try returning.write(to: cloud)
 
-        let created = await store.recoverLastKnownGood(expecting: .deviceCopy)
+        let created = await store.recoverLastKnownGood(expecting: .restoredDeviceCopy)
         XCTAssertFalse(created)
         XCTAssertEqual(try Data(contentsOf: cloud), returning)
         XCTAssertEqual(try Data(contentsOf: local), restored)
+    }
+
+    func testUnverifiedDeviceCopyIsNeverOfferedAsTheLastVerifiedOne() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("MortalLoom.json")
+        _ = try restoreDevice(existingData(), local: local, cloud: cloud)
+        let unreadable = try malformedGoalFile(existingData())
+        try unreadable.write(to: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery screen") }
+
+        let offer = await store.recoveryOffer()
+        XCTAssertEqual(offer, .unverifiedDeviceCopy)
+        let substituted = await store.recoverLastKnownGood(expecting: .lastVerified)
+        XCTAssertFalse(substituted)
+        XCTAssertEqual(try Data(contentsOf: cloud), unreadable)
     }
 
     func testUnfinishedFirstUploadIsNotMistakenForARestoredCopy() async throws {

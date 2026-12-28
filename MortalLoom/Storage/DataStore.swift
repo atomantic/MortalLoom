@@ -2525,9 +2525,9 @@ actor DataStore {
     }
 
     enum RecoverySource: Sendable {
-        /// `deviceCopy` is this device's restored file, which may be older than
-        /// an iCloud file that has yet to arrive.
-        case lastVerified, deviceCopy
+        /// Neither device case was verified against iCloud. `restoredDeviceCopy`
+        /// may also be older than a file that has yet to arrive.
+        case lastVerified, unverifiedDeviceCopy, restoredDeviceCopy
     }
 
     /// What `recoverLastKnownGood` would use, or nil if there is nothing to offer.
@@ -2581,9 +2581,9 @@ actor DataStore {
         // A restored copy is the only way out if the file is really gone, even
         // when it is empty. `recoverFromBackup` refuses if the file returns.
         if recoveryReason == .missingCloudFile {
-            return restoredCopy(readStoreFile(localURL), history: history).map { ($0, .deviceCopy) }
+            return restoredCopy(readStoreFile(localURL), history: history).map { ($0, .restoredDeviceCopy) }
         }
-        if case .readable(let value, let bytes) = readStoreFile(localURL), value.hasUserData { return (bytes, .lastVerified) }
+        if case .readable(let value, let bytes) = readStoreFile(localURL), value.hasUserData { return (bytes, .unverifiedDeviceCopy) }
         return nil
     }
 
