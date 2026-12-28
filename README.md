@@ -72,6 +72,34 @@ xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
   -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
 ```
 
+### Local tests
+
+```sh
+# Existing complete iOS unit-test gate.
+./scripts/test-native.sh
+# Optional native macOS unit suite or both suites.
+./scripts/test-native.sh --macos
+./scripts/test-native.sh --all
+# Focused iteration; run the complete applicable gate before shipping.
+./scripts/test-native.sh --ios --only-testing MortalLoomTests_iOS/SomeTestSuite
+```
+
+Regenerate the tracked Xcode project with `xcodegen generate` after changing
+`project.yml` (or pass `--regenerate-project`). The script uses checkout-local,
+platform-specific DerivedData, limits Xcode jobs, and disables parallel
+XCTest workers. When the optional slashdo native lane is installed, the script
+shares its host-wide queue and simulator ownership/cleanup with other
+projects; it detects standard Codex, Claude and OpenCode installations, or
+use `SLASHDO_NATIVE_XCODE=/path/to/native-xcode.sh`. An invalid explicit
+helper path fails instead of bypassing the queue. Without slashdo, direct
+Xcode fallback remains available, warns that no host-wide lock is held,
+and never explicitly boots, shuts down or erases devices. Xcode may leave a
+simulator booted; avoid concurrent fallback native jobs.
+Select an explicit available iPhone simulator with `--simulator-id YOUR_UDID`
+or `MORTALLOOM_TEST_SIMULATOR_ID=YOUR_UDID` for the local deploy test gate.
+The deploy gate still runs the complete iOS unit suite for every release
+platform unless its existing explicit skip flag is supplied.
+
 ### Deploy to TestFlight
 
 Before release, run the [two-device iCloud smoke test](docs/icloud-smoke-test.md) with synthetic data on signed iPhone and Mac builds.
