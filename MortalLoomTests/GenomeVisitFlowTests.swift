@@ -84,3 +84,30 @@ final class GenomeVisitFlowTests: XCTestCase {
         XCTAssertNil(note?.followUp)
     }
 }
+
+// MARK: - Genome File Import Parsing
+
+final class GenomeFileImportTests: XCTestCase {
+    private let row = "rs429358\t19\t45411941\tCT\n"
+
+    private func failure(for data: Data) -> String? {
+        if case .failed(let message) = GenomeViewModel.parseGenomeFile(data) { return message }
+        return nil
+    }
+
+    func testZipFileIsRejected() {
+        XCTAssertEqual(failure(for: Data([0x50, 0x4B, 0x03, 0x04]))?.hasPrefix("This appears to be a .zip file."), true)
+    }
+
+    func testFileWithoutVariantsIsRejected() {
+        XCTAssertEqual(failure(for: Data("not a genome".utf8))?.hasPrefix("No valid variants found."), true)
+    }
+
+    func testByteOrderMarkIsStripped() {
+        guard case .parsed(let content, let result) = GenomeViewModel.parseGenomeFile(Data(("\u{FEFF}" + row).utf8)) else {
+            return XCTFail("Expected a parsed file")
+        }
+        XCTAssertEqual(content, row)
+        XCTAssertEqual(result.variants.map(\.rsID), ["rs429358"])
+    }
+}

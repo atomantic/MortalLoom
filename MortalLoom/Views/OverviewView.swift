@@ -84,10 +84,9 @@ struct OverviewView: View {
                     return saved
                 },
                 onAddChild: { newChild in
-                    Task {
-                        await DataStore.shared.addGoal(newChild)
-                        await loadData()
-                    }
+                    let saved = await DataStore.shared.addGoal(newChild)
+                    await loadData()
+                    return saved
                 }
             )
         }
@@ -108,10 +107,9 @@ struct OverviewView: View {
                     }
                 },
                 onAddChild: { newChild in
-                    Task {
-                        await DataStore.shared.addGoal(newChild)
-                        await loadData()
-                    }
+                    let saved = await DataStore.shared.addGoal(newChild)
+                    await loadData()
+                    return saved
                 }
             )
         }

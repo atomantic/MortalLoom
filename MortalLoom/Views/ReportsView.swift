@@ -121,10 +121,9 @@ struct ReportsView: View {
                     return saved
                 },
                 onAddChild: { newChild in
-                    Task {
-                        await DataStore.shared.addGoal(newChild)
-                        await loadData()
-                    }
+                    let saved = await DataStore.shared.addGoal(newChild)
+                    await loadData()
+                    return saved
                 }
             )
         }

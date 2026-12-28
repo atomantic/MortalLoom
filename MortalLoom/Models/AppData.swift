@@ -117,6 +117,25 @@ struct AppData: Codable, Sendable {
         return changed
     }
 
+    /// Remove stored sleep from days that turned out to have none, but only
+    /// where it equals what those days' samples used to add up to: anything
+    /// else came from data this device can't see. A merge can't do this, since
+    /// it keeps the old value when the new one is missing.
+    mutating func clearSleep(matching legacyHours: [String: Double]) -> Bool {
+        var changed = false
+        for index in healthMetrics.indices {
+            guard let hours = legacyHours[healthMetrics[index].date],
+                  let stored = healthMetrics[index].sleepHours, abs(stored - hours) < 0.01 else { continue }
+            let previous = healthMetrics[index]
+            healthMetrics[index].sleepHours = nil
+            healthMetrics[index].sleepDeepHours = nil
+            healthMetrics[index].sleepRemHours = nil
+            healthMetrics[index].sleepCoreHours = nil
+            if healthMetrics[index] != previous { changed = true }
+        }
+        return changed
+    }
+
     // Calendar and check-in screens use these IDs as unique dictionary keys.
     // Keep ambiguous documents intact for recovery instead of dropping a row.
     var hasUniqueGoalIDs: Bool {

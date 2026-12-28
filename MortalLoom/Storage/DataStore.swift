@@ -1118,14 +1118,17 @@ actor DataStore {
                                     noteICloudDeferred()
                                     return
                                 }
-                                let rebased = try SharedStoreDocument.merge(base: basis, local: encoded, cloud: bytes)
                                 if replayOnReconcile {
-                                    // HealthKit transformations are replayable,
-                                    // but only after proving their draft and the
-                                    // external revision do not conflict.
+                                    // `mutate` discards this draft and reruns its
+                                    // change on the reconciled data, so the draft
+                                    // is not merged: two devices importing Health
+                                    // data differ routinely. reconcileRemote still
+                                    // blocks on conflicts with edits already saved
+                                    // on this device.
                                     installedRemote = reconcileRemote(remote, bytes: bytes)
                                     return
                                 }
+                                let rebased = try SharedStoreDocument.merge(base: basis, local: encoded, cloud: bytes)
                                 encoded = try SharedStoreDocument.withoutReplacementMarker(rebased)
                                 rebasedCloudBytes = bytes
                             } catch {
@@ -1285,7 +1288,9 @@ actor DataStore {
     ///
     /// The closure is a pure change to the supplied copy. If a newer remote
     /// revision arrived, retry once on the reconciled data, never on stale
-    /// bytes. A refused commit returns nil, so a caller cannot report success.
+    /// bytes. The first draft is not merged with that revision, so a form that
+    /// must not overwrite a remote edit compares its snapshot in the closure.
+    /// A refused commit returns nil, so a caller cannot report success.
     @discardableResult
     func mutate<R: Sendable>(_ body: @Sendable (inout AppData) -> (persist: Bool, result: R)) -> R? {
         for _ in 0..<2 {
