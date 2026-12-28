@@ -536,7 +536,7 @@ struct ContentView: View {
         case .restoredDeviceCopy:
             "Only do this if the iCloud file is gone. This creates it from a copy that may lack recent changes, and can conflict with a file that hasn’t arrived yet."
         case .unverifiedDeviceCopy:
-            "iCloud never verified this copy. MortalLoom keeps the existing files separately before replacing them."
+            "MortalLoom can’t verify this device’s copy against iCloud. The app keeps the existing files separately before replacing them."
         case .lastVerified, nil:
             "MortalLoom keeps the existing files separately before replacing them."
         }
