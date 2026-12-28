@@ -358,7 +358,8 @@ enum RecommendationEngine {
                 title: "Add epigenetic test",
                 detail: "Track your biological age vs chronological age with tests like TruDiagnostic or GrimAge.",
                 yearsGained: 0,
-                targetPage: 1, // body
+                targetPage: 6, // genome
+                targetGenomeTab: .bioAge,
                 citationIds: [
                     CitationLibrary.horvathClock2013.id,
                     CitationLibrary.dunedinPace2022.id,
