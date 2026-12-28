@@ -340,10 +340,18 @@ enum SharedStoreDocument: Codable, Equatable {
             return remote
         }
         guard importsDiffer || (usesLocal && usesRemote) else { return sources }
-        let keepsEveryEdit = reading.allSatisfy {
-            isUnchanged($0, local) || isImported($0, local) || stored($0, local) == stored($0, remote)
+        func holdsNoTypedEdit(_ field: ImportedField, _ side: [String: Self]) -> Bool {
+            isUnchanged(field, side) || isImported(field, side)
         }
-        if keepsEveryEdit { return reading.map { _ in remote } }
+        // The cloud's whole reading must not drop an edit made here, not even
+        // one that only marks an equal value as typed. Without two differing
+        // imports, a value typed there combines instead, as it would if the
+        // devices had uploaded in the other order.
+        let takesCloud = reading.allSatisfy {
+            holdsNoTypedEdit($0, local)
+                || (stored($0, local) == stored($0, remote) && !isImported($0, remote))
+        } && (importsDiffer || reading.allSatisfy { holdsNoTypedEdit($0, remote) })
+        if takesCloud { return reading.map { _ in remote } }
         // Edits to different values still combine.
         guard !importsDiffer else { throw Conflict() }
         return sources

@@ -358,6 +358,21 @@ final class AppDataMergeTests: XCTestCase {
         let combined = try merge(base: base, local: typed, cloud: cloud).healthMetrics[0]
         XCTAssertEqual(combined.bloodPressureSystolic, 142)
         XCTAssertEqual(combined.bloodPressureDiastolic, 75)
+
+        // The upload order doesn't decide which typed and imported halves survive.
+        var typedDiastolic = base
+        typedDiastolic.healthMetrics[0].bloodPressureDiastolic = 75
+        let importedSystolic = day(130, 80, sleep: 6, deep: 1)
+        for (here, there) in [(importedSystolic, typedDiastolic), (typedDiastolic, importedSystolic)] {
+            let row = try merge(base: base, local: here, cloud: there).healthMetrics[0]
+            XCTAssertEqual(row.bloodPressureSystolic, 130)
+            XCTAssertEqual(row.bloodPressureDiastolic, 75)
+        }
+
+        // An equal value marked as typed here stays typed.
+        var retyped = day(120, 85, sleep: 6, deep: 1)
+        retyped.healthMetrics[0].systolicFromHealthKit = nil
+        assertConflict(base: base, local: retyped, cloud: cloud, "systolic marked as typed here")
     }
 
     func testAnOutdatedRecordInTheBaseDoesNotProveAnImport() throws {
