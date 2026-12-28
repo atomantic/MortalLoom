@@ -15,11 +15,10 @@ xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
 xcodebuild build -project MortalLoom.xcodeproj -scheme MortalLoom_macOS \
   -destination 'platform=macOS' -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
 
-# Run tests
-xcodebuild test -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
-  -only-testing:MortalLoomTests_iOS \
-  -destination 'platform=iOS Simulator,name=iPhone 17' \
-  -configuration Debug CODE_SIGNING_ALLOWED=NO -quiet
+# Run tests (existing full iOS gate, optional macOS or focused unit suites)
+./scripts/test-native.sh --ios
+./scripts/test-native.sh --macos
+./scripts/test-native.sh --ios --only-testing MortalLoomTests_iOS/SomeTestSuite
 
 # Deploy to TestFlight
 ./deploy.sh              # all platforms (iOS + macOS), same as --all
@@ -28,6 +27,12 @@ xcodebuild test -project MortalLoom.xcodeproj -scheme MortalLoom_iOS \
 ./deploy.sh --all        # all platforms
 ./deploy.sh --skip-tests # Skip tests
 ```
+
+Use the shared native test entrypoint for local iteration instead of raw
+parallel Xcode tests. It uses checkout-local DerivedData, limits Xcode jobs,
+and delegates to an optional installed slashdo host-wide lane; see README for
+simulator selection and fallback. Regenerate the tracked project first when
+project.yml changes. Run the complete required unit suite before shipping.
 
 ## Product Vision
 
