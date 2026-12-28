@@ -312,7 +312,7 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: local), bytes)
     }
 
-    func testIndependentSameDayMetricInsertsMergeValuesButStillDetectMeasurementConflicts() throws {
+    func testIndependentSameDayMetricInsertsMergeValuesAndKeepTheCloudMeasurement() throws {
         let day = "2026-12-10"
         let base = try SharedStoreDocument.encoded(AppData.empty)
         var remote = AppData.empty
@@ -333,7 +333,9 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertEqual(result.first?.steps, 4012)
         XCTAssertEqual(result.first?.sleepHours, 7)
         local.healthMetrics[0].steps = 5500
-        XCTAssertThrowsError(try merge(local)) { XCTAssertTrue($0 is SharedStoreDocument.Conflict) }
+        let differing = try merge(local)
+        XCTAssertEqual(differing.map(\.steps), [4012])
+        XCTAssertEqual(differing.map(\.sleepHours), [7])
     }
 
     /// A store opened with no iCloud account, after `value` synced to `cloud`.
@@ -1058,6 +1060,7 @@ final class DataStoreRecoveryTests: XCTestCase {
                 XCTAssertEqual(result.healthMetrics.map(\.steps), item.last.metrics.map(\.steps), item.name)
                 if let sleep = item.last.sleep {
                     XCTAssertEqual(result.profile.lifestyle.sleepHoursPerNight, sleep, item.name)
+                    XCTAssertEqual(result.profile.lifestyle.sleepHoursFromHealthKit, sleep, item.name)
                 }
             }
             for store in [stale, other] {

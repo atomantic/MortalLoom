@@ -193,8 +193,7 @@ final class HealthKitSync {
         }
 
         // Sync BMI into lifestyle profile if available
-        if let bmi, data.profile.lifestyle.bmi != bmi.value * bmiReading.scale {
-            data.profile.lifestyle.bmi = bmi.value * bmiReading.scale
+        if data.profile.lifestyle.applyHealthImport(bmi: bmi.map { $0.value * bmiReading.scale }) {
             changed = true
         }
 
@@ -441,7 +440,11 @@ final class HealthKitSync {
         }
 
         return (
-            metrics: byDate.values.sorted { $0.date < $1.date },
+            metrics: byDate.values.map { entry in
+                var entry = entry
+                entry.recordImportedBloodPressure()
+                return entry
+            }.sorted { $0.date < $1.date },
             vacatedSleep: Dictionary(uniqueKeysWithValues: sleep.vacatedHours.map { (DateFormatting.dateString($0.key), $0.value) }),
             // 30-day average sleep for the lifestyle profile (HealthKit as source of truth)
             avgSleep: averageSleepHours(sleep.nights, now: now, calendar: calendar),
@@ -474,15 +477,8 @@ final class HealthKitSync {
             let sleepCleared = data.clearSleep(matching: vacatedSleep)
             let metricsChanged = data.upsertHealthMetrics(newMetrics)
 
-            var profileChanged = false
-            if let avgSleep, abs(data.profile.lifestyle.sleepHoursPerNight - avgSleep) >= 0.05 {
-                data.profile.lifestyle.sleepHoursPerNight = avgSleep
-                profileChanged = true
-            }
-            if let weeklyMinutes, data.profile.lifestyle.exerciseMinutesPerWeek != weeklyMinutes {
-                data.profile.lifestyle.exerciseMinutesPerWeek = weeklyMinutes
-                profileChanged = true
-            }
+            let profileChanged = data.profile.lifestyle.applyHealthImport(
+                sleepHours: avgSleep, exerciseMinutes: weeklyMinutes)
 
             let changed = sleepCleared || metricsChanged || profileChanged
             return (persist: changed, result: (changed, oldestStored, oldestSleep))

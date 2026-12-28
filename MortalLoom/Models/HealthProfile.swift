@@ -111,6 +111,13 @@ struct LifestyleData: Codable, Sendable, Equatable {
     var stressLevel: StressLevel
     var bmi: Double?
 
+    // The value the last Health import stored in each field above. A field that
+    // no longer equals its record was typed since, even by a writer that doesn't
+    // know about the record.
+    var sleepHoursFromHealthKit: Double?
+    var exerciseMinutesFromHealthKit: Int?
+    var bmiFromHealthKit: Double?
+
     static let `default` = LifestyleData(
         smokingStatus: .never,
         exerciseMinutesPerWeek: 150,
@@ -119,6 +126,36 @@ struct LifestyleData: Codable, Sendable, Equatable {
         stressLevel: .moderate,
         bmi: nil
     )
+
+    /// Store values derived from Apple Health and record each one written. A
+    /// value that already matches keeps its origin, which may be a form.
+    mutating func applyHealthImport(sleepHours: Double? = nil, exerciseMinutes: Int? = nil, bmi: Double? = nil) -> Bool {
+        var changed = false
+        if let sleepHours, abs(sleepHoursPerNight - sleepHours) >= 0.05 {
+            sleepHoursPerNight = sleepHours
+            sleepHoursFromHealthKit = sleepHours
+            changed = true
+        }
+        if let exerciseMinutes, exerciseMinutesPerWeek != exerciseMinutes {
+            exerciseMinutesPerWeek = exerciseMinutes
+            exerciseMinutesFromHealthKit = exerciseMinutes
+            changed = true
+        }
+        if let bmi, self.bmi != bmi {
+            self.bmi = bmi
+            bmiFromHealthKit = bmi
+            changed = true
+        }
+        return changed
+    }
+
+    /// Forget the import record of every field a form changed, so that typing
+    /// the imported value again still counts as typed.
+    mutating func markTyped(from original: Self, to draft: Self) {
+        if draft.sleepHoursPerNight != original.sleepHoursPerNight { sleepHoursFromHealthKit = nil }
+        if draft.exerciseMinutesPerWeek != original.exerciseMinutesPerWeek { exerciseMinutesFromHealthKit = nil }
+        if draft.bmi != original.bmi { bmiFromHealthKit = nil }
+    }
 }
 
 enum SmokingStatus: String, Codable, Sendable, CaseIterable {
