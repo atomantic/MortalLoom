@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 /// Owns the Overview screen's data loading and the multi-engine orchestration
 /// that derives every cached value the view renders. Extracted from
@@ -96,7 +97,7 @@ final class OverviewViewModel {
         clinvarSyncedAt: String?
     )
     typealias ClinVarStatusLoader = @Sendable () async -> String?
-    typealias GenomeScanLoader = @Sendable (GenomeScanSummary?, String?) async -> GenomeScanResult?
+    typealias GenomeScanLoader = @Sendable (Date, GenomeScanSummary?, String?) async -> GenomeScanResult?
     typealias StagnationAlertReconciler = @Sendable ([StagnationSignal], UInt64) async -> Void
     typealias ScanRecordSaver = @Sendable (GenomeScanRecord, Int?, GenomeScanRecord) async -> Bool
 
@@ -127,7 +128,17 @@ final class OverviewViewModel {
         }.value
     }
 
-    private static let defaultRunGenomeScan: GenomeScanLoader = { existingSummary, currentClinVarSyncedAt in
+    private static let genomeScanCache = GenomeScanCache()
+
+    private static let defaultRunGenomeScan: GenomeScanLoader = { scannedAt, existingSummary, clinvarSyncedAt in
+        await genomeScanCache.result(
+            clinvarSyncedAt: clinvarSyncedAt,
+            stamp: { await DataStore.shared.genomeScanStamp(for: scannedAt) },
+            scan: { await scanGenomeFile(existingSummary, clinvarSyncedAt) }
+        )
+    }
+
+    private static let scanGenomeFile: @Sendable (GenomeScanSummary?, String?) async -> GenomeScanResult? = { existingSummary, currentClinVarSyncedAt in
         guard let rawContent = await DataStore.shared.loadGenomeFile() else { return nil }
         guard !Task.isCancelled else { return nil }
 
@@ -249,6 +260,8 @@ final class OverviewViewModel {
             cachedGenomePriorities = []
             lastScannedAt = nil
             lastClinVarSyncedAt = nil
+            // Deleted or reset: don't keep the old findings in memory.
+            Self.genomeScanCache.clear()
         }
         replayLifestyleRecs()
         if data.genomeScanRecord != nil {
@@ -450,7 +463,7 @@ final class OverviewViewModel {
                 return
             }
 
-            let result = await scanRunner(existingSummary, currentClinVarSyncedAt)
+            let result = await scanRunner(record.scannedAt, existingSummary, currentClinVarSyncedAt)
 
             guard !Task.isCancelled,
                   self.genomeLoadGeneration == generation,
@@ -581,5 +594,46 @@ final class OverviewViewModel {
             points.append(TrajectoryPoint(year: year, health: max(0, health), series: .lev, id: year + 10000))
         }
         return points
+    }
+}
+
+/// The last genome scan, kept for the life of the app: leaving Overview discards
+/// its view model, and reading and parsing the genome file again takes seconds.
+/// Holds the summary and hits only, never the variants or file text.
+struct GenomeScanCache: Sendable {
+    private typealias Entry = (stamp: DataStore.GenomeScanStamp, result: OverviewViewModel.GenomeScanResult)
+
+    /// `clears` lets a scan that was running during `clear()` know not to keep its result.
+    private let state = OSAllocatedUnfairLock<(entry: Entry?, clears: Int)>(initialState: (nil, 0))
+
+    /// `scan`'s earlier result while the store's genome inputs and the ClinVar
+    /// index are unchanged. A nil `stamp` means nothing may be reused or kept.
+    func result(
+        clinvarSyncedAt: String?,
+        stamp: @Sendable () async -> DataStore.GenomeScanStamp?,
+        scan: @Sendable () async -> OverviewViewModel.GenomeScanResult?
+    ) async -> OverviewViewModel.GenomeScanResult? {
+        guard let current = await stamp() else {
+            clear()
+            return await scan()
+        }
+        let (kept, clears) = state.withLock { ($0.entry, $0.clears) }
+        if let kept, kept.stamp == current,
+           kept.result.clinvarSyncedAt == clinvarSyncedAt {
+            return kept.result
+        }
+        guard let fresh = await scan() else { return nil }
+        // A mismatch means the ClinVar index did not load, so it has to be retried.
+        // The stamp is re-read in case the genome data changed during the scan.
+        if fresh.clinvarSyncedAt == clinvarSyncedAt, await stamp() == current {
+            state.withLock {
+                if $0.clears == clears { $0.entry = (current, fresh) }
+            }
+        }
+        return fresh
+    }
+
+    func clear() {
+        state.withLock { $0 = (nil, $0.clears + 1) }
     }
 }

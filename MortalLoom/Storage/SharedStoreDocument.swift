@@ -16,12 +16,13 @@ enum SharedStoreDocument: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        if let value = try? c.decode([String: Self].self) { self = .object(value) }
-        else if let value = try? c.decode([Self].self) { self = .array(value) }
-        else if c.decodeNil() { self = .null }
-        else if let value = try? c.decode(Bool.self) { self = .boolean(value) }
+        // Most common first: every failed attempt throws, and numbers dominate.
+        if c.decodeNil() { self = .null }
+        else if let value = try? c.decode(Decimal.self) { self = .number(value) }
         else if let value = try? c.decode(String.self) { self = .string(value) }
-        else { self = .number(try c.decode(Decimal.self)) }
+        else if let value = try? c.decode(Bool.self) { self = .boolean(value) }
+        else if let value = try? c.decode([String: Self].self) { self = .object(value) }
+        else { self = .array(try c.decode([Self].self)) }
     }
 
     func encode(to encoder: Encoder) throws {
