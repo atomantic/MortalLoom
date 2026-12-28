@@ -82,9 +82,10 @@ struct ClinVarEntry: Codable, Sendable {
     let conditions: [String]
     let reviewStars: Int
     let significance: String
-    let submissions: Int
+    let submissions: Int       // ClinVar's NumberSubmitters
+    let alt: String            // the classified letter (A, C, G or T), on GRCh37's plus strand
 
-    // Compact coding keys for on-disk storage (matches PortOS format)
+    // Compact coding keys for on-disk storage
     enum CodingKeys: String, CodingKey {
         case gene = "g"
         case severity = "s"
@@ -92,13 +93,27 @@ struct ClinVarEntry: Codable, Sendable {
         case reviewStars = "r"
         case significance = "x"
         case submissions = "n"
+        case alt = "a"
     }
 }
 
+/// The variants at each rsid, one per letter.
+typealias ClinVarIndex = [String: [ClinVarEntry]]
+
 struct ClinVarHit: Sendable {
     let rsid: String
-    let genotype: String
+    let genotype: String       // "A/G", or "A" where the file gives a single letter
     let entry: ClinVarEntry
+    /// The index lists another letter at this rsid, so the finding key names this one.
+    /// Taken from the index, so the key does not depend on what else the user carries.
+    var sharesRsid = false
+
+    /// How many of the user's letters are the classified one.
+    var copies: Int { genotype.count { String($0) == entry.alt } }
+
+    var copiesLabel: String { "\(copies) \(copies == 1 ? "copy" : "copies") of \(entry.alt)" }
+
+    var genotypeWithCopies: String { "\(genotype) \u{00B7} \(copiesLabel)" }
 }
 
 // MARK: - APOE Haplotype
@@ -312,10 +327,10 @@ enum GenomeEngine {
 
     // MARK: - ClinVar Index Parsing
 
-    /// Parse a ClinVar JSON index (compact keys: g/s/c/r/x/n) into typed entries.
-    /// Works with both PortOS-generated and locally-generated indexes.
-    static func parseClinVarIndex(data: Data) -> [String: ClinVarEntry]? {
-        guard let index = try? JSONDecoder().decode([String: ClinVarEntry].self, from: data),
+    /// Parse a ClinVar JSON index (compact keys: g/s/c/r/x/n/a) into typed entries.
+    /// An index without the variant letters does not parse.
+    static func parseClinVarIndex(data: Data) -> ClinVarIndex? {
+        guard let index = try? JSONDecoder().decode(ClinVarIndex.self, from: data),
               !index.isEmpty else { return nil }
         return index
     }
@@ -330,9 +345,18 @@ enum GenomeEngine {
         "protective": 3
     ]
 
-    /// Cross-reference genome variants against a ClinVar index.
+    /// The letters of a reading, or nil for a no-call or an insertion/deletion code.
+    private static func readBases(_ raw: String) -> [Character]? {
+        let letters = raw.uppercased().filter { $0 != "/" && !$0.isWhitespace }
+        guard (1...2).contains(letters.count), letters.allSatisfy({ "ACGT".contains($0) }) else { return nil }
+        return Array(letters)
+    }
+
+    /// Cross-reference genome variants against a ClinVar index. A variant is a hit only if
+    /// the user's reading contains its letter. The other letter is not restricted: at a site
+    /// with several variants it can be another one, listed in the index or not.
     /// Returns hits sorted by severity (pathogenic first) then review stars (higher first).
-    static func scanClinVar(variants: [GenomeVariant], index: [String: ClinVarEntry]) -> [ClinVarHit] {
+    static func scanClinVar(variants: [GenomeVariant], index: ClinVarIndex) -> [ClinVarHit] {
         // Build rsid -> genotype lookup
         var lookup: [String: String] = [:]
         lookup.reserveCapacity(variants.count)
@@ -342,15 +366,18 @@ enum GenomeEngine {
 
         var hits: [ClinVarHit] = []
 
-        for (rsid, entry) in index {
-            guard let rawGenotype = lookup[rsid] else { continue }
-            guard let genotype = formatGenotype(rawGenotype) else { continue }
+        for (rsid, entries) in index {
+            guard let rawGenotype = lookup[rsid], let letters = readBases(rawGenotype) else { continue }
+            let genotype = letters.map(String.init).joined(separator: "/")
 
-            hits.append(ClinVarHit(
-                rsid: rsid,
-                genotype: genotype,
-                entry: entry
-            ))
+            for entry in entries where letters.contains(where: { String($0) == entry.alt }) {
+                hits.append(ClinVarHit(
+                    rsid: rsid,
+                    genotype: genotype,
+                    entry: entry,
+                    sharesRsid: entries.count > 1
+                ))
+            }
         }
 
         // Sort: pathogenic first, then by review stars descending

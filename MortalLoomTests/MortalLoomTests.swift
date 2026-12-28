@@ -3273,7 +3273,7 @@ final class RecommendationEngineTests: XCTestCase {
                 conditions: ["Familial Hypercholesterolemia"],
                 reviewStars: 4,
                 significance: "Pathogenic",
-                submissions: 5
+                submissions: 5, alt: "G"
             )
         )
         let summary = GenomeScanSummary(
