@@ -159,7 +159,7 @@ struct StoreSyncHistory {
         try write(Data(scope.utf8), to: owner)
     }
 
-    func pendingMarker() -> Data? { try? Data(contentsOf: pending) }
+    func pendingMarker() throws -> Data? { try Self.existingData(at: pending) }
 
     func restorePendingMarker(_ marker: Data?) throws {
         if let marker { try write(marker, to: pending) } else { try clearPendingLocal() }

@@ -410,6 +410,62 @@ final class DataStoreConflictTests: XCTestCase {
         XCTAssertEqual(result, ["Shared", "Removable", "Offline", "Online", "Queued"])
     }
 
+    /// An unreadable marker may still name a queued edit, so a refused save must not remove it.
+    func testUnreadablePendingMarkerIsKeptWhenASaveIsRefused() async throws {
+        let (offline, online) = try await makeDevices()
+        await offline.store.addGoal(Goal(title: "Offline"))
+        await online.store.addGoal(Goal(title: "Online"))
+        _ = await online.store.reloadIfNeeded()
+        try online.deliverConflict(current: online.cloudBytes(), others: [offline.cloudBytes()])
+        await online.store.addGoal(Goal(title: "Queued"))
+        let queued = try Data(contentsOf: online.local)
+        XCTAssertTrue(online.history.isPendingLocal(queued))
+
+        let marker = online.history.directory.appendingPathComponent("\(online.history.scope)/PendingLocalRevision")
+        try FileManager.default.removeItem(at: marker)
+        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
+        let saved = await online.store.addGoal(Goal(title: "Refused"))
+        XCTAssertFalse(saved)
+        await assertRecovery(online.store, .historyUnavailable)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertEqual(try Data(contentsOf: online.local), queued)
+    }
+
+    func testEditsMadeWhileSignedOutJoinTheMerge() async throws {
+        let (offline, online) = try await makeDevices()
+        await offline.store.addGoal(Goal(title: "Offline"))
+        await online.store.addGoal(Goal(title: "Online"))
+        let saved = await DataStore(fixtureURLs: (offline.local, nil)).addGoal(Goal(title: "Signed out"))
+        XCTAssertTrue(saved)
+
+        try offline.deliverConflict(current: online.cloudBytes(), others: [offline.cloudBytes()])
+        let returned = offline.relaunched()
+        guard case .ready = await returned.ensureLoaded() else { return XCTFail("Expected a merge") }
+        let result = await titles(returned)
+        XCTAssertEqual(result, ["Shared", "Removable", "Offline", "Online", "Signed out"])
+        XCTAssertTrue(try offline.unresolved().isEmpty)
+        XCTAssertEqual(try Data(contentsOf: offline.local), try offline.cloudBytes())
+    }
+
+    /// A device restore keeps the local copy and its owner marker, not the sync history.
+    func testRestoredDeviceAsksInsteadOfMergingAConflict() async throws {
+        let (offline, online) = try await makeDevices()
+        await offline.store.addGoal(Goal(title: "Offline"))
+        await online.store.addGoal(Goal(title: "Online"))
+        let restored = try Data(contentsOf: offline.local)
+        let theirs = try online.cloudBytes()
+        try FileManager.default.removeItem(at: offline.history.directory)
+        try offline.deliverConflict(current: theirs, others: [offline.cloudBytes()])
+
+        let store = offline.relaunched()
+        await assertRecovery(store)
+        XCTAssertEqual(try offline.cloudBytes(), theirs)
+        XCTAssertEqual(try offline.unresolved().count, 1)
+        XCTAssertEqual(try Data(contentsOf: offline.local), restored)
+        let offer = await store.recoveryOffer()
+        XCTAssertEqual(offer, .unverifiedDeviceCopy)
+    }
+
     func testAcceptingKeepsEveryVersionOfALargeConflict() async throws {
         let (offline, online) = try await makeDevices()
         var others: [Data] = []
@@ -421,6 +477,8 @@ final class DataStoreConflictTests: XCTestCase {
         try offline.deliverConflict(current: current, others: others)
         _ = await offline.store.reloadIfNeeded()
         await assertRecovery(offline.store)
+        _ = await offline.store.listSyncRecoveryCopies(archiveCloudConflicts: true)
+        XCTAssertTrue(offline.archivedConflicts().isSuperset(of: others))
 
         let offered = await offline.store.canAcceptCurrentCloudForRecovery()
         XCTAssertTrue(offered)

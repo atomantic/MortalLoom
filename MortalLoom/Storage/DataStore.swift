@@ -1504,7 +1504,12 @@ actor DataStore {
     private func writePendingLocal(_ bytes: Data, history: StoreSyncHistory?) -> Bool {
         // A failed second edit must not orphan the first, still on disk. The
         // loaded copy can lag behind the disk, so put back the marker itself.
-        let previous = history?.pendingMarker()
+        let previous: Data?
+        do { previous = try history?.pendingMarker() } catch {
+            // It may still name a queued edit, so don't replace or remove it.
+            blockWritesForRecovery(.historyUnavailable)
+            return false
+        }
         do {
             try history?.markPendingLocal(bytes)
             if writeLocal(bytes) { return true }
@@ -2745,11 +2750,8 @@ actor DataStore {
                    let bytes = try? Data(contentsOf: url) {
                     try? history.preserveCandidate(bytes, as: "ReviewedCloudCopy")
                 }
-                for conflict in conflictVersions(at: url) {
-                    if let bytes = try? Data(contentsOf: conflict.url) {
-                        try? history.preserveCandidate(bytes, as: "ArchivedCloudConflict")
-                    }
-                }
+                let conflicts = conflictVersions(at: url).compactMap { try? Data(contentsOf: $0.url) }
+                try? history.preserveCandidates(conflicts, as: "ArchivedCloudConflict")
             }
         }
         let legacyFolders = (try? fm.contentsOfDirectory(at: recoveryBackupsDirectory, includingPropertiesForKeys: nil)) ?? []
