@@ -79,9 +79,13 @@ final class GenomeViewModel {
     // MARK: - ClinVar
     private(set) var clinvarHits: [ClinVarHit] = []
     private(set) var clinvarStatus: ClinVarService.SyncStatus = ClinVarService.SyncStatus(synced: false)
-    private(set) var isSyncingClinVar = false
-    private(set) var clinvarProgress: String = ""
-    var clinvarError: String?
+    /// The sync outlives this model, which is dropped when the Genome page is left.
+    private let clinvarSync = ClinVarSync.shared
+    var isSyncingClinVar: Bool { clinvarSync.isSyncing }
+    var clinvarProgress: String { clinvarSync.progress }
+    var clinvarError: String? {
+        clinvarDeleteFailed ? "Couldn’t remove all ClinVar files. Please try again." : clinvarSync.error
+    }
     var clinvarDeleteFailed = false
     var hasClinVarFiles = false
     var minimumStars: Int = 4
@@ -802,35 +806,8 @@ final class GenomeViewModel {
     }
 
     func syncClinVar() {
-        guard !isSyncingClinVar else { return }
-        isSyncingClinVar = true
-        clinvarError = nil
         clinvarDeleteFailed = false
-        clinvarProgress = ""
-
-        Task {
-            do {
-                let status = try await ClinVarService.syncClinVar { progress in
-                    Task { @MainActor in
-                        self.clinvarProgress = progress
-                    }
-                }
-                await MainActor.run {
-                    self.clinvarStatus = status
-                    self.hasClinVarFiles = ClinVarService.hasAnyFiles()
-                    self.isSyncingClinVar = false
-                    self.runClinVarScan()
-                    NotificationCenter.default.post(name: .clinvarDidChange, object: nil)
-                }
-            } catch {
-                await MainActor.run {
-                    self.clinvarStatus = ClinVarService.getStatus()
-                    self.hasClinVarFiles = ClinVarService.hasAnyFiles()
-                    self.clinvarError = "ClinVar sync failed: \(error.localizedDescription)"
-                    self.isSyncingClinVar = false
-                }
-            }
-        }
+        clinvarSync.start()
     }
 
     func deleteClinVar() {
@@ -841,14 +818,10 @@ final class GenomeViewModel {
         let actualStatus = ClinVarService.getStatus()
         clinvarStatus = actualStatus
         hasClinVarFiles = ClinVarService.hasAnyFiles()
-        clinvarProgress = ""
+        clinvarSync.clearError()
         clearClinVarResults()
-        if removed && !actualStatus.synced && !hasClinVarFiles {
-            clinvarError = nil
-            clinvarDeleteFailed = false
-        } else {
-            clinvarDeleteFailed = true
-            clinvarError = "Couldn’t remove all ClinVar files. Please try again."
+        clinvarDeleteFailed = !removed || actualStatus.synced || hasClinVarFiles
+        if clinvarDeleteFailed {
             if actualStatus.synced {
                 runClinVarScan()
             }

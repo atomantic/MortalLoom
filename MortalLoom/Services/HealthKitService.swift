@@ -4,6 +4,13 @@ import os
 
 private let logger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTracker", category: "HealthKit")
 
+/// Logs a failed query once. Successful queries, including empty results, log nothing.
+/// Non-isolated so it can be called from HealthKit's completion handlers.
+private func logQueryFailure(_ identifier: String, _ error: Error?) {
+    guard let error else { return }
+    logger.error("🩺 HealthKit query failed for \(identifier, privacy: .private): \(error.localizedDescription, privacy: .private)")
+}
+
 @MainActor @Observable
 final class HealthKitService {
     static let shared = HealthKitService()
@@ -104,7 +111,8 @@ final class HealthKitService {
 
         return await withCheckedContinuation { continuation in
             let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)
-            let query = HKSampleQuery(sampleType: type, predicate: nil, limit: 1, sortDescriptors: [sort]) { _, samples, _ in
+            let query = HKSampleQuery(sampleType: type, predicate: nil, limit: 1, sortDescriptors: [sort]) { _, samples, error in
+                logQueryFailure(identifier.rawValue, error)
                 guard let sample = samples?.first as? HKQuantitySample else {
                     continuation.resume(returning: nil)
                     return
@@ -145,7 +153,8 @@ final class HealthKitService {
                 intervalComponents: interval
             )
 
-            query.initialResultsHandler = { _, results, _ in
+            query.initialResultsHandler = { _, results, error in
+                logQueryFailure(identifier.rawValue, error)
                 var data: [(Date, Double)] = []
                 var loggedMismatch = false
                 results?.enumerateStatistics(from: from, to: to) { stats, _ in
@@ -183,7 +192,8 @@ final class HealthKitService {
         return await withCheckedContinuation { continuation in
             // Not strict: a sample that starts before the window can end inside it.
             let predicate = HKQuery.predicateForSamples(withStart: queryStart, end: to)
-            let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
+            let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, error in
+                logQueryFailure(sleepType.identifier, error)
                 guard let samples = samples as? [HKCategorySample] else {
                     continuation.resume(returning: .init())
                     return
@@ -215,7 +225,8 @@ final class HealthKitService {
         return await withCheckedContinuation { continuation in
             let predicate = HKQuery.predicateForSamples(withStart: from, end: to, options: .strictStartDate)
             let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
-            let query = HKSampleQuery(sampleType: mindfulType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: [sort]) { _, samples, _ in
+            let query = HKSampleQuery(sampleType: mindfulType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: [sort]) { _, samples, error in
+                logQueryFailure(mindfulType.identifier, error)
                 guard let samples = samples as? [HKCategorySample] else {
                     continuation.resume(returning: [])
                     return

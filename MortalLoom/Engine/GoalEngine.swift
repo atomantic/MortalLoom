@@ -38,6 +38,22 @@ enum GoalEngine {
         return leaves
     }
 
+    // MARK: - Reopening
+
+    /// Return a completed or abandoned goal to active, keeping its history.
+    /// A completed goal also gets a check-in restoring its latest progress
+    /// below 100% (or 0%), so it isn't left active at 100%.
+    static func reopened(_ goal: Goal, today: String = DateFormatting.todayString()) -> Goal {
+        var result = goal
+        result.status = .active
+        result.completedDate = nil
+        if goal.status == .completed {
+            let earlier = goal.checkIns.last { $0.progressPct < 100 }?.progressPct ?? 0
+            result.checkIns.append(GoalCheckIn(date: today, progressPct: earlier, note: "Reopened goal"))
+        }
+        return result
+    }
+
     // MARK: - Milestones
 
     /// True when milestones were added, removed, completed or reopened.
@@ -47,6 +63,26 @@ enum GoalEngine {
             (Set(milestones.map(\.id)), Set(milestones.filter(\.completed).map(\.id)))
         }
         return ids(old) != ids(new)
+    }
+
+    /// Average of each goal's most recent check-in dated strictly before
+    /// `before` (day granularity). Goals with no earlier check-in are skipped.
+    /// Returns nil when no goal has one. A rough approximation of historical
+    /// alignment without daily snapshotting. Used by the Reports alignment
+    /// trend, where `before` is the start of the next week: a check-in on that
+    /// week's Monday is excluded from the week before it, and carries forward
+    /// into its own week and later ones until a newer check-in replaces it.
+    static func averageProgressFromCheckIns(_ goals: [Goal], before date: Date) -> Double? {
+        guard !goals.isEmpty else { return nil }
+        let dateStr = DateFormatting.dateString(date)
+        var total = 0.0
+        var count = 0
+        for g in goals {
+            guard let last = g.checkIns.last(where: { $0.date < dateStr }) else { continue }
+            total += last.progressPct
+            count += 1
+        }
+        return count > 0 ? total / Double(count) : nil
     }
 
     // MARK: - Alignment Score

@@ -693,7 +693,7 @@ struct ReportsView: View {
             let weekStart = HabitEngine.startOfWeek(weekDate, calendar: calendar)
             let weekEnd = calendar.date(byAdding: .day, value: 7, to: weekStart) ?? weekDate
 
-            let progressAvg = averageProgressFromCheckIns(leaves, through: weekEnd)
+            let progressAvg = GoalEngine.averageProgressFromCheckIns(leaves, before: weekEnd)
             let ratingAvg = averageReflectionRating(apex: apex, from: weekStart, to: weekEnd)
 
             let combined: Double
@@ -709,21 +709,6 @@ struct ReportsView: View {
             points.append(AlignmentPoint(date: weekStart, score: max(0, min(100, combined))))
         }
         return points
-    }
-
-    /// Last check-in on or before `date` for each goal, averaged. A rough
-    /// approximation of historical alignment without daily snapshotting.
-    private func averageProgressFromCheckIns(_ goals: [Goal], through date: Date) -> Double? {
-        guard !goals.isEmpty else { return nil }
-        let dateStr = DateFormatting.dateString(date)
-        var total = 0.0
-        var count = 0
-        for g in goals {
-            guard let last = g.checkIns.last(where: { $0.date <= dateStr }) else { continue }
-            total += last.progressPct
-            count += 1
-        }
-        return count > 0 ? total / Double(count) : nil
     }
 
     private func averageReflectionRating(apex: Goal, from: Date, to: Date) -> Double? {

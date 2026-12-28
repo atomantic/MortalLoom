@@ -206,7 +206,7 @@ struct ClinVarView: View {
 
     private var clinvarDownloadPrompt: some View {
         VStack(spacing: 10) {
-            Text("Download the ClinVar database from NCBI to cross-reference your genome against known pathogenic variants, drug responses, and protective factors.")
+            Text("Download the ClinVar database from NCBI to cross-reference your genome against known pathogenic variants, drug responses, and protective factors. The download is about 460 MB, so use Wi-Fi if you can and keep the app open until it finishes.")
                 .font(.caption)
                 .foregroundColor(.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -234,9 +234,15 @@ struct ClinVarView: View {
     private var clinvarSyncingView: some View {
         HStack(spacing: 10) {
             ProgressView()
-            Text(vm.clinvarProgress.isEmpty ? "Syncing..." : vm.clinvarProgress)
-                .font(.caption)
-                .foregroundColor(.textSecondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vm.clinvarProgress.isEmpty ? "Syncing..." : vm.clinvarProgress)
+                    .font(.caption)
+                    .foregroundColor(.textSecondary)
+                // The Update button skips the download prompt, so say it here too.
+                Text("Keep the app open until this finishes.")
+                    .font(.caption2)
+                    .foregroundColor(.textMuted)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)

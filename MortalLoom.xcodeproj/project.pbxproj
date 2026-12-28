@@ -74,6 +74,7 @@
 		340229B0A9040BC4457CE61F /* GaitEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4448BD0AADA7579A940AF85E /* GaitEngineTests.swift */; };
 		343DDC7B058ACF86FDB82D0C /* DataStoreRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B264F6C49A49F9CB90F5EDC2 /* DataStoreRecoveryTests.swift */; };
 		355C94B797C488C550800B6E /* AlcoholView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7711FFF525E3315AB74655 /* AlcoholView.swift */; };
+		35B2B3A50B50FF31E14C670D /* ClinVarSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2579A044DCAFA6CBF85A9427 /* ClinVarSyncTests.swift */; };
 		36C6187D747B56C6CEB7A2B2 /* GenomeMarkerStrandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FC9D534B56531879DD428FA /* GenomeMarkerStrandTests.swift */; };
 		370C2FD6988FB8866B1AA136 /* SubstancesShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5185384006A3DC1455D845 /* SubstancesShared.swift */; };
 		37560298308C34F37EF0D5DA /* AirQualityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D73A7E2545FD3011BED42B1 /* AirQualityService.swift */; };
@@ -82,6 +83,7 @@
 		3784D4A41C14139EA74E88B0 /* BloodTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92F50631566FFE40D88FAD5C /* BloodTest.swift */; };
 		3842F700657CFF9D845E179E /* AppData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76AFC65F04DD19B1C921A47F /* AppData.swift */; };
 		38F51DA078C8C8A4421598EA /* LocationServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 247DCD31A3330CB3B7F1C77A /* LocationServiceTests.swift */; };
+		399094A7E817AB9C2DF19462 /* ClinVarSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD682C28AB1CD15E32FEA607 /* ClinVarSync.swift */; };
 		3B1A768295708BD97E6CD508 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 811CC2035836AB23A2308593 /* NotificationService.swift */; };
 		3C18B8B01E742711B45066D0 /* BodyEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DE6F91C7E33B0F86F79570E /* BodyEntry.swift */; };
 		3C93314074F70323C102D61D /* GoalStarterTemplates.swift in Sources */ = {isa = PBXBuildFile; fileRef = C34C5CBD665A2C432EF00B92 /* GoalStarterTemplates.swift */; };
@@ -115,6 +117,7 @@
 		515DD50D2EF016BD9377F88E /* HealthMetricEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44962B353191269E702D9756 /* HealthMetricEntry.swift */; };
 		528323E013ED0AE7CB0D781A /* SampleData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 581A48FA229D5FCAD176458F /* SampleData.swift */; };
 		53B90A52CDA6CC6EAEF56C54 /* AppData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76AFC65F04DD19B1C921A47F /* AppData.swift */; };
+		5561FAB052346F971BEFA711 /* DataStoreConflictTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FF3490E7B7F2689C651B64C /* DataStoreConflictTests.swift */; };
 		568A38CA2CF472B1359D955C /* StagnationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B460A824B27B5049B354A64C /* StagnationEngine.swift */; };
 		576B5647EBFAD63011F04625 /* BodyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4711239695D8FA36364CFC90 /* BodyView.swift */; };
 		58468088DCC0433AB1BA4BD5 /* BloodDonation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A2AB6C5180FFA3EF161FEA5 /* BloodDonation.swift */; };
@@ -204,9 +207,11 @@
 		93899A46A2CCEC1A5EED9D5C /* GenomeDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63BB6118E21B2D2C6A415DBB /* GenomeDetailSheet.swift */; };
 		9393C42959D11A766BDA5E2B /* HealthKitSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEDEBF77B9539CDD83293A44 /* HealthKitSync.swift */; };
 		95980F1A20C4AD1E940663E0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8DFE4C5B3F84209835BAB96B /* Assets.xcassets */; };
+		963F2F78CC5841DC9754B8B1 /* DataStoreConflictTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FF3490E7B7F2689C651B64C /* DataStoreConflictTests.swift */; };
 		967F36EB418C363A98C18B85 /* DeepLinkRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA5A7CE3AEC1DE3E57F0FF1B /* DeepLinkRouter.swift */; };
 		9746518260ED291AE34F4F89 /* MonthlyRethinkSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53AC2B20CDA2DF4556301207 /* MonthlyRethinkSheet.swift */; };
 		99A081BD3681AC75216C1C84 /* GenomeActionLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B3EFC3FC269FB7ACFE515BA /* GenomeActionLibrary.swift */; };
+		9A54E5C82C24D0B54E5866AA /* ClinVarSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2579A044DCAFA6CBF85A9427 /* ClinVarSyncTests.swift */; };
 		9C3E0B69358D6CFF8E8A761C /* GoalVelocityEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81F5F3F4D0A7FB74E12D44A /* GoalVelocityEngine.swift */; };
 		9D47AD2E5FE40DF47AAAD04B /* BloodReportPDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 068A7DC3980096E6F9FDE70D /* BloodReportPDF.swift */; };
 		9D54A8470E4B66EA28F7DBE9 /* BodyEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DE6F91C7E33B0F86F79570E /* BodyEntry.swift */; };
@@ -337,6 +342,7 @@
 		FBF5402DB36C10328427EF2D /* SharedStoreDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0829D8334B59377FCD28A966 /* SharedStoreDocument.swift */; };
 		FD79C1DC2B92312BA8E7CE6B /* DataStoreRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B264F6C49A49F9CB90F5EDC2 /* DataStoreRecoveryTests.swift */; };
 		FE4439226152A22A3EF7CCA7 /* ICloudMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7701F72D617ADC8861659651 /* ICloudMonitorTests.swift */; };
+		FE6DAFEBA30A57306BC89E4E /* ClinVarSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD682C28AB1CD15E32FEA607 /* ClinVarSync.swift */; };
 		FEE7009A7FE8005BB9A3E2B0 /* CalendarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 723C631FD440620914CDCDDD /* CalendarService.swift */; };
 		FF629FA9C88AFAEDEF4035E1 /* GoalStarterTemplatesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 304ABFD1AFA15F7E801A38A0 /* GoalStarterTemplatesTests.swift */; };
 /* End PBXBuildFile section */
@@ -434,6 +440,7 @@
 		223CD2E2AB78B4665CCC4255 /* Products.storekit */ = {isa = PBXFileReference; path = Products.storekit; sourceTree = "<group>"; };
 		247DCD31A3330CB3B7F1C77A /* LocationServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationServiceTests.swift; sourceTree = "<group>"; };
 		2498128807CA3134DE063CAD /* DataStoreConcurrencyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataStoreConcurrencyTests.swift; sourceTree = "<group>"; };
+		2579A044DCAFA6CBF85A9427 /* ClinVarSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClinVarSyncTests.swift; sourceTree = "<group>"; };
 		25A938EE48931E1A7D80455D /* MortalLoomApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MortalLoomApp.swift; sourceTree = "<group>"; };
 		25EBA5B2206238931771DE22 /* GoalVelocityEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoalVelocityEngineTests.swift; sourceTree = "<group>"; };
 		2671DDDF5D531F12C32F4297 /* ClinVarService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClinVarService.swift; sourceTree = "<group>"; };
@@ -487,6 +494,7 @@
 		59A354BB28A895D20B8444D9 /* RenamedCloudDocumentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenamedCloudDocumentTests.swift; sourceTree = "<group>"; };
 		5ABFE2DBE2C3A4FAFEE5EE6E /* LifeCalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeCalendarView.swift; sourceTree = "<group>"; };
 		5C8ED8531BC086732C92DA9B /* MortalLoomTests_macOS.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MortalLoomTests_macOS.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		5FF3490E7B7F2689C651B64C /* DataStoreConflictTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataStoreConflictTests.swift; sourceTree = "<group>"; };
 		60C5885AC1B7FC80D46EFD30 /* TimeAllocationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeAllocationEngine.swift; sourceTree = "<group>"; };
 		6106B8D7893DD34F5503FC93 /* MortalLoom-macOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "MortalLoom-macOS.entitlements"; sourceTree = "<group>"; };
 		63BB6118E21B2D2C6A415DBB /* GenomeDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenomeDetailSheet.swift; sourceTree = "<group>"; };
@@ -581,6 +589,7 @@
 		FA3446E3390076F02BB1E2CC /* GeneticEvidenceBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneticEvidenceBanner.swift; sourceTree = "<group>"; };
 		FA5A7CE3AEC1DE3E57F0FF1B /* DeepLinkRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkRouter.swift; sourceTree = "<group>"; };
 		FB6A4ECBF2D11E8559BB6DBC /* GoalVelocityCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoalVelocityCard.swift; sourceTree = "<group>"; };
+		FD682C28AB1CD15E32FEA607 /* ClinVarSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClinVarSync.swift; sourceTree = "<group>"; };
 		FF5185384006A3DC1455D845 /* SubstancesShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubstancesShared.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -751,9 +760,11 @@
 				28486DC9B3D8C77B45838667 /* BloodReportPDFTests.swift */,
 				71F3FCA56AD265801EE97643 /* CardioFitnessEngineTests.swift */,
 				70135031B6EEBE8DED98A912 /* ClinVarServiceTests.swift */,
+				2579A044DCAFA6CBF85A9427 /* ClinVarSyncTests.swift */,
 				7DE70D58A4D6C99B9125E523 /* CollectionMathTests.swift */,
 				0BB37D64EF6CDD1D02E11D48 /* CorrelationEngineTests.swift */,
 				2498128807CA3134DE063CAD /* DataStoreConcurrencyTests.swift */,
+				5FF3490E7B7F2689C651B64C /* DataStoreConflictTests.swift */,
 				8C1BB76B4A4CA2EADD781347 /* DataStoreCRUDTests.swift */,
 				B264F6C49A49F9CB90F5EDC2 /* DataStoreRecoveryTests.swift */,
 				4B5988CBD24BCB3AF325E931 /* DataStoreWidgetPublishTests.swift */,
@@ -797,6 +808,7 @@
 				8D73A7E2545FD3011BED42B1 /* AirQualityService.swift */,
 				723C631FD440620914CDCDDD /* CalendarService.swift */,
 				2671DDDF5D531F12C32F4297 /* ClinVarService.swift */,
+				FD682C28AB1CD15E32FEA607 /* ClinVarSync.swift */,
 				0E269F8CC902166EDC55ACC9 /* HealthKitService.swift */,
 				BEDEBF77B9539CDD83293A44 /* HealthKitSync.swift */,
 				122239D01E7F6BBD60C37DE8 /* LocationService.swift */,
@@ -1069,10 +1081,12 @@
 				E70CE45F1301808B378077EC /* BloodReportPDFTests.swift in Sources */,
 				19289FFA2C96047B0983D646 /* CardioFitnessEngineTests.swift in Sources */,
 				7DD63E37DBC6C88F16071AC0 /* ClinVarServiceTests.swift in Sources */,
+				9A54E5C82C24D0B54E5866AA /* ClinVarSyncTests.swift in Sources */,
 				D1A9296D6DA5F480C2CBBC87 /* CollectionMathTests.swift in Sources */,
 				D06B71BF35A556716608E6C3 /* CorrelationEngineTests.swift in Sources */,
 				A7033F9E54E373E95FE493C8 /* DataStoreCRUDTests.swift in Sources */,
 				14A98367FEFFEE3C76345C9B /* DataStoreConcurrencyTests.swift in Sources */,
+				5561FAB052346F971BEFA711 /* DataStoreConflictTests.swift in Sources */,
 				FD79C1DC2B92312BA8E7CE6B /* DataStoreRecoveryTests.swift in Sources */,
 				C8735D428C33F068397B92D9 /* DataStoreWidgetPublishTests.swift in Sources */,
 				4E57D0A7860B620750C69BBF /* DeathClockEngineMortalityMathTests.swift in Sources */,
@@ -1118,10 +1132,12 @@
 				2B1D0EB00F831476D3F59807 /* BloodReportPDFTests.swift in Sources */,
 				5A5205FAA6BF6145DC427E3B /* CardioFitnessEngineTests.swift in Sources */,
 				30115BE1A900F6087116F97A /* ClinVarServiceTests.swift in Sources */,
+				35B2B3A50B50FF31E14C670D /* ClinVarSyncTests.swift in Sources */,
 				26E2DD4DBC74EC2CFF1EBD55 /* CollectionMathTests.swift in Sources */,
 				1FDF8F252FC2167800AEA47E /* CorrelationEngineTests.swift in Sources */,
 				81A9C1D6E5985BC79D303C8A /* DataStoreCRUDTests.swift in Sources */,
 				AFEC98A04665866E1D63051F /* DataStoreConcurrencyTests.swift in Sources */,
+				963F2F78CC5841DC9754B8B1 /* DataStoreConflictTests.swift in Sources */,
 				343DDC7B058ACF86FDB82D0C /* DataStoreRecoveryTests.swift in Sources */,
 				EA10F869F0682E91DC3B9629 /* DataStoreWidgetPublishTests.swift in Sources */,
 				0828A3F7576705197A9BE2B8 /* DeathClockEngineMortalityMathTests.swift in Sources */,
@@ -1191,6 +1207,7 @@
 				27E34F6C73158B09A32436C9 /* CitationBadge.swift in Sources */,
 				21A2A1DBCC8BE8414A650920 /* CitationsView.swift in Sources */,
 				1A2A9528B6DD2454557BA690 /* ClinVarService.swift in Sources */,
+				FE6DAFEBA30A57306BC89E4E /* ClinVarSync.swift in Sources */,
 				F5429C14A6627FB6915804E6 /* ClinVarView.swift in Sources */,
 				C44427C13AD0C0AA2386B7C1 /* CollectionMath.swift in Sources */,
 				C880829A818791EC492E79A8 /* CorrelationEngine.swift in Sources */,
@@ -1325,6 +1342,7 @@
 				68621FFEA81C31C2CC85BD4A /* CitationBadge.swift in Sources */,
 				D4231700BA2C2B4F01C915A1 /* CitationsView.swift in Sources */,
 				D1BEDA20FE95BA52C519F854 /* ClinVarService.swift in Sources */,
+				399094A7E817AB9C2DF19462 /* ClinVarSync.swift in Sources */,
 				86524C5AD7E83B48901489AE /* ClinVarView.swift in Sources */,
 				2B8E0187D145C2CCA2BF2E10 /* CollectionMath.swift in Sources */,
 				74DDF95780AC8638A23077D4 /* CorrelationEngine.swift in Sources */,

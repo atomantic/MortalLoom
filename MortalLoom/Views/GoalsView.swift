@@ -693,6 +693,12 @@ struct GoalsView: View {
         }
     }
 
+    private func reopenGoal(_ goal: Goal) {
+        saveAndReload {
+            await DataStore.shared.updateGoal(GoalEngine.reopened(goal), replacing: goal)
+        }
+    }
+
     // MARK: - Shared Helpers
 
     @ViewBuilder
@@ -727,6 +733,11 @@ struct GoalsView: View {
         if goal.status == .paused {
             Button { updateGoalStatus(goal, to: .active) } label: {
                 Label("Resume", systemImage: "play.circle")
+            }
+        }
+        if goal.status == .completed || goal.status == .abandoned {
+            Button { reopenGoal(goal) } label: {
+                Label("Reopen", systemImage: "arrow.uturn.backward.circle")
             }
         }
         Divider()

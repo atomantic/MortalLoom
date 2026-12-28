@@ -390,6 +390,99 @@ final class GoalEngineViewModelTests: XCTestCase {
         XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: added))
         XCTAssertTrue(GoalEngine.milestoneProgressChanged(from: milestones, to: [milestones[0]]))
     }
+
+    // MARK: - Reopening
+
+    func testReopeningCompletedGoalRestoresEarlierProgressAndKeepsHistory() {
+        var done = goal(title: "Done", status: .completed)
+        done.completedDate = "2026-03-02"
+        done.checkIns = [40, 70, 100].map { GoalCheckIn(date: "2026-03-01", progressPct: $0) }
+
+        let reopened = GoalEngine.reopened(done, today: "2026-03-05")
+
+        XCTAssertEqual(reopened.status, .active)
+        XCTAssertNil(reopened.completedDate)
+        XCTAssertEqual(Array(reopened.checkIns.dropLast()), done.checkIns)
+        XCTAssertEqual(reopened.progressPercent, 70)
+        XCTAssertEqual(reopened.checkIns.last?.date, "2026-03-05")
+        XCTAssertEqual(reopened.checkIns.last?.note, "Reopened goal")
+
+        let vm = GoalEngine.buildGoalsViewModel(from: appData(goals: [reopened]))
+        XCTAssertEqual(vm.roots.map(\.id), [done.id])
+        XCTAssertTrue(vm.doneGoals.isEmpty)
+    }
+
+    func testReopeningCompletedGoalWithOnlyFullCheckInStartsAtZero() {
+        let done = goal(title: "Done", status: .completed, progress: 100)
+
+        let reopened = GoalEngine.reopened(done)
+
+        XCTAssertEqual(reopened.progressPercent, 0)
+        XCTAssertEqual(reopened.checkIns.count, 2)
+    }
+
+    func testReopeningAbandonedPillarReturnsItToTheTreeWithoutCheckIn() {
+        let apex = goal(title: "North", type: .apex)
+        let pillar = goal(title: "Pillar", type: .subApex, status: .abandoned, parent: apex.id)
+
+        let reopened = GoalEngine.reopened(pillar)
+
+        XCTAssertEqual(reopened.status, .active)
+        XCTAssertEqual(reopened.checkIns, pillar.checkIns)
+        let vm = GoalEngine.buildGoalsViewModel(from: appData(goals: [apex, reopened]))
+        XCTAssertEqual(vm.roots.map(\.id), [pillar.id])
+        XCTAssertEqual(vm.childCounts[apex.id], 1)
+    }
+}
+
+// MARK: - Check-in averaging for the alignment trend
+
+final class GoalEngineCheckInAverageTests: XCTestCase {
+
+    private func goal(checkIns: [(date: String, progress: Double)]) -> Goal {
+        var g = Goal(title: "Goal")
+        g.checkIns = checkIns.map { GoalCheckIn(date: $0.date, progressPct: $0.progress) }
+        return g
+    }
+
+    private func day(_ string: String) -> Date {
+        DateFormatting.dateFromString(string)!
+    }
+
+    /// 2026-12-28 is a Monday, so 2026-12-21 is the Monday before it.
+    /// The week that ends at the next Monday boundary is `before: 2026-12-28`.
+    func testMondayCheckInDoesNotCountInWeekEndingThatMonday() {
+        let goals = [goal(checkIns: [("2026-12-21", 40), ("2026-12-28", 90)])]
+        let result = GoalEngine.averageProgressFromCheckIns(goals, before: day("2026-12-28"))
+        XCTAssertEqual(result, 40)
+    }
+
+    func testSundayCheckInCountsInWeekEndingThatDay() {
+        let goals = [goal(checkIns: [("2026-12-27", 55)])]
+        let result = GoalEngine.averageProgressFromCheckIns(goals, before: day("2026-12-28"))
+        XCTAssertEqual(result, 55)
+    }
+
+    /// The week starting Monday 2026-12-28 ends before Monday 2027-01-04.
+    func testMondayCheckInCountsInItsOwnWeek() {
+        let goals = [goal(checkIns: [("2026-12-21", 40), ("2026-12-28", 90)])]
+        let result = GoalEngine.averageProgressFromCheckIns(goals, before: day("2027-01-04"))
+        XCTAssertEqual(result, 90)
+    }
+
+    func testAveragesLatestCheckInPerGoalAndSkipsGoalsWithoutOne() {
+        let goals = [
+            goal(checkIns: [("2026-12-20", 20), ("2026-12-25", 60)]),
+            goal(checkIns: [("2026-12-30", 99)]),
+            goal(checkIns: [("2026-12-10", 40)])
+        ]
+        let result = GoalEngine.averageProgressFromCheckIns(goals, before: day("2026-12-28"))
+        XCTAssertEqual(result, 50)
+    }
+
+    func testEmptyGoalsReturnNil() {
+        XCTAssertNil(GoalEngine.averageProgressFromCheckIns([], before: day("2026-12-28")))
+    }
 }
 
 // MARK: - Reflection prompt rotation

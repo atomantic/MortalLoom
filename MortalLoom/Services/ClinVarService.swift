@@ -8,8 +8,8 @@ private let logger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTracker", cate
 // MARK: - ClinVar Download & Index Service
 
 /// Downloads and indexes the ClinVar database from NCBI for on-device genome cross-referencing.
-/// The raw gzipped file (~30MB download) is streamed, parsed, filtered to actionable variants,
-/// and stored as a compact JSON index (~5-10MB) in the app's documents directory.
+/// The raw gzipped file (about 460MB in December 2026) is downloaded to disk, stream-decompressed,
+/// filtered to actionable variants, and stored as a compact JSON index in the app's documents directory.
 enum ClinVarService {
 
     static let clinvarURL = "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited/variant_summary.txt.gz"
@@ -107,17 +107,74 @@ enum ClinVarService {
         return GenomeEngine.parseClinVarIndex(data: data)
     }
 
+    // MARK: - Download
+
+    /// Fetches the file at a URL, or continues an interrupted attempt when given its resume data.
+    typealias Downloader = @Sendable (URL, Data?) async throws -> (URL, URLResponse)
+
+    static let urlSessionDownloader: Downloader = { url, resumeData in
+        guard let resumeData else { return try await URLSession.shared.download(from: url) }
+        return try await URLSession.shared.download(resumeFrom: resumeData)
+    }
+
+    /// A finished download. A resumed one reports 206 Partial Content for the whole file;
+    /// the gzip trailer check in `indexDownload` rejects a file that really is partial.
+    private static func isCompleteDownload(_ response: URLResponse) -> Bool {
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { return false }
+        return status == 200 || status == 206
+    }
+
+    /// A passing server error says nothing about whether the resume is usable.
+    private static func isServerBusy(_ response: URLResponse) -> Bool {
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { return false }
+        return status == 408 || status == 429 || status >= 500
+    }
+
+    /// The network is unavailable or dropped, so starting over would fail too.
+    static func isConnectivityFailure(_ error: any Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost,
+                .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed,
+                .internationalRoamingOff, .cancelled].contains(code)
+    }
+
+    /// Resume from `resumeData` if there is any, falling back to a fresh download when the
+    /// resume itself is unusable. An interrupted or offline resume is rethrown instead, so
+    /// the bytes already fetched are not thrown away.
+    static func download(resumeData: Data?, using downloader: Downloader) async throws -> (URL, URLResponse) {
+        guard let url = downloadURL else { throw ClinVarError.downloadFailed }
+        if let resumeData {
+            do {
+                let (file, response) = try await downloader(url, resumeData)
+                if isCompleteDownload(response) { return (file, response) }
+                try? FileManager.default.removeItem(at: file)
+                if isServerBusy(response) { throw ClinVarError.serverBusy }
+            } catch ClinVarError.serverBusy {
+                throw ClinVarError.serverBusy
+            } catch {
+                if (error as? URLError)?.downloadTaskResumeData != nil || isConnectivityFailure(error) {
+                    throw error
+                }
+                logger.info("🧬 Could not resume the ClinVar download, starting over")
+            }
+        }
+        return try await downloader(url, nil)
+    }
+
     // MARK: - Download & Build Index
 
     /// Download ClinVar from NCBI, parse, filter to actionable variants, and save compact index.
     /// Calls `onProgress` with status strings for UI updates.
-    /// Uses streaming decompression to avoid loading the full ~1GB TSV into memory.
-    static func syncClinVar(onProgress: @Sendable @escaping (String) -> Void) async throws -> SyncStatus {
+    /// Uses streaming decompression to avoid loading the full ~4GB TSV into memory.
+    static func syncClinVar(
+        resumeData: Data? = nil,
+        downloader: Downloader = urlSessionDownloader,
+        onProgress: @Sendable @escaping (String) -> Void
+    ) async throws -> SyncStatus {
         onProgress("Downloading ClinVar database from NCBI...")
 
         // Download gzipped file to temp location
-        guard let url = downloadURL else { throw ClinVarError.downloadFailed }
-        let (tempFileURL, response) = try await URLSession.shared.download(from: url)
+        let (tempFileURL, response) = try await download(resumeData: resumeData, using: downloader)
         let (index, sizeMB) = try indexDownload(at: tempFileURL, response: response, onProgress: onProgress)
 
         let encoder = JSONEncoder()
@@ -162,7 +219,7 @@ enum ClinVarService {
     ) throws -> (index: ClinVarIndex, sizeMB: Double) {
         defer { try? FileManager.default.removeItem(at: tempFileURL) }
 
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+        guard isCompleteDownload(response) else {
             throw ClinVarError.downloadFailed
         }
 
@@ -553,11 +610,13 @@ enum ClinVarService {
 
 enum ClinVarError: Error, LocalizedError {
     case downloadFailed
+    case serverBusy
     case parseError
 
     var errorDescription: String? {
         switch self {
         case .downloadFailed: "Failed to download ClinVar database"
+        case .serverBusy: "The ClinVar server is busy. Try again later"
         case .parseError: "Failed to parse ClinVar data"
         }
     }

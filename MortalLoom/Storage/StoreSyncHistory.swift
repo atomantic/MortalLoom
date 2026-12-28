@@ -12,6 +12,7 @@ struct StoreSyncHistory {
     private var scopedDirectory: URL { directory.appendingPathComponent(scope, isDirectory: true) }
     private var baseline: URL { scopedDirectory.appendingPathComponent("LastVerifiedCloud.json") }
     private var previous: URL { scopedDirectory.appendingPathComponent("PreviousVerifiedCloud.json") }
+    private var uploaded: URL { scopedDirectory.appendingPathComponent("LastUploadedCloud.json") }
     private var pending: URL { scopedDirectory.appendingPathComponent("PendingLocalRevision") }
     private var siblings: URL { scopedDirectory.appendingPathComponent("KnownNumberedCopies") }
     private var owner: URL { Self.ownerURL(forHistoryDirectory: directory) }
@@ -102,20 +103,44 @@ struct StoreSyncHistory {
         try write(Data(scope.utf8), to: owner)
     }
 
-    func preserveCandidate(_ bytes: Data, as name: String) throws {
+    /// The last revision iCloud confirmed as uploaded. `lastVerified()` also
+    /// holds this device's own offline writes, which no other device has seen.
+    func lastUploaded() -> Data? { try? Data(contentsOf: uploaded) }
+
+    func rememberUploaded(_ bytes: Data) throws {
         try createDirectory()
-        let dest = scopedDirectory.appendingPathComponent(name + "-" + SharedStoreDocument.signature(bytes) + ".json")
-        guard !FileManager.default.fileExists(atPath: dest.path) else { return }
-        try write(bytes, to: dest)
-        let candidates = try FileManager.default.contentsOfDirectory(
+        try write(bytes, to: uploaded)
+    }
+
+    func preserveCandidate(_ bytes: Data, as name: String) throws {
+        try preserveCandidates([bytes], as: name)
+    }
+
+    /// The set being archived is never a pruning candidate, whatever the file
+    /// dates say, so no version can evict another from the same conflict.
+    func preserveCandidates(_ set: [Data], as name: String) throws {
+        try createDirectory()
+        var kept: Set<String> = []
+        for bytes in set {
+            let file = name + "-" + SharedStoreDocument.signature(bytes) + ".json"
+            let dest = scopedDirectory.appendingPathComponent(file)
+            kept.insert(file)
+            if FileManager.default.fileExists(atPath: dest.path) {
+                // Keep it from being pruned as stale by a later set.
+                try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
+            } else {
+                try write(bytes, to: dest)
+            }
+        }
+        let older = try FileManager.default.contentsOfDirectory(
             at: scopedDirectory, includingPropertiesForKeys: [.contentModificationDateKey]
-        ).filter { $0.lastPathComponent.hasPrefix(name + "-") }.sorted { a, b in
+        ).filter { $0.lastPathComponent.hasPrefix(name + "-") && !kept.contains($0.lastPathComponent) }.sorted { a, b in
             let stamp: (URL) -> Date = {
                 (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             }
             return stamp(a) > stamp(b)
         }
-        for stale in candidates.dropFirst(10) { try? FileManager.default.removeItem(at: stale) }
+        for stale in older.dropFirst(max(0, 10 - kept.count)) { try? FileManager.default.removeItem(at: stale) }
     }
 
     func snapshotURLs() -> [URL] {
@@ -134,6 +159,12 @@ struct StoreSyncHistory {
         try write(Data(scope.utf8), to: owner)
     }
 
+    func pendingMarker() throws -> Data? { try Self.existingData(at: pending) }
+
+    func restorePendingMarker(_ marker: Data?) throws {
+        if let marker { try write(marker, to: pending) } else { try clearPendingLocal() }
+    }
+
     func clearPendingLocal() throws {
         do { try FileManager.default.removeItem(at: pending) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {}
@@ -149,7 +180,7 @@ struct StoreSyncHistory {
 
     /// Removes archived historical snapshots and foreign account scopes while
     /// preserving active 3-way iCloud sync state (`LastVerifiedCloud.json`,
-    /// `PendingLocalRevision`, `KnownNumberedCopies`, and the local owner marker).
+    /// `LastUploadedCloud.json`, `PendingLocalRevision`, `KnownNumberedCopies`, and the local owner marker).
     /// Attempts every independent removal before reporting any failure.
     func purgeArchivedSnapshots() throws {
         let fm = FileManager.default

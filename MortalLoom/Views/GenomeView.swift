@@ -62,6 +62,9 @@ struct GenomeView: View {
             await vm.load()
         }
         .onDisappear { vm.cancelScans() }
+        .onChange(of: vm.isSyncingClinVar) { _, isSyncing in
+            if !isSyncing { vm.loadClinVarStatus() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .dataDidSync)) { _ in
             Task { await vm.load() }
         }

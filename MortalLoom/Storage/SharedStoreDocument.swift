@@ -113,6 +113,99 @@ enum SharedStoreDocument: Codable, Equatable {
         return try encoded(Self.object(fields))
     }
 
+    /// Compares what the user stored, ignoring sync bookkeeping.
+    static func sameContent(_ lhs: Data, _ rhs: Data) throws -> Bool {
+        var l = try parse(lhs).fields
+        var r = try parse(rhs).fields
+        l?.removeValue(forKey: replacementKey)
+        r?.removeValue(forKey: replacementKey)
+        return l == r
+    }
+
+    // MARK: - Lineage
+
+    private static let ancestorsKey = "ancestors"
+    /// Room for a device that stays offline while others keep saving.
+    static let lineageLimit = 256
+
+    private static func revisionID(_ bytes: Data) -> String { String(signature(bytes).prefix(16)) }
+
+    /// Revisions this document was built from, oldest first. Older app versions
+    /// and PortOS drop the sync marker on every edit, so a list that is present
+    /// was maintained by each writer since it began.
+    private static func ancestors(of bytes: Data) -> [String] {
+        (try? JSONDecoder().decode(LineageOnly.self, from: bytes))?.sync?.ancestors?
+            .split(separator: " ").map(String.init) ?? []
+    }
+
+    /// Reads the marker without building the whole document, which every save would pay for.
+    private struct LineageOnly: Decodable {
+        struct Marker: Decodable { let ancestors: String? }
+        let sync: Marker?
+        enum CodingKeys: String, CodingKey { case sync = "_mortalLoomSync" }
+    }
+
+    /// Record the exact revisions that a new document replaces or combines, so
+    /// that a later conflict can prove which revision two devices last shared.
+    static func recordingLineage(_ bytes: Data, replacing parents: [Data]) throws -> Data {
+        guard var fields = try parse(bytes).fields else { throw Conflict() }
+        var seen: Set<String> = []
+        let lineage = (parents.flatMap(ancestors) + parents.map(revisionID)).filter { seen.insert($0).inserted }
+        var marker = fields[replacementKey]?.fields ?? ["version": .number(1), "kind": .string("edit")]
+        marker[ancestorsKey] = .string(lineage.suffix(lineageLimit).joined(separator: " "))
+        fields[replacementKey] = .object(marker)
+        return try encoded(Self.object(fields))
+    }
+
+    /// A restored backup replaces whatever was there. It must not claim to
+    /// continue the history it was once part of.
+    static func withoutLineage(_ bytes: Data) throws -> Data {
+        ancestors(of: bytes).isEmpty ? bytes : try withoutReplacementMarker(bytes)
+    }
+
+    enum ConflictPlan: Equatable {
+        /// This device wrote `own` from `base` and can combine it with `other`.
+        case merge(base: Data, own: Data, other: Data)
+        /// The device that made the offline edit has to combine the versions.
+        case wait
+        /// Nothing proves a safe merge, so the user has to choose.
+        case review
+    }
+
+    /// `written` holds the revisions this device last wrote or verified.
+    static func conflictPlan(current: Data, conflicts: [Data], written: [Data], lastUploaded: Data?) -> ConflictPlan {
+        guard conflicts.count == 1, let conflict = conflicts.first, !written.isEmpty else { return .review }
+        if current == conflict {
+            return written.contains(current) ? .merge(base: current, own: current, other: current) : .wait
+        }
+        // Both can be ours if the app stopped after publishing a merge. Lineage
+        // then shows that the merge replaces the earlier edit.
+        guard let own = [current, conflict].first(where: { written.contains($0) && $0 != lastUploaded }) else {
+            // Without a common revision no device can merge, for example when
+            // PortOS or an older app version wrote one side. Don't wait for it.
+            let histories = [current, conflict].map { Set(ancestors(of: $0) + [revisionID($0)]) }
+            return histories[0].isDisjoint(with: histories[1]) ? .review : .wait
+        }
+        let other = own == current ? conflict : current
+        guard let base = sharedBase(own, other, uploaded: lastUploaded) else { return .review }
+        return .merge(base: base, own: own, other: other)
+    }
+
+    /// The latest revision both documents descend from. A base that only one
+    /// of them has seen would turn unseen records into deletions, and one that
+    /// is too old would bring deleted records back.
+    private static func sharedBase(_ own: Data, _ other: Data, uploaded: Data?) -> Data? {
+        let ours = Set(ancestors(of: own))
+        let theirs = Set(ancestors(of: other))
+        if ours.contains(revisionID(other)) { return other }
+        if theirs.contains(revisionID(own)) { return own }
+        guard let uploaded else { return nil }
+        let shared = ours.intersection(theirs)
+        guard shared.contains(revisionID(uploaded)),
+              shared.subtracting(ancestors(of: uploaded)) == [revisionID(uploaded)] else { return nil }
+        return uploaded
+    }
+
     /// A definite deletion wins over an unchanged copy, not an independently
     /// edited one. Differences in separate fields/rows can be combined.
     static func merge(base: Data, local: Data, cloud: Data) throws -> Data {

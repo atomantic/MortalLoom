@@ -5,7 +5,8 @@ extension Notification.Name {
     static let dataDidSync = Notification.Name("dataDidSync")
     static let cloudIdentityDidReset = Notification.Name("cloudIdentityDidReset")
     static let dataStoreNeedsRecovery = Notification.Name("dataStoreNeedsRecovery")
-    static let cloudFileMissing = Notification.Name("cloudFileMissing")
+    /// An open session started keeping edits on this device until iCloud settles.
+    static let cloudWaitDidStart = Notification.Name("cloudWaitDidStart")
     static let cloudFileRecovered = Notification.Name("cloudFileRecovered")
     /// Posted (at most once per launch) when the ubiquity container *resolves to
     /// a URL* but it cannot safely accept writes. A previously loaded store
@@ -90,6 +91,8 @@ actor DataStore {
     // the app sandbox or its iCloud account.
     private let fixtureURLs: (local: URL, cloud: URL?)?
     private let fixtureCloudStatus: (@Sendable () -> CloudStatus)?
+    private let fixtureConflictVersions: (@Sendable () -> [ConflictVersion])?
+    private let fixtureIsUploaded: (@Sendable () -> Bool)?
     private let readGenomeData: @Sendable (URL) -> Data?
     private let writeCloudData: @Sendable (Data, URL) throws -> Void
     private let renameGracePeriod: Duration
@@ -103,8 +106,17 @@ actor DataStore {
         case current, downloaded, notDownloaded, conflicted, uploading
     }
 
+    /// The parts of an unresolved `NSFileVersion` this store uses.
+    struct ConflictVersion {
+        let url: URL
+        var hasLocalContents = true
+        let markResolved: () -> Void
+    }
+
     init(fixtureURLs: (local: URL, cloud: URL?)? = nil,
          fixtureCloudStatus: (@Sendable () -> CloudStatus)? = nil,
+         fixtureConflictVersions: (@Sendable () -> [ConflictVersion])? = nil,
+         fixtureIsUploaded: (@Sendable () -> Bool)? = nil,
          renameGracePeriod: Duration = .seconds(5),
          readGenomeData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) },
          writeCloudData: @escaping @Sendable (Data, URL) throws -> Void = {
@@ -131,6 +143,8 @@ actor DataStore {
             self.widgetClearer = nil
         }
         self.fixtureCloudStatus = fixtureCloudStatus
+        self.fixtureConflictVersions = fixtureConflictVersions
+        self.fixtureIsUploaded = fixtureIsUploaded
         guard fixtureURLs == nil else { return }
         // The resolved ubiquity-container URL and the reachability probe are
         // cached for the session (see `cachedUbiquityURL` / `isICloudReachable`).
@@ -189,7 +203,7 @@ actor DataStore {
     private var recoveryReason: RecoveryReason = .unreadable
     private var lastPublishedCloudBytes: Data?
     enum CloudWait: Sendable {
-        case updating, missingFile
+        case updating, missingFile, conflict
     }
     // A verified local session can be loaded while we still await iCloud.
     private var cloudWait: CloudWait? {
@@ -224,7 +238,9 @@ actor DataStore {
         if cloudWait != nil { return .waitingForDownload }
         guard let url = iCloudURL else { return .localOnly }
         switch try? cloudStatus(at: url) {
-        case .conflicted: return .recoveryRequired
+        case .conflicted:
+            let conflict = try? syncHistory().flatMap { try inspectConflict(at: url, history: $0) }
+            return conflict?.plan == .review ? .recoveryRequired : .waitingForDownload
         case .uploading: return .pendingUpload
         case .notDownloaded, .downloaded, nil: return .waitingForDownload
         case .current: break
@@ -245,6 +261,7 @@ actor DataStore {
 
     enum RecoveryReason: Sendable, Equatable {
         case unreadable, unexpectedReduction, divergentEdits, accountChanged, historyUnavailable, missingCloudFile
+        case conflictingVersions
     }
 
     func currentRecoveryReason() -> RecoveryReason { recoveryReason }
@@ -253,6 +270,7 @@ actor DataStore {
         case missing
         case readable(AppData, Data)
         case waiting
+        case conflicted
         case unavailable
     }
     /// When true, save() keeps data in memory only and NEVER writes to local
@@ -697,6 +715,34 @@ actor DataStore {
         return values.isUbiquitousItem == true || exists ? .notDownloaded : .current
     }
 
+    private func conflictVersions(at url: URL) -> [ConflictVersion] {
+        if fixtureURLs != nil { return fixtureConflictVersions?() ?? [] }
+        return (NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []).map { version in
+            ConflictVersion(url: version.url, hasLocalContents: version.hasLocalContents,
+                            markResolved: { version.isResolved = true })
+        }
+    }
+
+    private func isUploaded(at resourceURL: URL) -> Bool {
+        if fixtureURLs != nil { return fixtureIsUploaded?() ?? false }
+        var url = resourceURL
+        url.removeAllCachedResourceValues()
+        let values = try? url.resourceValues(forKeys: [
+            .ubiquitousItemIsUploadedKey, .ubiquitousItemHasUnresolvedConflictsKey
+        ])
+        return values?.ubiquitousItemIsUploaded == true && values?.ubiquitousItemHasUnresolvedConflicts != true
+    }
+
+    /// Keep a merge base for a later conflict. Reading the file again afterwards
+    /// ties the upload state to these exact bytes. A missed snapshot is safe:
+    /// document lineage shows that the older one no longer fits.
+    private func rememberIfUploaded(_ bytes: Data, at url: URL, history: StoreSyncHistory?) {
+        guard let history, history.lastUploaded() != bytes, isUploaded(at: url),
+              (try? Data(contentsOf: url)) == bytes else { return }
+        do { try history.rememberUploaded(bytes) }
+        catch { logger.warning("☁️ Could not keep the uploaded iCloud revision") }
+    }
+
     private func readStoreFile(_ url: URL, cloud: Bool = false) -> FileRead {
         do {
             let status = cloud ? try cloudStatus(at: url) : .current
@@ -709,7 +755,7 @@ actor DataStore {
                     if fixtureURLs == nil { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
                     return .waiting
                 case .conflicted:
-                    return .unavailable
+                    return .conflicted
                 }
             }
             let bytes = try Data(contentsOf: url)
@@ -788,6 +834,7 @@ actor DataStore {
                 blockWritesForRecovery()
                 return data
             }
+            rememberIfUploaded(bytes, at: cloudURL, history: history)
             let previous = history?.lastVerified()
             let localBytes: Data?
             if case .readable(_, let bytes) = local { localBytes = bytes } else { localBytes = nil }
@@ -801,7 +848,7 @@ actor DataStore {
                 } else {
                     candidate = bytes
                     if let localBytes, localBytes != previous, localBytes != bytes,
-                       try SharedStoreDocument.parse(localBytes) != SharedStoreDocument.parse(bytes) {
+                       try !SharedStoreDocument.sameContent(localBytes, bytes) {
                         // A divergent unmarked copy is not proof of pending
                         // intent (e.g. a crash after a confirmed cloud reset).
                         // Keep it even when cloud has a newer timestamp.
@@ -845,6 +892,15 @@ actor DataStore {
             acceptLocal(local)
         case .waiting:
             openWhileWaiting(.updating, local: local, history: history)
+        case .conflicted:
+            switch settleConflict(at: cloudURL) {
+            case .settled: rememberNumberedCopies(beside: cloudURL, history: history)
+            case .waiting:
+                openWhileWaiting(.conflict, local: local, history: history)
+                // With no trusted copy to work from, let the user choose.
+                if !loaded { blockWritesForRecovery(.conflictingVersions) }
+            case .blocked: break
+            }
         case .unavailable:
             blockWritesForRecovery()
         }
@@ -875,7 +931,7 @@ actor DataStore {
         switch local {
         case .readable(let decoded, let bytes): data = decoded; rawDocument = bytes
         case .missing: data = .empty; rawDocument = nil
-        case .waiting, .unavailable:
+        case .waiting, .conflicted, .unavailable:
             blockWritesForRecovery()
             return
         }
@@ -930,9 +986,13 @@ actor DataStore {
         defer { purgeRemovedGenomeCopies() }
         if needsRecovery {
             // A device without a trusted local session can also benefit from
-            // another device repairing the name. Other recovery barriers stay up.
-            guard recoveryReason == .missingCloudFile, let url = iCloudURL else { return false }
-            if case .missing = readStoreFile(url, cloud: true) { attemptRenameRepair(at: url) }
+            // another device repairing the name, or combining the versions of
+            // a conflict. Other recovery barriers stay up.
+            guard recoveryReason == .missingCloudFile || recoveryReason == .conflictingVersions,
+                  let url = iCloudURL else { return false }
+            if recoveryReason == .missingCloudFile, case .missing = readStoreFile(url, cloud: true) {
+                attemptRenameRepair(at: url)
+            }
             guard case .readable = readStoreFile(url, cloud: true) else { return false }
             needsRecovery = false
             loaded = false
@@ -944,7 +1004,7 @@ actor DataStore {
         guard let cloudURL = iCloudURL else { return !wasLoaded }
         var cloud = readStoreFile(cloudURL, cloud: true)
         if case .missing = cloud, case .present = cloudBaseline {
-            enterMissingFileMode()
+            enterCloudWait(.missingFile)
             if attemptRenameRepair(at: cloudURL) {
                 cloud = readStoreFile(cloudURL, cloud: true)
             }
@@ -954,6 +1014,7 @@ actor DataStore {
             // Even an unchanged revision ends a local session. Notify the UI
             // so it can dismiss the notice and resume automatic imports.
             cloudWait = nil
+            rememberIfUploaded(bytes, at: cloudURL, history: try? syncHistory())
             if cloudBaseline == .present(bytes) {
                 return publishPendingEditIfNeeded(against: bytes) || !wasLoaded || previousWait != nil
             }
@@ -969,6 +1030,14 @@ actor DataStore {
         case .waiting:
             if cloudWait != nil { cloudWait = .updating }
             return !wasLoaded || previousWait != cloudWait
+        case .conflicted:
+            switch settleConflict(at: cloudURL) {
+            case .settled: return true
+            case .waiting:
+                enterCloudWait(.conflict)
+                return !wasLoaded || previousWait != cloudWait
+            case .blocked: return false
+            }
         case .unavailable:
             blockWritesForRecovery()
             return false
@@ -982,8 +1051,7 @@ actor DataStore {
         guard let rawDocument, rawDocument != baseline,
               let history = try? syncHistory(), history.isPendingLocal(rawDocument) else { return false }
         if let baseline {
-            guard let local = try? SharedStoreDocument.parse(rawDocument),
-                  let cloud = try? SharedStoreDocument.parse(baseline), local != cloud else { return false }
+            guard (try? SharedStoreDocument.sameContent(rawDocument, baseline)) == false else { return false }
         }
         return save(data, replacementBackupReason: nil, fromMonitor: true)
     }
@@ -1036,6 +1104,148 @@ actor DataStore {
         }
     }
 
+    private enum ConflictOutcome { case settled, waiting, blocked }
+    private struct UnreadableVersion: Error {}
+
+    private struct CloudConflict {
+        let current: Data
+        let others: [Data]
+        let versions: [ConflictVersion]
+        let pending: Data?
+        let plan: SharedStoreDocument.ConflictPlan
+    }
+
+    /// Nil while iCloud is still delivering a version, or still reports a
+    /// conflict that was just settled.
+    private func inspectConflict(at url: URL, history: StoreSyncHistory) throws -> CloudConflict? {
+        let versions = conflictVersions(at: url)
+        guard !versions.isEmpty, versions.allSatisfy(\.hasLocalContents) else { return nil }
+        guard let current = try? Data(contentsOf: url) else { throw UnreadableVersion() }
+        let others = try versions.map { version in
+            guard let bytes = try? Data(contentsOf: version.url) else { throw UnreadableVersion() }
+            return bytes
+        }
+        var pending: Data?
+        if let bytes = try? Data(contentsOf: localURL), history.isPendingLocal(bytes) { pending = bytes }
+        let plan = SharedStoreDocument.conflictPlan(
+            current: current, conflicts: others,
+            // A pending copy matches when the app stopped between writing the
+            // cloud file and recording it.
+            written: history.lastVerified().map { [$0] + (pending.map { [$0] } ?? []) } ?? [],
+            lastUploaded: history.lastUploaded())
+        return CloudConflict(current: current, others: others, versions: versions, pending: pending, plan: plan)
+    }
+
+    private func archive(_ conflict: CloudConflict, in history: StoreSyncHistory) throws {
+        try history.preserveCandidates([conflict.current] + conflict.others, as: "ArchivedCloudConflict")
+    }
+
+    private func blockForConflict(_ error: Error) {
+        blockWritesForRecovery(error is SharedStoreDocument.Conflict ? .conflictingVersions
+                               : error is UnreadableVersion ? .unreadable : .historyUnavailable)
+    }
+
+    /// Combine two devices' edits when this device made the offline one and the
+    /// revision they started from is known. Otherwise change nothing.
+    private func settleConflict(at cloudURL: URL) -> ConflictOutcome {
+        do {
+            guard let history = try syncHistory() else { throw SharedStoreDocument.Conflict() }
+            guard try history.matchesLocalOwner() else {
+                blockWritesForRecovery(.accountChanged)
+                return .blocked
+            }
+            // Don't claim the file for writing on every retry while waiting.
+            guard let conflict = try inspectConflict(at: cloudURL, history: history),
+                  conflict.plan != .wait else { return .waiting }
+            var result: Result<ConflictOutcome, Error> = .success(.waiting)
+            var error: NSError?
+            NSFileCoordinator().coordinate(writingItemAt: cloudURL, options: [], error: &error) { url in
+                result = Result { try combineVersions(at: url, history: history) }
+            }
+            return try result.get()
+        } catch {
+            blockForConflict(error)
+            return .blocked
+        }
+    }
+
+    /// Call only inside a coordinated write of the cloud file.
+    private func combineVersions(at url: URL, history: StoreSyncHistory) throws -> ConflictOutcome {
+        guard try cloudStatus(at: url) == .conflicted,
+              let conflict = try inspectConflict(at: url, history: history), conflict.plan != .wait else { return .waiting }
+        try archive(conflict, in: history)
+        guard case .merge(let base, let own, let other) = conflict.plan,
+              let remote = try? JSONDecoder().decode(AppData.self, from: other) else { throw SharedStoreDocument.Conflict() }
+        guard acceptsRemote(remote, bytes: other, against: base) else { return .blocked }
+
+        let local: Data?
+        switch readStoreFile(localURL) {
+        case .readable(_, let bytes): local = bytes
+        case .missing: local = nil
+        default: throw UnreadableVersion()
+        }
+        let combined: Data
+        do {
+            combined = try combine(conflict, base: base, own: own, other: other, verified: history.lastVerified())
+        } catch {
+            if let pending = conflict.pending { try history.preserveCandidate(pending, as: "ConflictingEdit") }
+            throw SharedStoreDocument.Conflict()
+        }
+        if let local, local != conflict.pending, local != history.lastVerified() {
+            try history.preserveCandidate(local, as: "UnpublishedLocalCopy")
+        }
+
+        // The same order as a save: a durable local copy first, then the
+        // verified cloud bytes. The conflict is resolved only after both.
+        guard writePendingLocal(combined, history: history) else {
+            return needsRecovery ? .blocked : .waiting
+        }
+        if combined != conflict.current {
+            do {
+                try writeCloudData(combined, url)
+                guard try Data(contentsOf: url) == combined else { throw CocoaError(.fileWriteUnknown) }
+            } catch {
+                isICloudReachable = nil
+                noteICloudUnavailable()
+                return .waiting
+            }
+        }
+        lastPublishedCloudBytes = combined
+        try installRemote(combined, baseline: combined, history: history)
+        for version in conflict.versions { version.markResolved() }
+        cloudWait = nil
+        loaded = true
+        logger.info("☁️ combined separate edits from two devices")
+        return .settled
+    }
+
+    private func combine(_ conflict: CloudConflict, base: Data, own: Data, other: Data, verified: Data?) throws -> Data {
+        let parents = [conflict.current] + conflict.others
+        var combined: Data
+        if base == other {
+            combined = own
+        } else if base == own {
+            combined = other
+        } else {
+            // iCloud shows every device the same current version. Merging in that
+            // order gives the same bytes if two devices settle this at once.
+            let merged = try SharedStoreDocument.merge(base: base, local: conflict.others[0], cloud: conflict.current)
+            combined = try SharedStoreDocument.recordingLineage(
+                SharedStoreDocument.withoutReplacementMarker(merged), replacing: parents)
+        }
+        // Edits queued on this device started from its last verified revision.
+        if let pending = conflict.pending, pending != own {
+            guard let verified else { throw SharedStoreDocument.Conflict() }
+            let merged = try SharedStoreDocument.merge(base: verified, local: pending, cloud: combined)
+            combined = try SharedStoreDocument.recordingLineage(
+                SharedStoreDocument.withoutReplacementMarker(merged), replacing: parents)
+        }
+        guard (try? JSONDecoder().decode(AppData.self, from: combined))?.hasUniqueGoalIDs == true else {
+            throw SharedStoreDocument.Conflict()
+        }
+        return combined
+    }
+
     private func encode(_ value: AppData) throws -> Data {
         try SharedStoreDocument.encoded(value)
     }
@@ -1082,7 +1292,15 @@ actor DataStore {
                     before.healthMetrics = []
                     after.healthMetrics = []
                 }
-                encoded = try SharedStoreDocument.applyingNativeChange(from: encode(before), to: encode(after), over: rawDocument)
+                let (from, to) = (try encode(before), try encode(after))
+                encoded = try SharedStoreDocument.applyingNativeChange(from: from, to: to, over: rawDocument)
+                // An edit that changes nothing, or undoes a queued one, isn't a
+                // new revision. Comparing parses both documents, so skip it for
+                // a real change to the synced copy, which can't match.
+                if case .present(let base) = cloudBaseline, from == to || rawDocument != base,
+                   try SharedStoreDocument.sameContent(encoded, base) {
+                    encoded = base
+                }
             } else {
                 encoded = try encode(newData)
             }
@@ -1110,14 +1328,8 @@ actor DataStore {
         }
         let cloudURL = iCloudURL
         if cloudWait != nil {
-            // Keep user edits durable across launches without writing stale
-            // bytes to iCloud. Only a current, reconciled read ends this mode.
-            guard let history,
-                  case .present(let base) = cloudBaseline, history.lastVerified() == base else {
-                noteICloudDeferred()
-                return false
-            }
-            savedLocally = writePendingLocal(encoded, history: history)
+            // Only a current, reconciled read ends this mode.
+            savedLocally = queueWhileWaiting(encoded, history: history)
         } else if let cloudURL {
             if ensureICloudReachable(cloudURL) {
                 let coordinator = NSFileCoordinator()
@@ -1127,6 +1339,7 @@ actor DataStore {
                     var rebasedCloudBytes: Data?
                     switch readStoreFile(url, cloud: true) {
                     case .readable(let remote, let bytes):
+                        rememberIfUploaded(bytes, at: url, history: history)
                         needsRebase = cloudBaseline != .present(bytes)
                         if needsRebase {
                             do {
@@ -1174,15 +1387,24 @@ actor DataStore {
                             blockWritesForRecovery(.historyUnavailable)
                             return
                         }
-                    case .missing:
-                        if case .present(let base) = cloudBaseline {
-                            enterMissingFileMode()
-                            guard replacementBackupReason == nil, let history,
-                                  history.lastVerified() == base else {
-                                noteICloudDeferred()
-                                return
+                        do {
+                            if try needsRebase && SharedStoreDocument.sameContent(encoded, bytes) {
+                                encoded = bytes
+                            } else if encoded != bytes {
+                                encoded = try SharedStoreDocument.recordingLineage(encoded, replacing: [bytes])
                             }
-                            savedLocally = writePendingLocal(encoded, history: history)
+                        } catch {
+                            blockWritesForRecovery(.divergentEdits)
+                            return
+                        }
+                    case .missing:
+                        if case .present = cloudBaseline {
+                            enterCloudWait(.missingFile)
+                            if replacementBackupReason == nil {
+                                savedLocally = queueWhileWaiting(encoded, history: history)
+                            } else {
+                                noteICloudDeferred()
+                            }
                             return
                         }
                         guard cloudBaseline == .missing,
@@ -1192,6 +1414,26 @@ actor DataStore {
                         }
                     case .waiting:
                         noteICloudDeferred()
+                        return
+                    case .conflicted:
+                        // The caller's draft predates the other version. Queue
+                        // it here and let the next reload combine everything.
+                        do {
+                            guard let history else { throw SharedStoreDocument.Conflict() }
+                            if let conflict = try inspectConflict(at: url, history: history), conflict.plan == .review {
+                                try archive(conflict, in: history)
+                                try history.preserveCandidate(encoded, as: "ConflictingEdit")
+                                throw SharedStoreDocument.Conflict()
+                            }
+                            enterCloudWait(.conflict)
+                            if replacementBackupReason == nil {
+                                savedLocally = queueWhileWaiting(encoded, history: history)
+                            } else {
+                                noteICloudDeferred()
+                            }
+                        } catch {
+                            blockForConflict(error)
+                        }
                         return
                     case .unavailable:
                         blockWritesForRecovery()
@@ -1260,16 +1502,31 @@ actor DataStore {
         return replacementBackupReason == nil || cloudURL == nil || savedToCloud
     }
 
+    /// Keep an edit durable across launches without writing to iCloud.
+    private func queueWhileWaiting(_ bytes: Data, history: StoreSyncHistory?) -> Bool {
+        guard let history, case .present(let base) = cloudBaseline, history.lastVerified() == base else {
+            noteICloudDeferred()
+            return false
+        }
+        return writePendingLocal(bytes, history: history)
+    }
+
     private func writePendingLocal(_ bytes: Data, history: StoreSyncHistory?) -> Bool {
+        // A failed second edit must not orphan the first, still on disk. The
+        // loaded copy can lag behind the disk, so put back the marker itself.
+        let previous: Data?
+        do { previous = try history?.pendingMarker() } catch {
+            // It may still name a queued edit, so don't replace or remove it.
+            blockWritesForRecovery(.historyUnavailable)
+            return false
+        }
         do {
-            let previous = rawDocument.flatMap { history?.isPendingLocal($0) == true ? $0 : nil }
             try history?.markPendingLocal(bytes)
             if writeLocal(bytes) { return true }
-            // A failed second edit must not orphan the first, still on disk.
-            if let previous { try history?.markPendingLocal(previous) }
-            else { try history?.clearPendingLocal() }
+            try history?.restorePendingMarker(previous)
             return false
         } catch {
+            try? history?.restorePendingMarker(previous)
             blockWritesForRecovery(.historyUnavailable)
             return false
         }
@@ -2359,12 +2616,12 @@ actor DataStore {
         let isNumberedCloudCopy: Bool
     }
 
-    private func enterMissingFileMode() {
-        guard cloudWait != .missingFile else { return }
-        cloudWait = .missingFile
+    private func enterCloudWait(_ reason: CloudWait) {
+        guard cloudWait != reason else { return }
+        cloudWait = reason
         if fixtureURLs == nil {
             Task { @MainActor in
-                NotificationCenter.default.post(name: .cloudFileMissing, object: nil)
+                NotificationCenter.default.post(name: .cloudWaitDidStart, object: nil)
             }
         }
     }
@@ -2475,15 +2732,18 @@ actor DataStore {
               let history = try? syncHistory(), (try? history.matchesLocalOwner()) == true,
               history.lastVerified() == base,
               rawDocument == base || history.isPendingLocal(rawDocument),
-              (try? Data(contentsOf: localURL)) == rawDocument else { return false }
+              (try? Data(contentsOf: localURL)) == rawDocument,
+              let bytes = rawDocument == base ? base
+                : try? SharedStoreDocument.recordingLineage(
+                    SharedStoreDocument.withoutReplacementMarker(rawDocument), replacing: [base]) else { return false }
 
         var error: NSError?
         var created = false
         NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &error) { target in
             guard case .missing = readStoreFile(target, cloud: true) else { return }
             do {
-                try RenamedCloudDocument.create(rawDocument, at: target)
-                lastPublishedCloudBytes = rawDocument
+                try RenamedCloudDocument.create(bytes, at: target)
+                lastPublishedCloudBytes = bytes
                 created = true
             } catch {
                 logger.error("☁️ Could not recreate the missing iCloud file")
@@ -2530,11 +2790,8 @@ actor DataStore {
                    let bytes = try? Data(contentsOf: url) {
                     try? history.preserveCandidate(bytes, as: "ReviewedCloudCopy")
                 }
-                for conflict in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] {
-                    if let bytes = try? Data(contentsOf: conflict.url) {
-                        try? history.preserveCandidate(bytes, as: "ArchivedCloudConflict")
-                    }
-                }
+                let conflicts = conflictVersions(at: url).compactMap { try? Data(contentsOf: $0.url) }
+                try? history.preserveCandidates(conflicts, as: "ArchivedCloudConflict")
             }
         }
         let legacyFolders = (try? fm.contentsOfDirectory(at: recoveryBackupsDirectory, includingPropertiesForKeys: nil)) ?? []
@@ -2570,39 +2827,79 @@ actor DataStore {
     /// What `recoverLastKnownGood` would use, or nil if there is nothing to offer.
     func recoveryOffer() -> RecoverySource? { recoveryCopy()?.source }
 
-    private var reviewedCloudRecoveryBytes: Data?
+    private struct CloudReview: Equatable {
+        let current: Data
+        let conflicts: Set<Data>
+    }
+    private var reviewedCloud: CloudReview?
 
-    /// Confirm what can be selected before presenting an explicit recovery
-    /// choice, then pin that exact revision until the user decides.
-    func canAcceptCurrentCloudForRecovery() -> Bool {
-        reviewedCloudRecoveryBytes = nil
-        guard needsRecovery, recoveryReason == .unexpectedReduction || recoveryReason == .divergentEdits,
-              let cloudURL = iCloudURL,
-              case .readable(_, let bytes) = readStoreFile(cloudURL, cloud: true) else { return false }
-        reviewedCloudRecoveryBytes = bytes
+    /// The device that made the other edit may never come back. Let the user
+    /// stop waiting and choose a version. Queued edits stay on this device.
+    func reviewConflict() -> Bool {
+        guard loaded, !needsRecovery, cloudWait == .conflict else { return false }
+        blockWritesForRecovery(.conflictingVersions)
         return true
     }
 
-    /// Discard neither source. Keep the last verified local revision and
-    /// switch this device to the reviewed cloud snapshot without writing it.
-    func acceptCurrentCloudForRecovery() -> Bool {
-        guard needsRecovery, let expected = reviewedCloudRecoveryBytes,
-              let cloudURL = iCloudURL,
-              case .readable(_, let latest) = readStoreFile(cloudURL, cloud: true), latest == expected else { return false }
-        do {
-            guard let history = try syncHistory(), try history.matchesLocalOwner() else { return false }
-            if case .readable(_, let local) = readStoreFile(localURL), local != latest {
-                try history.preserveCandidate(local, as: "LocalBeforeCloudAcceptance")
-            }
-            try installRemote(latest, baseline: latest, history: history)
-            needsRecovery = false
-            loaded = true
-            reviewedCloudRecoveryBytes = nil
-            publishWidgetSnapshot()
-            return true
-        } catch {
-            return false
+    /// Confirm what can be selected before presenting an explicit recovery
+    /// choice, then pin those exact versions until the user decides.
+    func canAcceptCurrentCloudForRecovery() -> Bool {
+        reviewedCloud = nil
+        guard needsRecovery,
+              [.unexpectedReduction, .divergentEdits, .conflictingVersions].contains(recoveryReason),
+              let cloudURL = iCloudURL, let review = cloudForReview(at: cloudURL) else { return false }
+        reviewedCloud = review
+        return true
+    }
+
+    /// iCloud keeps one version of a conflict as the current file.
+    private func cloudForReview(at url: URL) -> CloudReview? {
+        switch readStoreFile(url, cloud: true) {
+        case .readable(_, let bytes): return CloudReview(current: bytes, conflicts: [])
+        case .conflicted:
+            let versions = conflictVersions(at: url)
+            let conflicts = versions.compactMap { $0.hasLocalContents ? try? Data(contentsOf: $0.url) : nil }
+            // iCloud can flag a conflict before it lists the versions. There
+            // is nothing to choose between or resolve until it does.
+            guard !versions.isEmpty, conflicts.count == versions.count, let bytes = try? Data(contentsOf: url),
+                  (try? JSONDecoder().decode(AppData.self, from: bytes)) != nil else { return nil }
+            return CloudReview(current: bytes, conflicts: Set(conflicts))
+        case .missing, .waiting, .unavailable: return nil
         }
+    }
+
+    /// Discard no source. Keep the last verified local revision and any other
+    /// conflict versions, then switch this device to the reviewed cloud
+    /// snapshot without writing it.
+    func acceptCurrentCloudForRecovery() -> Bool {
+        guard needsRecovery, let reviewed = reviewedCloud, let cloudURL = iCloudURL else { return false }
+        let expected = reviewed.current
+        var accepted = false
+        var error: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: cloudURL, options: [], error: &error) { url in
+            guard cloudForReview(at: url) == reviewed else { return }
+            do {
+                guard let history = try syncHistory(), try history.matchesLocalOwner() else { return }
+                let versions = conflictVersions(at: url)
+                try history.preserveCandidates(versions.map { try Data(contentsOf: $0.url) },
+                                               as: "ArchivedCloudConflict")
+                if case .readable(_, let local) = readStoreFile(localURL), local != expected {
+                    try history.preserveCandidate(local, as: "LocalBeforeCloudAcceptance")
+                }
+                try installRemote(expected, baseline: expected, history: history)
+                for version in versions { version.markResolved() }
+                accepted = true
+            } catch {
+                logger.error("💾 Could not switch to the current iCloud copy")
+            }
+        }
+        guard accepted else { return false }
+        cloudWait = nil
+        needsRecovery = false
+        loaded = true
+        reviewedCloud = nil
+        publishWidgetSnapshot()
+        return true
     }
 
     /// Refuses if the copy is no longer the kind the user confirmed.
@@ -2639,6 +2936,7 @@ actor DataStore {
         let folder = recoveryBackupsDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var restoredBytes = backup
         do {
+            restoredBytes = try SharedStoreDocument.withoutLineage(backup)
             if let cloudURL, !ensureICloudReachable(cloudURL) { return false }
             try fm.createPrivateExcludedDirectory(at: recoveryBackupsDirectory)
             try fm.createPrivateExcludedDirectory(at: folder)
@@ -2661,7 +2959,7 @@ actor DataStore {
                         case .current, .conflicted: break
                         }
                         try preserveRecoveryCopy(at: url, in: folder, as: "iCloud.json")
-                        let conflicts = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
+                        let conflicts = conflictVersions(at: url)
                         for (index, conflict) in conflicts.enumerated() {
                             let original = try Data(contentsOf: conflict.url)
                             try writeRecoveryCopy(original, to: folder.appendingPathComponent("iCloud Conflict \(index + 1).json"))
@@ -2681,7 +2979,7 @@ actor DataStore {
                             try history.rememberCloud(restoredBytes)
                             try history.clearPendingLocal()
                         }
-                        for conflict in conflicts { conflict.isResolved = true }
+                        for conflict in conflicts { conflict.markResolved() }
                     } catch { writeError = error }
                 }
                 if let error = writeError ?? coordinationError { throw error }
