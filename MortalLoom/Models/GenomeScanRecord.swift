@@ -16,11 +16,19 @@ struct GenomeScanRecord: Codable, Sendable {
     /// Bump whenever curated marker rules change, so saved counts are redone.
     static let currentRulesRevision = 2
 
-    struct CategoryRisk: Codable, Sendable {
+    struct CategoryRisk: Codable, Sendable, Equatable {
         let beneficial: Int
         let typical: Int
         let concern: Int
         let majorConcern: Int
+    }
+
+    /// Whether both records hold the same findings. `scannedAt` is ignored:
+    /// rescanning an unchanged genome must not count as a change.
+    func hasSameResults(as other: GenomeScanRecord) -> Bool {
+        apoeHaplotype == other.apoeHaplotype
+            && apoeStatus == other.apoeStatus
+            && categoryRisks == other.categoryRisks
     }
 
     /// Build a GenomeScanRecord from a live GenomeScanSummary.
