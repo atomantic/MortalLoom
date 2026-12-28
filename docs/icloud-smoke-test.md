@@ -40,15 +40,17 @@ Use a second test iPhone, or erase the test phone, signed in to account **A**. K
 
 - [ ] **Restored copy waits for iCloud.** Note the goals on both devices, then back up the phone with a Finder backup or iCloud Backup. Add a goal `QA After Backup` on Mac and let it upload. Restore the backup to the erased or second phone, open MortalLoom as soon as it appears and leave it active. It must not report a different account. It may show **Checking iCloud copies** first, and then opens without a tap once the file arrives. Expect `QA After Backup`, no onboarding, no edit that reverts the Mac and no `MortalLoom 2.json` or conflict in the container. **Settings → Browse iCloud Recovery Copies…** should list the older restored copy as **Earlier local copy**. Do not choose **Restore This Device’s Copy…** during this check. Record whether the waiting screen appeared. Mark **Blocked** if the file arrived before the first launch.
 
-## Genome deletion
+## Genome replacement and deletion
 
-Use only a synthetic variant file and the disposable test account. Run Reset All Data last.
+Use two synthetic variant files with distinct variant counts and different known findings. Keep the Genome page open on the receiving device. Run Reset All Data last.
 
+- [ ] **Replace a scan.** Import the first file on the phone and wait for both devices to show it. Import the second file on the Mac. If the new scan arrives before its file, the phone should show a waiting message and clear the old findings. When the file arrives, check that the phone refreshes without reopening the page. The variant count and visit PDF should reflect only the second file. Compare `genomeScanRecord.importID` in fresh exports on both devices with the `genomeImportID` comment in the test file in iCloud. If the waiting state was too short to observe, record that part as **Blocked**.
+- [ ] **Replace while offline.** Disconnect the phone and import the first file there. Quit and reopen the app while still offline. Reconnect. Confirm both devices agree on the import ID and findings. An older file on the Mac must not overwrite the phone's new scan.
 - [ ] Import the file on the phone. After the scan appears on the Mac, disconnect the Mac and import again there. Use **Remove Genome Data** on the phone. Reconnect the Mac and confirm the scan and raw file disappear on both devices even if the offline copy uploads late. Relaunch both apps and check again.
 - [ ] **Restore a pre-deletion export.** With three test goals present, import the synthetic file again. Keep a private Mac export that includes the scan. Remove the genome on the phone and wait for both devices to reflect the deletion. Record `genomeDataRemovedAt` from a new export. Repeat the three-goal recovery check above, this time choosing the export with the scan. After sync and relaunch, verify the three goals returned, the deletion marker did not decrease, neither export contains `genomeScanRecord`, and neither device shows the deleted scan or raw file.
 - [ ] After both devices see the deletion, reimport. Confirm the scan survives sync and relaunch. In the test container, duplicate the raw file as `genome-raw 2.txt`. Check that **Remove Genome Data** removes both files. Repeat with **Reset All Data**.
 
-New copies store the deletion marker observed at import in a leading comment. Only older, unmarked copies use file modification dates. The simulator tests exercise clock skew without changing device clocks.
+New files start with comments containing the deletion marker and a random import ID. A matching ID ties a saved scan to its raw file. Only older, unmarked copies use file modification dates to check for deletion. The simulator tests exercise clock skew without changing device clocks.
 
 ## Record results
 
