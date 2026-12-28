@@ -373,7 +373,7 @@ struct LifestyleView: View {
                 )
             }
 
-            Text("Optional. Income and education are among the strongest non-biological predictors of longevity. Stored only on your device.")
+            Text("Optional. Income and education are among the strongest non-biological predictors of longevity. Stored on your device and in your personal iCloud.")
                 .font(.caption)
                 .foregroundColor(.textMuted)
 
