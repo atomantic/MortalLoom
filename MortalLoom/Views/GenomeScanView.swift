@@ -61,6 +61,8 @@ struct GenomeScanView: View {
                     }
                     .accessibilityLabel("Import genome file")
                     .accessibilityHint("Upload raw genome data from 23andMe or AncestryDNA")
+                    .disabled(vm.isImporting)
+                    .opacity(vm.isImporting ? 0.5 : 1)
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity)
@@ -92,6 +94,8 @@ struct GenomeScanView: View {
                                 .font(.caption)
                                 .foregroundColor(.accentColor)
                         }
+                        .disabled(vm.isImporting)
+                        .opacity(vm.isImporting ? 0.5 : 1)
                         removeButton
                     }
 
@@ -140,6 +144,11 @@ struct GenomeScanView: View {
                 }
             }
 
+            if vm.isImporting {
+                progressRow("Importing genome file...")
+                    .frame(maxWidth: .infinity)
+            }
+
             if let error = vm.importError {
                 Text(error)
                     .font(.caption)
@@ -170,15 +179,19 @@ struct GenomeScanView: View {
     // MARK: - Scanning Indicator
 
     private var scanningIndicator: some View {
+        progressRow("Scanning your genome markers...")
+            .frame(maxWidth: .infinity)
+            .padding()
+            .cardStyle()
+    }
+
+    private func progressRow(_ label: LocalizedStringKey) -> some View {
         HStack(spacing: 10) {
             ProgressView()
-            Text("Scanning your genome markers...")
+            Text(label)
                 .font(.subheadline)
                 .foregroundColor(.textSecondary)
         }
-        .frame(maxWidth: .infinity)
-        .padding()
-        .cardStyle()
     }
 
     // MARK: - APOE Section
