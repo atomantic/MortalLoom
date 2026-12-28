@@ -617,7 +617,7 @@ struct GenomeScanCache: Sendable {
             clear()
             return await scan()
         }
-        let (kept, clears) = state.withLock { $0 }
+        let (kept, clears) = state.withLock { ($0.entry, $0.clears) }
         if let kept, kept.stamp == current,
            kept.result.clinvarSyncedAt == clinvarSyncedAt {
             return kept.result

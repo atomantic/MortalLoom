@@ -81,7 +81,7 @@ final class OverviewViewModelTests: XCTestCase {
         let cache = GenomeScanCache()
         let scans = OSAllocatedUnfairLock(initialState: 0)
         let summary = GenomeScanSummary(markerResults: [], apoeResult: nil, scannedAt: Date(), statusCounts: [:])
-        func stamp(_ time: TimeInterval, revision: Int = 0) -> DataStore.GenomeScanStamp {
+        @Sendable func stamp(_ time: TimeInterval, revision: Int = 0) -> DataStore.GenomeScanStamp {
             .init(scannedAt: Date(timeIntervalSince1970: time), revision: revision, removedAt: nil, files: [])
         }
         /// Runs one load and reports how many scans have happened so far.
