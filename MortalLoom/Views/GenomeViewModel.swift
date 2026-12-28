@@ -90,8 +90,14 @@ final class GenomeViewModel {
     var isSyncingClinVar: Bool { clinvarSync.isSyncing }
     var clinvarProgress: String { clinvarSync.progress }
     var clinvarError: String? {
-        clinvarDeleteFailed ? "Couldn’t remove all ClinVar files. Please try again." : clinvarSync.error
+        if clinvarDeleteFailed { return "Couldn’t remove all ClinVar files. Please try again." }
+        if clinvarLoadFailed {
+            return "Couldn’t read the ClinVar database. Any matches shown may be out of date. Reopen this tab to retry."
+        }
+        return clinvarSync.error
     }
+    /// The last scan couldn't read the index, so an empty result means nothing.
+    private(set) var clinvarLoadFailed = false
     var clinvarDeleteFailed = false
     /// False until the first status check lands.
     private(set) var hasCheckedClinVar = false
@@ -785,6 +791,7 @@ final class GenomeViewModel {
     private func clearClinVarResults() {
         cancelClinVarScan()
         matchedIndexKey = nil
+        clinvarLoadFailed = false
         let hadState = !clinvarHits.isEmpty || !themeDisplayLimits.isEmpty || !expandedThemes.isEmpty || {
             if case .clinvar = selectedFinding { return true }
             return false
@@ -807,6 +814,7 @@ final class GenomeViewModel {
         // two tasks to set clinvarHits from different variant sets (#30).
         cancelClinVarScan()
         scanningIndexKey = key
+        clinvarLoadFailed = false
 
         let variants = allGenomeVariants
         clinvarScanTask = Task.detached(priority: .userInitiated) {
@@ -819,15 +827,22 @@ final class GenomeViewModel {
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 self.scanningIndexKey = nil
+                // Never publish matches from a replaced index; match the new one instead.
+                guard isUnchanged else {
+                    self.loadClinVarStatus()
+                    return
+                }
                 // A failed load records nothing, so the next visit retries.
-                guard let hits else { return }
-                self.matchedIndexKey = isUnchanged ? key : nil
+                guard let hits else {
+                    self.clinvarLoadFailed = true
+                    return
+                }
+                self.matchedIndexKey = key
                 withAnimation {
                     self.clinvarHits = hits
                 }
                 self.recomputePriorities()
                 self.tryResolvePendingFinding()
-                if !isUnchanged { self.loadClinVarStatus() }
             }
         }
     }
