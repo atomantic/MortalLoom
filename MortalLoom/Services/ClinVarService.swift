@@ -22,10 +22,9 @@ enum ClinVarService {
     /// `ISO8601DateFormatter` is thread-safe in practice (Apple NSHipster docs, OSS tests).
     nonisolated(unsafe) private static let iso8601Formatter = ISO8601DateFormatter()
 
+    /// Whole terms of a ClinicalSignificance value that put a variant in the index.
     private static let actionableSignificance: Set<String> = [
-        "pathogenic", "likely pathogenic", "pathogenic/likely pathogenic",
-        "risk factor", "drug response", "association", "protective", "affects",
-        "pathogenic, risk factor", "likely pathogenic, risk factor"
+        "pathogenic", "likely pathogenic", "risk factor", "drug response", "association", "protective", "affects"
     ]
 
     private static let reviewStars: [String: Int] = [
@@ -51,10 +50,13 @@ enum ClinVarService {
 
     // Renamed when the format changes, so an index another app version left in iCloud
     // is never read as this one
-    private static let indexFileName = "clinvar-index-v2.json"
-    private static let metaFileName = "clinvar-meta-v2.json"
-    /// Indexes without variant letters, which matched people who do not carry the variant.
-    private static let legacyFileNames = ["clinvar-index.json", "clinvar-meta.json"]
+    private static let indexFileName = "clinvar-index-v3.json"
+    private static let metaFileName = "clinvar-meta-v3.json"
+    /// Older formats: without variant letters, which matched people who do not carry the variant,
+    /// then with conflicting classifications labeled pathogenic.
+    private static let legacyFileNames = [
+        "clinvar-index.json", "clinvar-meta.json", "clinvar-index-v2.json", "clinvar-meta-v2.json"
+    ]
 
     private static func newestFileURL(_ name: String, local: URL, cloud: URL?) -> URL {
         FileManager.default.newerOf(
@@ -405,11 +407,16 @@ enum ClinVarService {
 
     /// The index severity for a ClinicalSignificance value, or nil if it is not actionable.
     private static func severity(of significance: String) -> String? {
-        let lower = significance.lowercased()
-        guard actionableSignificance.contains(where: { lower.contains($0) }) else { return nil }
-        if lower.contains("pathogenic") { return "pathogenic" }
-        if lower.contains("protective") { return "protective" }
-        if lower.contains("drug response") { return "drug_response" }
+        // Compared term by term: "conflicting classifications of pathogenicity" means labs
+        // disagree, so the words inside it must not count.
+        let terms = Set(significance.lowercased()
+            .split { ";,/".contains($0) }
+            .map { $0.trimmingCharacters(in: .whitespaces) })
+            .intersection(actionableSignificance)
+        guard !terms.isEmpty else { return nil }
+        if terms.contains("pathogenic") || terms.contains("likely pathogenic") { return "pathogenic" }
+        if terms.contains("protective") { return "protective" }
+        if terms.contains("drug response") { return "drug_response" }
         return "risk_factor"
     }
 
