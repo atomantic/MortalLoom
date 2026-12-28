@@ -603,7 +603,8 @@ final class OverviewViewModel {
 struct GenomeScanCache: Sendable {
     private typealias Entry = (stamp: DataStore.GenomeScanStamp, result: OverviewViewModel.GenomeScanResult)
 
-    private let entry = OSAllocatedUnfairLock<Entry?>(initialState: nil)
+    /// `clears` lets a scan that was running during `clear()` know not to keep its result.
+    private let state = OSAllocatedUnfairLock<(entry: Entry?, clears: Int)>(initialState: (nil, 0))
 
     /// `scan`'s earlier result while the store's genome inputs and the ClinVar
     /// index are unchanged. A nil `stamp` means nothing may be reused or kept.
@@ -616,7 +617,8 @@ struct GenomeScanCache: Sendable {
             clear()
             return await scan()
         }
-        if let kept = entry.withLock({ $0 }), kept.stamp == current,
+        let (kept, clears) = state.withLock { $0 }
+        if let kept, kept.stamp == current,
            kept.result.clinvarSyncedAt == clinvarSyncedAt {
             return kept.result
         }
@@ -624,12 +626,14 @@ struct GenomeScanCache: Sendable {
         // A mismatch means the ClinVar index did not load, so it has to be retried.
         // The stamp is re-read in case the genome data changed during the scan.
         if fresh.clinvarSyncedAt == clinvarSyncedAt, await stamp() == current {
-            entry.withLock { $0 = (current, fresh) }
+            state.withLock {
+                if $0.clears == clears { $0.entry = (current, fresh) }
+            }
         }
         return fresh
     }
 
     func clear() {
-        entry.withLock { $0 = nil }
+        state.withLock { $0 = (nil, $0.clears + 1) }
     }
 }

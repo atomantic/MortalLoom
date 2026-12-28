@@ -114,6 +114,14 @@ final class OverviewViewModelTests: XCTestCase {
         XCTAssertEqual(count, 8)
         count = await load(stamp(3), "c")
         XCTAssertEqual(count, 9, "An unloaded index is retried")
+
+        // Removal lands while a scan is running.
+        _ = await cache.result(clinvarSyncedAt: "d", stamp: { stamp(4) }, scan: {
+            cache.clear()
+            return (summary, [], "d")
+        })
+        count = await load(stamp(4), "d")
+        XCTAssertEqual(count, 10, "A scan cleared mid-way is not kept")
     }
 
     func testGoalDerivedValuesDoNotDependOnBirthDate() {
