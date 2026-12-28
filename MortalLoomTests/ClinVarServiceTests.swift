@@ -97,6 +97,97 @@ final class ClinVarServiceTests: XCTestCase {
         XCTAssertTrue(result.values.allSatisfy { $0.gene == gene })
     }
 
+    // MARK: - Row filters and merging
+
+    /// The columns in the order NCBI publishes them, with unread ones between the needed ones.
+    private let fullHeader = [
+        "#AlleleID", "Type", "Name", "GeneSymbol", "ClinicalSignificance", "RS# (dbSNP)", "PhenotypeList",
+        "Origin", "Assembly", "ReviewStatus", "VariationID"
+    ].joined(separator: "\t")
+
+    private func fullRow(
+        _ rsid: String,
+        type: String = "single nucleotide variant",
+        gene: String = "GENE",
+        significance: String = "Pathogenic",
+        phenotypes: String = "Alpha",
+        origin: String = "germline",
+        assembly: String = "GRCh38",
+        review: String = "criteria provided, single submitter"
+    ) -> String {
+        ["1", type, "name", gene, significance, rsid, phenotypes, origin, assembly, review, "9"]
+            .joined(separator: "\t")
+    }
+
+    func testAppliesEveryRowFilter() throws {
+        let kept = [
+            fullRow("1"),
+            fullRow("rs2"),
+            fullRow("  3 ", type: " Single Nucleotide VARIANT ", gene: " APOE ", origin: " germline;somatic "),
+            fullRow("\u{A0}4\u{3000}", type: "\u{A0}single nucleotide variant\u{A0}", assembly: "\u{2009}GRCh37"),
+            fullRow("5", origin: "not provided", assembly: ""),
+            fullRow("6", origin: ""),
+            fullRow("7", significance: "Benign; DRUG RESPONSE"),
+            // Ends right after the last column the filters need
+            "1\tsingle nucleotide variant\tname\tGENE\tprotective\t8"
+        ]
+        let rejected = [
+            fullRow(""),
+            fullRow("   "),
+            fullRow("-1"),
+            fullRow(" - "),
+            fullRow("10", type: "Deletion"),
+            fullRow("11", type: "single nucleotide variants"),
+            fullRow("12", significance: "Benign"),
+            fullRow("13", significance: ""),
+            fullRow("14", assembly: "NCBI36"),
+            fullRow("15", assembly: "grch38"),
+            fullRow("16", origin: "somatic"),
+            fullRow("17", origin: "\u{A0}somatic"),
+            "1\tsingle nucleotide variant\tname\tGENE\tPathogenic",
+            ""
+        ]
+        let result = try index(gzip(([fullHeader] + rejected + kept).joined(separator: "\n")))
+
+        XCTAssertEqual(result.keys.sorted(), (1...8).map { "rs\($0)" })
+        XCTAssertEqual(result["rs3"]?.gene, "APOE")
+        XCTAssertEqual(result["rs7"]?.severity, "drug_response")
+        XCTAssertEqual(result["rs7"]?.significance, "Benign; DRUG RESPONSE")
+        XCTAssertEqual(result["rs8"]?.severity, "protective")
+        XCTAssertEqual(result["rs8"]?.conditions, [])
+        XCTAssertEqual(result["rs8"]?.reviewStars, 0)
+    }
+
+    func testMergesDuplicateRsids() throws {
+        let expert = "reviewed by expert panel"
+        let rows = [
+            // A later pathogenic row wins over a better reviewed risk factor
+            fullRow("1", gene: "OLD", significance: "risk factor", phenotypes: "Alpha|not provided", review: expert),
+            fullRow("1", gene: "", phenotypes: " Beta ;not specified", assembly: "GRCh37"),
+            // A pathogenic entry ignores later rows that are not
+            fullRow("2", gene: "KEEP"),
+            fullRow("2", gene: "DROP", significance: "risk factor", phenotypes: "Beta", review: expert),
+            // Fewer stars are ignored, unless the row is pathogenic
+            fullRow("3", significance: "association", review: expert),
+            fullRow("3", significance: "affects", phenotypes: "Beta"),
+            // Equal or more stars merge, taking the newer gene and significance
+            fullRow("4", significance: "association"),
+            fullRow("4", gene: "NEW", significance: "affects", phenotypes: "Beta", review: expert)
+        ]
+        let result = try index(gzip(([fullHeader] + rows).joined(separator: "\n")))
+        let summary = result.mapValues { entry in
+            [entry.gene, entry.severity, entry.conditions.sorted().joined(separator: "+"),
+             String(entry.reviewStars), entry.significance, String(entry.submissions)]
+        }
+
+        XCTAssertEqual(summary, [
+            "rs1": ["OLD", "pathogenic", "Alpha+Beta", "3", "Pathogenic", "2"],
+            "rs2": ["KEEP", "pathogenic", "Alpha", "1", "Pathogenic", "1"],
+            "rs3": ["GENE", "risk_factor", "Alpha", "3", "association", "1"],
+            "rs4": ["NEW", "risk_factor", "Alpha+Beta", "3", "affects", "2"]
+        ])
+    }
+
     // MARK: - Malformed payloads
 
     func testRejectsInvalidMagicAndMethod() {

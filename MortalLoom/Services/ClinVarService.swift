@@ -191,7 +191,9 @@ enum ClinVarService {
             stream.pointee.src_size = deflate.count
 
             var index: [String: ClinVarEntry] = [:]
-            var headerColumns: [String: Int] = [:]
+            var severities: [String: String?] = [:]  // by significance text, which repeats across rows
+            var columns: [Column?] = []  // which column to read at each position, from the header
+            var fields = [Range<Int>?](repeating: nil, count: Column.allCases.count)
             var lineCount = 0
             var line: [UInt8] = []  // bytes of the line still being assembled
             var decompressedBytes = 0
@@ -204,7 +206,11 @@ enum ClinVarService {
 
             func finishLine() throws {
                 lineCount += 1
-                processLine(String(decoding: line, as: UTF8.self), lineCount: lineCount, headerColumns: &headerColumns, index: &index)
+                if lineCount == 1 {
+                    columns = parseHeader(String(decoding: line, as: UTF8.self))
+                } else {
+                    line.withUnsafeBufferPointer { processRow($0, columns: columns, fields: &fields, severities: &severities, index: &index) }
+                }
                 line.removeAll(keepingCapacity: true)
                 guard index.count <= limits.maxIndexEntries else { throw ClinVarError.parseError }
 
@@ -296,71 +302,143 @@ enum ClinVarService {
     }
 
     // MARK: - Process Single TSV Line
+    //
+    // Most rows are rejected, so fields are located and tested as bytes, and only a row
+    // that passes the rsID, type, assembly and origin filters is turned into strings.
 
-    private static func processLine(
-        _ line: String,
-        lineCount: Int,
-        headerColumns: inout [String: Int],
+    /// The columns the index reads.
+    private enum Column: Int, CaseIterable {
+        case rsid, type, significance, assembly, origin, gene, phenotypes, reviewStatus
+
+        var header: String {
+            switch self {
+            case .rsid: "RS# (dbSNP)"
+            case .type: "Type"
+            case .significance: "ClinicalSignificance"
+            case .assembly: "Assembly"
+            case .origin: "Origin"
+            case .gene: "GeneSymbol"
+            case .phenotypes: "PhenotypeList"
+            case .reviewStatus: "ReviewStatus"
+            }
+        }
+    }
+
+    /// Map each position in the header to the column read there, ending at the last one needed.
+    private static func parseHeader(_ line: String) -> [Column?] {
+        let headerLine = line.hasPrefix("#") ? String(line.dropFirst()) : line
+        var positions: [String: Int] = [:]
+        for (i, col) in headerLine.split(separator: "\t").enumerated() {
+            positions[col.trimmingCharacters(in: .whitespaces)] = i
+        }
+
+        let needed = Column.allCases.compactMap { column in positions[column.header].map { (column, $0) } }
+        var columns = [Column?](repeating: nil, count: needed.map { $0.1 + 1 }.max() ?? 0)
+        for (column, position) in needed { columns[position] = column }
+        return columns
+    }
+
+    private typealias Field = Slice<UnsafeBufferPointer<UInt8>>
+
+    /// Record where each needed column lies in `line`. A column the line is too short for stays nil.
+    private static func locateFields(in line: UnsafeBufferPointer<UInt8>, columns: [Column?], fields: inout [Range<Int>?]) {
+        for i in fields.indices { fields[i] = nil }
+        var start = 0
+        for column in columns {
+            let end = line[start...].firstIndex(of: UInt8(ascii: "\t")) ?? line.count
+            if let column { fields[column.rawValue] = start..<end }
+            if end == line.count { return }
+            start = end + 1
+        }
+    }
+
+    /// `field` without surrounding whitespace, matching `trimmingCharacters(in: .whitespaces)`.
+    private static func trimmed(_ field: Field) -> Field {
+        var field = field
+        while field.first == UInt8(ascii: " ") { field = field.dropFirst() }
+        while field.last == UInt8(ascii: " ") { field = field.dropLast() }
+        // Only a non-ASCII edge can still be whitespace (a no-break space, say)
+        guard (field.first ?? 0) >= 0x80 || (field.last ?? 0) >= 0x80 else { return field }
+
+        let scalars = String(decoding: field, as: UTF8.self).unicodeScalars
+        func width(of whitespace: some Sequence<Unicode.Scalar>) -> Int {
+            whitespace.prefix(while: CharacterSet.whitespaces.contains).reduce(0) { $0 + UTF8.width($1) }
+        }
+        let leading = width(of: scalars)
+        guard leading < field.count else { return field.prefix(0) }
+        return field.dropFirst(leading).dropLast(width(of: scalars.reversed()))
+    }
+
+    private static func contains(_ field: Field, _ text: String) -> Bool {
+        let needle = text.utf8
+        guard field.count >= needle.count else { return false }
+        return (field.startIndex...(field.endIndex - needle.count)).contains { field[$0...].starts(with: needle) }
+    }
+
+    /// The index severity for a ClinicalSignificance value, or nil if it is not actionable.
+    private static func severity(of significance: String) -> String? {
+        let lower = significance.lowercased()
+        guard actionableSignificance.contains(where: { lower.contains($0) }) else { return nil }
+        if lower.contains("pathogenic") { return "pathogenic" }
+        if lower.contains("protective") { return "protective" }
+        if lower.contains("drug response") { return "drug_response" }
+        return "risk_factor"
+    }
+
+    private static func processRow(
+        _ line: UnsafeBufferPointer<UInt8>,
+        columns: [Column?],
+        fields: inout [Range<Int>?],
+        severities: inout [String: String?],
         index: inout [String: ClinVarEntry]
     ) {
-        // Parse header
-        if lineCount == 1 {
-            let headerLine = line.hasPrefix("#") ? String(line.dropFirst()) : line
-            for (i, col) in headerLine.split(separator: "\t").enumerated() {
-                headerColumns[col.trimmingCharacters(in: .whitespaces)] = i
-            }
-            return
+        locateFields(in: line, columns: columns, fields: &fields)
+        func field(_ column: Column) -> Field? {
+            fields[column.rawValue].map { trimmed(line[$0]) }
+        }
+        func string(_ field: Field?) -> String {
+            field.map { String(decoding: $0, as: UTF8.self) } ?? ""
         }
 
-        let cols = line.split(separator: "\t", omittingEmptySubsequences: false).map { String($0) }
+        guard let rsidField = field(.rsid),
+              !rsidField.isEmpty,
+              !rsidField.elementsEqual("-1".utf8),
+              !rsidField.elementsEqual("-".utf8) else { return }
 
-        guard let rsCol = headerColumns["RS# (dbSNP)"],
-              rsCol < cols.count else { return }
-
-        let rawRsid = cols[rsCol].trimmingCharacters(in: .whitespaces)
-        if rawRsid.isEmpty || rawRsid == "-1" || rawRsid == "-" { return }
-        let rsid = rawRsid.hasPrefix("rs") ? rawRsid : "rs\(rawRsid)"
-
-        // Must be single nucleotide variant
-        guard let typeCol = headerColumns["Type"],
-              typeCol < cols.count,
-              cols[typeCol].trimmingCharacters(in: .whitespaces).lowercased() == "single nucleotide variant" else { return }
-
-        // Must be actionable significance
-        guard let sigCol = headerColumns["ClinicalSignificance"],
-              sigCol < cols.count else { return }
-        let rawSig = cols[sigCol].trimmingCharacters(in: .whitespaces)
-        let sigLower = rawSig.lowercased()
-        let isActionable = actionableSignificance.contains(where: { sigLower.contains($0) })
-        if !isActionable { return }
+        // Must be single nucleotide variant, in any letter case
+        guard let type = field(.type),
+              type.lazy.map({ UInt8(ascii: "A")...UInt8(ascii: "Z") ~= $0 ? $0 | 0x20 : $0 })
+                  .elementsEqual("single nucleotide variant".utf8) else { return }
 
         // Assembly filter
-        if let asmCol = headerColumns["Assembly"], asmCol < cols.count {
-            let asm = cols[asmCol].trimmingCharacters(in: .whitespaces)
-            if !asm.isEmpty && asm != "GRCh37" && asm != "GRCh38" { return }
-        }
+        if let asm = field(.assembly),
+           !asm.isEmpty && !asm.elementsEqual("GRCh37".utf8) && !asm.elementsEqual("GRCh38".utf8) { return }
 
         // Origin filter
-        if let origCol = headerColumns["Origin"], origCol < cols.count {
-            let origin = cols[origCol].trimmingCharacters(in: .whitespaces)
-            if !origin.isEmpty && !origin.contains("germline") && origin != "not provided" { return }
-        }
+        if let origin = field(.origin),
+           !origin.isEmpty && !contains(origin, "germline") && !origin.elementsEqual("not provided".utf8) { return }
 
-        let gene = headerColumns["GeneSymbol"].flatMap { $0 < cols.count ? cols[$0].trimmingCharacters(in: .whitespaces) : nil } ?? ""
-        let phenotype = headerColumns["PhenotypeList"].flatMap { $0 < cols.count ? cols[$0].trimmingCharacters(in: .whitespaces) : nil } ?? ""
-        let reviewStatus = headerColumns["ReviewStatus"].flatMap { $0 < cols.count ? cols[$0].trimmingCharacters(in: .whitespaces) : nil } ?? ""
+        // Must be actionable significance
+        guard let sigField = field(.significance) else { return }
+        let rawSig = string(sigField)
+        let cached = severities[rawSig]
+        let classified = cached ?? severity(of: rawSig)
+        // Bounded, because the text comes from the download
+        if cached == nil && severities.count < 1_000 && sigField.count <= 256 {
+            severities.updateValue(classified, forKey: rawSig)
+        }
+        guard let severity = classified else { return }
+
+        let rawRsid = string(rsidField)
+        let rsid = rawRsid.hasPrefix("rs") ? rawRsid : "rs\(rawRsid)"
+        let gene = string(field(.gene))
+        let reviewStatus = string(field(.reviewStatus))
         let stars = reviewStars[reviewStatus] ?? 0
 
-        // Determine severity
-        var severity = "risk_factor"
-        if sigLower.contains("pathogenic") { severity = "pathogenic" }
-        else if sigLower.contains("protective") { severity = "protective" }
-        else if sigLower.contains("drug response") { severity = "drug_response" }
-
         // Clean conditions
+        let phenotypes = field(.phenotypes)?.split { $0 == UInt8(ascii: ";") || $0 == UInt8(ascii: "|") } ?? []
         let conditions = Array(Set(
-            phenotype.split(separator: ";").flatMap { $0.split(separator: "|") }
-                .map { $0.trimmingCharacters(in: .whitespaces) }
+            phenotypes.map { string(trimmed($0)) }
                 .filter { !$0.isEmpty && $0 != "not specified" && $0 != "not provided" }
         ).prefix(5))
 
