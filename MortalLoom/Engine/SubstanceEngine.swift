@@ -35,6 +35,12 @@ enum SubstanceEngine {
         return total / Double(dayCount)
     }
 
+    /// First date of the `days` calendar dates that end today. Today counts, so a
+    /// 7-day window reaches back six days.
+    static func windowStart(days: Int, now: Date = Date()) -> String {
+        DateFormatting.dateString(daysAgo: days - 1, from: now)
+    }
+
     /// Average per-day value over the trailing `days` window. Each item exposes a
     /// `"yyyy-MM-dd"` date string and a numeric value; the divisor is the window
     /// span (not the entry count), matching the alcohol/nicotine/sauna rolling
@@ -46,7 +52,7 @@ enum SubstanceEngine {
         value: (T) -> Double,
         now: Date = Date()
     ) -> Double {
-        let cutoff = DateFormatting.dateString(daysAgo: days, from: now)
+        let cutoff = windowStart(days: days, now: now)
         let total = items.filter { $0[keyPath: date] >= cutoff }.reduce(0.0) { $0 + value($1) }
         return total / Double(max(1, days))
     }
@@ -58,7 +64,7 @@ enum SubstanceEngine {
     }
 
     static func weeklyTotalStandardDrinks(drinks: [AlcoholDrink], now: Date = Date()) -> Double {
-        let cutoff = DateFormatting.dateString(daysAgo: 7, from: now)
+        let cutoff = windowStart(days: 7, now: now)
         return drinks.filter { $0.date >= cutoff }.reduce(0.0) { $0 + $1.standardDrinks }
     }
 
@@ -67,7 +73,7 @@ enum SubstanceEngine {
     }
 
     static func alcoholRisk(drinks: [AlcoholDrink], sex: BiologicalSex?, now: Date = Date()) -> AlcoholRisk {
-        let cutoff = DateFormatting.dateString(daysAgo: 7, from: now)
+        let cutoff = windowStart(days: 7, now: now)
         let recentDrinks = drinks.filter { $0.date >= cutoff }
 
         // Round away binary floating-point noise so a total of exactly N standard
@@ -103,7 +109,7 @@ enum SubstanceEngine {
     }
 
     static func weeklyTotalMg(entries: [NicotineEntry], now: Date = Date()) -> Double {
-        let cutoff = DateFormatting.dateString(daysAgo: 7, from: now)
+        let cutoff = windowStart(days: 7, now: now)
         return entries.filter { $0.date >= cutoff }.reduce(0.0) { $0 + $1.totalMg }
     }
 
@@ -118,12 +124,12 @@ enum SubstanceEngine {
     }
 
     static func weeklyTotalMinutes(sessions: [SaunaSession], now: Date = Date()) -> Int {
-        let cutoff = DateFormatting.dateString(daysAgo: 7, from: now)
+        let cutoff = windowStart(days: 7, now: now)
         return sessions.filter { $0.date >= cutoff }.reduce(0) { $0 + $1.durationMinutes }
     }
 
     static func weeklySessionCount(sessions: [SaunaSession], now: Date = Date()) -> Int {
-        let cutoff = DateFormatting.dateString(daysAgo: 7, from: now)
+        let cutoff = windowStart(days: 7, now: now)
         return sessions.filter { $0.date >= cutoff }.count
     }
 }

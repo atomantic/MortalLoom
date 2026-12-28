@@ -1736,6 +1736,15 @@ final class SubstanceEngineTests: XCTestCase {
         XCTAssertEqual(risk([4, 4, 4, 3], .male), .high)
     }
 
+    func testWeeklyWindowIsSevenCalendarDates() {
+        // One drink on each of eight dates is seven drinks in the last week.
+        let drinks = (0...7).map {
+            AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: DateFormatting.dateString(daysAgo: $0))
+        }
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .moderate)
+        XCTAssertEqual(SubstanceEngine.weeklyTotalStandardDrinks(drinks: drinks), 7.0, accuracy: 0.01)
+    }
+
     func testAlcoholRiskExactHeavyLimitSurvivesFloatingPointError() {
         let today = DateFormatting.todayString()
         // 1.2 + 1.4 + 1.4 sums to 3.9999999999999996 unrounded, which is 4 drinks.
