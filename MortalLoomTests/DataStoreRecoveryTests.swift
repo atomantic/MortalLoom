@@ -123,6 +123,145 @@ final class DataStoreRecoveryTests: XCTestCase {
         )
     }
 
+    /// What a device restore leaves: the local copy and its owner marker, with
+    /// no sync history and no iCloud file listed yet.
+    private func restoreDevice(_ value: AppData, local: URL, cloud: URL) throws -> Data {
+        let bytes = try SharedStoreDocument.encoded(value)
+        try bytes.write(to: local)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)],
+                                              ofItemAtPath: local.path)
+        let history = history(for: cloud)
+        try Data(history.scope.utf8).write(to: StoreSyncHistory.ownerURL(forHistoryDirectory: history.directory))
+        return bytes
+    }
+
+    func testRestoredCopyWaitsForICloudThenArchivesItselfBehindTheArrivingFile() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("MortalLoom.json")
+        var value = existingData()
+        let restored = try restoreDevice(value, local: local, cloud: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud))
+
+        guard case .needsRecovery = await store.ensureLoaded() else {
+            return XCTFail("A restored copy must not open before iCloud delivers the file")
+        }
+        let reason = await store.currentRecoveryReason()
+        XCTAssertEqual(reason, .missingCloudFile)
+        let imported = await store.upsertHealthMetric(HealthMetricEntry(date: "2026-12-27", steps: 80))
+        XCTAssertFalse(imported)
+        let changedWhileMissing = await store.reloadIfNeeded()
+        XCTAssertFalse(changedWhileMissing)
+        guard case .needsRecovery = await store.ensureLoaded(retry: true) else {
+            return XCTFail("Try Again must not open the restored copy")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cloud.path))
+        XCTAssertEqual(try Data(contentsOf: local), restored)
+
+        value.goals[0].title = "Newer goal from iCloud"
+        let remote = try SharedStoreDocument.encoded(value)
+        try remote.write(to: cloud)
+        let changed = await store.reloadIfNeeded()
+        XCTAssertTrue(changed)
+        guard case .ready(let opened) = await store.ensureLoaded() else { return XCTFail("Expected ready") }
+        XCTAssertEqual(opened.goals.map(\.title), ["Newer goal from iCloud"])
+        XCTAssertEqual(try Data(contentsOf: cloud), remote)
+        XCTAssertEqual(try Data(contentsOf: local), remote)
+        let archived = try history(for: cloud).snapshotURLs()
+            .filter { $0.lastPathComponent.hasPrefix("UnpublishedLocalCopy-") }
+            .map { try Data(contentsOf: $0) }
+        XCTAssertEqual(archived, [restored])
+    }
+
+    func testRestoredCopyCanRecreateAFileThatNeverAppears() async throws {
+        // An empty copy, as after Reset All Data, needs the same way out.
+        for value in [existingData(), AppData.empty] {
+            let dir = try makeDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let local = dir.appendingPathComponent("local.json")
+            let cloud = dir.appendingPathComponent("MortalLoom.json")
+            let restored = try restoreDevice(value, local: local, cloud: cloud)
+            let store = DataStore(fixtureURLs: (local, cloud))
+            guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected to wait") }
+            let offer = await store.recoveryOffer()
+            XCTAssertEqual(offer, .restoredDeviceCopy)
+
+            let unconfirmed = await store.recoverLastKnownGood(expecting: .lastVerified)
+            XCTAssertFalse(unconfirmed)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: cloud.path))
+            let created = await store.recoverLastKnownGood(expecting: .restoredDeviceCopy)
+            XCTAssertTrue(created)
+            XCTAssertEqual(try Data(contentsOf: cloud), restored)
+            XCTAssertEqual(history(for: cloud).lastVerified(), restored)
+            guard case .ready(let opened) = await store.ensureLoaded() else { return XCTFail("Expected ready") }
+            XCTAssertEqual(opened.goals.map(\.id), value.goals.map(\.id))
+        }
+    }
+
+    func testRestoringTheDeviceCopyNeverReplacesAFileThatReturned() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("MortalLoom.json")
+        let restored = try restoreDevice(existingData(), local: local, cloud: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected to wait") }
+        let returning = try SharedStoreDocument.encoded(existingData())
+        try returning.write(to: cloud)
+
+        let created = await store.recoverLastKnownGood(expecting: .restoredDeviceCopy)
+        XCTAssertFalse(created)
+        XCTAssertEqual(try Data(contentsOf: cloud), returning)
+        XCTAssertEqual(try Data(contentsOf: local), restored)
+    }
+
+    func testUnverifiedDeviceCopyIsNeverOfferedAsTheLastVerifiedOne() async throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let local = dir.appendingPathComponent("local.json")
+        let cloud = dir.appendingPathComponent("MortalLoom.json")
+        _ = try restoreDevice(existingData(), local: local, cloud: cloud)
+        let unreadable = try malformedGoalFile(existingData())
+        try unreadable.write(to: cloud)
+        let store = DataStore(fixtureURLs: (local, cloud))
+        guard case .needsRecovery = await store.ensureLoaded() else { return XCTFail("Expected recovery screen") }
+
+        let offer = await store.recoveryOffer()
+        XCTAssertEqual(offer, .unverifiedDeviceCopy)
+        let substituted = await store.recoverLastKnownGood(expecting: .lastVerified)
+        XCTAssertFalse(substituted)
+        XCTAssertEqual(try Data(contentsOf: cloud), unreadable)
+    }
+
+    func testUnfinishedFirstUploadIsNotMistakenForARestoredCopy() async throws {
+        // A refused cloud write, then a launch that stopped after marking a
+        // later edit but before writing it locally.
+        for interrupted in [false, true] {
+            let dir = try makeDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let local = dir.appendingPathComponent("local.json")
+            let cloud = dir.appendingPathComponent("MortalLoom.json")
+            let failing = DataStore(fixtureURLs: (local, cloud), writeCloudData: { _, _ in
+                throw CocoaError(.fileWriteUnknown)
+            })
+            let saved = await failing.save(existingData())
+            XCTAssertTrue(saved)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: cloud.path))
+            let pending = try Data(contentsOf: local)
+            if interrupted { try history(for: cloud).markPendingLocal(Data("never written".utf8)) }
+
+            let restarted = DataStore(fixtureURLs: (local, cloud))
+            guard case .ready = await restarted.ensureLoaded() else {
+                return XCTFail("This device's own unfinished upload must stay editable")
+            }
+            _ = await restarted.reloadIfNeeded()
+            if !interrupted {
+                XCTAssertEqual(try Data(contentsOf: cloud), pending)
+            }
+        }
+    }
+
     func testDocumentStatusDistinguishesLocalOnlyAndUnpublishedEditsWithoutWriting() async throws {
         let dir = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1137,7 +1276,7 @@ final class DataStoreRecoveryTests: XCTestCase {
         XCTAssertFalse(attempted)
         XCTAssertEqual(try Data(contentsOf: local), good)
         XCTAssertEqual(try Data(contentsOf: cloud), reduced)
-        let restored = await restarted.recoverLastKnownGood()
+        let restored = await restarted.recoverLastKnownGood(expecting: .lastVerified)
         XCTAssertTrue(restored)
         XCTAssertEqual(try Data(contentsOf: cloud), good)
     }

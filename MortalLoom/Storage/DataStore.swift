@@ -835,7 +835,8 @@ actor DataStore {
                 openWhileWaiting(.updating, local: local, history: history, previous: previous)
                 return data
             }
-            if previous != nil || !siblings.isEmpty {
+            // A restored copy may be older than a file iCloud hasn't listed yet.
+            if previous != nil || !siblings.isEmpty || restoredCopy(local, history: history) != nil {
                 openWhileWaiting(.missingFile, local: local, history: history, previous: previous)
                 if !loaded { blockWritesForRecovery(.missingCloudFile) }
                 return data
@@ -859,6 +860,15 @@ actor DataStore {
               bytes == base || history.isPendingLocal(bytes) else { return }
         cloudBaseline = .present(base)
         acceptLocal(local)
+    }
+
+    /// The local bytes if they were synced by this account but no record of
+    /// that survives. An unreadable record counts as none, so the store fails
+    /// closed rather than publishing over a file it cannot rule out.
+    private func restoredCopy(_ local: FileRead, history: StoreSyncHistory?) -> Data? {
+        guard let history, case .readable(_, let bytes) = local,
+              (try? history.hasOwnerWithoutSyncRecord()) != false else { return nil }
+        return bytes
     }
 
     private func acceptLocal(_ local: FileRead) {
@@ -2514,7 +2524,14 @@ actor DataStore {
         return bytes
     }
 
-    func canRecoverLastKnownGood() -> Bool { recoveryBytes() != nil }
+    enum RecoverySource: Sendable {
+        /// Neither device case was verified against iCloud. `restoredDeviceCopy`
+        /// may also be older than a file that has yet to arrive.
+        case lastVerified, unverifiedDeviceCopy, restoredDeviceCopy
+    }
+
+    /// What `recoverLastKnownGood` would use, or nil if there is nothing to offer.
+    func recoveryOffer() -> RecoverySource? { recoveryCopy()?.source }
 
     private var reviewedCloudRecoveryBytes: Data?
 
@@ -2551,17 +2568,22 @@ actor DataStore {
         }
     }
 
-    func recoverLastKnownGood() -> Bool {
-        guard let bytes = recoveryBytes() else { return false }
-        return recoverFromBackup(bytes, permitVerifiedEmpty: true)
+    /// Refuses if the copy is no longer the kind the user confirmed.
+    func recoverLastKnownGood(expecting source: RecoverySource) -> Bool {
+        guard let copy = recoveryCopy(), copy.source == source else { return false }
+        return recoverFromBackup(copy.bytes, permitVerifiedEmpty: true)
     }
 
-    private func recoveryBytes() -> Data? {
+    private func recoveryCopy() -> (bytes: Data, source: RecoverySource)? {
         guard recoveryReason != .accountChanged,
               let history = try? syncHistory(), (try? history.matchesLocalOwner()) == true else { return nil }
-        if let good = history.lastVerified() { return good }
-        guard recoveryReason != .missingCloudFile else { return nil }
-        if case .readable(let value, let bytes) = readStoreFile(localURL), value.hasUserData { return bytes }
+        if let good = history.lastVerified() { return (good, .lastVerified) }
+        // A restored copy is the only way out if the file is really gone, even
+        // when it is empty. `recoverFromBackup` refuses if the file returns.
+        if recoveryReason == .missingCloudFile {
+            return restoredCopy(readStoreFile(localURL), history: history).map { ($0, .restoredDeviceCopy) }
+        }
+        if case .readable(let value, let bytes) = readStoreFile(localURL), value.hasUserData { return (bytes, .unverifiedDeviceCopy) }
         return nil
     }
 
