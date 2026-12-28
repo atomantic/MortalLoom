@@ -176,32 +176,32 @@ extension GoalEngine {
     static func buildHierarchy(
         roots: [Goal],
         activeByParent: [UUID?: [Goal]],
-        collapsedIds: Set<UUID>
+        collapsedIds: Set<UUID>,
+        siblingOrder: (Goal, Goal) -> Bool = { $0.priority < $1.priority }
     ) -> [HierarchyItem] {
         var items: [HierarchyItem] = []
         var visited = Set<UUID>()
-        func flatten(_ goal: Goal, depth: Int, isLast: Bool, continuing: Set<Int>) {
-            guard visited.insert(goal.id).inserted else { return }
-            let children = (activeByParent[goal.id] ?? [])
-                .sorted { $0.priority < $1.priority }
+        var stack: [(Goal, Int, Bool, Set<Int>)] = []
+        func push(_ siblings: [Goal], depth: Int, continuing: Set<Int>) {
+            // Push in reverse so each subtree renders before its next sibling.
+            for index in siblings.indices.reversed() {
+                let isLast = index == siblings.count - 1
+                var guides = continuing
+                if !isLast { guides.insert(depth) }
+                stack.append((siblings[index], depth, isLast, guides))
+            }
+        }
+        push(roots, depth: 0, continuing: [])
+        while let (goal, depth, isLast, continuing) = stack.popLast() {
+            guard visited.insert(goal.id).inserted else { continue }
+            let children = activeByParent[goal.id] ?? []
             items.append(HierarchyItem(
                 goal: goal, depth: depth, isLastChild: isLast,
                 continuingDepths: continuing, hasChildren: !children.isEmpty
             ))
-            guard !collapsedIds.contains(goal.id) else { return }
-            for (i, child) in children.enumerated() {
-                let childIsLast = i == children.count - 1
-                var childContinuing = continuing
-                if childIsLast {
-                    childContinuing.remove(depth + 1)
-                } else {
-                    childContinuing.insert(depth + 1)
-                }
-                flatten(child, depth: depth + 1, isLast: childIsLast, continuing: childContinuing)
+            if !collapsedIds.contains(goal.id) {
+                push(children.sorted(by: siblingOrder), depth: depth + 1, continuing: continuing)
             }
-        }
-        for (i, root) in roots.enumerated() {
-            flatten(root, depth: 0, isLast: i == roots.count - 1, continuing: i < roots.count - 1 ? [0] : [])
         }
         return items
     }

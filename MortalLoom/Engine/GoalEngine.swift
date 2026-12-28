@@ -4,16 +4,16 @@ enum GoalEngine {
 
     // MARK: - Tree walking
 
-    /// All active descendants of `root` in the goal list, collected via BFS.
-    /// Walks through any goal type (apex, sub-apex, standard) and returns
-    /// only the nodes that are themselves active. `root` itself is not
-    /// included in the result.
+    /// Walk active branches of any goal type. Exclude the root and visit
+    /// each ID at most once, including in drafts that haven't been validated.
     static func activeDescendants(of root: Goal, in goals: [Goal]) -> [Goal] {
+        let children = Dictionary(grouping: goals.filter { $0.status == .active }, by: \.parentId)
         var result: [Goal] = []
-        var queue: [UUID] = [root.id]
-        while let id = queue.popLast() {
-            for g in goals where g.parentId == id && g.status == .active {
-                queue.append(g.id)
+        var visited: Set<UUID> = [root.id]
+        var stack = [root.id]
+        while let id = stack.popLast() {
+            for g in children[id] ?? [] where visited.insert(g.id).inserted {
+                stack.append(g.id)
                 result.append(g)
             }
         }
@@ -25,17 +25,9 @@ enum GoalEngine {
     /// contribute. Apex and sub-apex descendants are traversed but not
     /// included in the result since they don't have meaningful `progressPercent`.
     static func standardDescendants(of root: Goal, in goals: [Goal]) -> [Goal] {
-        var leaves: [Goal] = []
-        var queue: [UUID] = [root.id]
-        while let id = queue.popLast() {
-            for g in goals where g.parentId == id && g.status == .active {
-                queue.append(g.id)
-                if g.goalType == .standard || g.goalType == nil {
-                    leaves.append(g)
-                }
-            }
+        activeDescendants(of: root, in: goals).filter {
+            $0.goalType == .standard || $0.goalType == nil
         }
-        return leaves
     }
 
     // MARK: - Reopening
@@ -364,7 +356,7 @@ enum GoalEngine {
     private static func parentPathString(for goal: Goal, byId: [UUID: Goal]) -> String {
         var chain: [String] = []
         var cursor = goal.parentId
-        var seen = Set<UUID>()
+        var seen: Set<UUID> = [goal.id]
         while let pid = cursor, !seen.contains(pid), let parent = byId[pid] {
             chain.append(parent.title)
             seen.insert(pid)

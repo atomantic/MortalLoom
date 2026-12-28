@@ -51,11 +51,10 @@ enum TimeAllocationEngine {
         var minutesByAncestor: [UUID: Int] = [:]
         for (goalId, minutes) in minutesByGoal {
             var current: UUID? = goalId
-            var safetyDepth = 0
-            while let id = current, safetyDepth < 16 {
+            var visited = Set<UUID>()
+            while let id = current, visited.insert(id).inserted {
                 minutesByAncestor[id, default: 0] += minutes
                 current = parents[id]
-                safetyDepth += 1
             }
         }
         let total = minutesByGoal.values.reduce(0, +)

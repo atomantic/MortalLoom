@@ -1065,7 +1065,10 @@ actor DataStore {
     }
 
     private func installRemote(_ candidate: Data, baseline: Data, history: StoreSyncHistory?) throws {
-        let decoded = try JSONDecoder().decode(AppData.self, from: candidate)
+        // Both parents can be valid while the combined hierarchy contains a cycle.
+        guard let decoded = try? JSONDecoder().decode(AppData.self, from: candidate) else {
+            throw SharedStoreDocument.Conflict()
+        }
         if candidate != baseline { try history?.markPendingLocal(candidate) }
         if (try? Data(contentsOf: localURL)) != candidate {
             try candidate.write(to: localURL, options: [.atomic, .completeFileProtection])
@@ -1240,7 +1243,7 @@ actor DataStore {
             combined = try SharedStoreDocument.recordingLineage(
                 SharedStoreDocument.withoutReplacementMarker(merged), replacing: parents)
         }
-        guard (try? JSONDecoder().decode(AppData.self, from: combined))?.hasUniqueGoalIDs == true else {
+        guard (try? JSONDecoder().decode(AppData.self, from: combined)) != nil else {
             throw SharedStoreDocument.Conflict()
         }
         return combined
@@ -1255,7 +1258,7 @@ actor DataStore {
 
     private func save(_ newData: AppData, replacementBackupReason: String?, replacementBytes: Data? = nil,
                       replayOnReconcile: Bool = false, fromMonitor: Bool = false) -> Bool {
-        guard newData.hasUniqueGoalIDs, (100...500).contains(newData.profile.levTargetAge) else { return false }
+        guard newData.goalValidationError == nil, (100...500).contains(newData.profile.levTargetAge) else { return false }
         if sampleDataMode {
             data = newData
             return true
