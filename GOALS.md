@@ -39,7 +39,7 @@ Dated, progress-trackable goals that feed into a life pillar. These *do* have de
 
 ### 4. Measure alignment
 
-MortalLoom rolls up how your active concrete goals are doing and shows an **Alignment Score** under each North Star: how much of your recent effort has moved the needle on what you said mattered. This isn't "progress toward your lifetime purpose" (lifetime purposes don't complete) — it's "how aligned is your recent life with your stated values".
+The **Alignment Score** for a North Star or pillar combines average progress on active supporting goals (70%) with how often you meet your linked habit targets over the past 30 days (30%). If only one measure is available, it supplies the whole score.
 
 ### 5. Reflect when you stall
 
@@ -63,12 +63,13 @@ Health tracking is a first-class feature of MortalLoom, not a side module — be
 The app's runway estimate — actuarial baseline adjusted for genetics, biomarkers, lifestyle, and Apple Health data — feeds directly into the goals system:
 
 - Goal timelines are checked against remaining healthy cognitive years. If a 20-year goal plan projects past your healthy cognitive horizon, MortalLoom warns you.
-- Alignment math weights time explicitly: the less runway you have, the more "this week" matters.
 - Longevity-extending interventions (sleep, exercise, diet, sauna, avoiding alcohol/nicotine) show up as concrete leverage points for users whose North Star touches "live healthy for as long as possible".
 
 For health-focused users, MortalLoom also tracks progress toward **Longevity Escape Velocity (LEV)** — the theoretical threshold where medical science extends life expectancy by more than one year per calendar year. The concept was popularized by Aubrey de Grey, who estimates LEV could be reached by 2035–2045 for those who maintain good health until then. The key insight: **you don't need to solve aging today — you just need to survive long enough for the science to catch up.** LEV 2045 is the specific milestone the app currently tracks.
 
 ## Health tracking is integrated, not mandatory
+
+You can log results for 40+ blood test markers, track body composition and substance use, and export your data for free. **MortalLoom Pro** is a one-time purchase that adds genome analysis, blood marker trend alerts and activity correlations, epigenetic age tracking, and eye prescription history.
 
 The deep health analytics are most relevant to users whose North Star or life pillars touch health. Users whose North Star is creative, relational, financial, spiritual, or legacy-driven get the same first-class treatment of the goals system — they simply engage with the longevity clock as a time-remaining dashboard rather than as a daily optimization target.
 

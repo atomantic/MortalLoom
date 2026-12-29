@@ -144,12 +144,13 @@ struct AlcoholView: View {
             }
 
             CitationSourceRow(
-                label: "Source: NIAAA low-risk drinking limits",
+                label: "Sources: NIAAA, Dietary Guidelines 2020–2025",
                 ids: [
                     CitationLibrary.niaaaLimits.id,
+                    CitationLibrary.dietaryGuidelinesAlcohol2020.id,
                     CitationLibrary.gbdAlcohol2018.id,
                 ],
-                claim: "Women ≤1 drink/day, ≤7/week; men ≤2 drinks/day, ≤14/week."
+                claim: "Moderate: up to 1 drink/day (women) or 2 (men). Heavy: 4+ on any day or 8+ per week (women); 5+ or 15+ (men). Less is better at any level."
             )
         }
         .padding()
@@ -443,7 +444,7 @@ struct AlcoholView: View {
                 }
             }
 
-            DatePicker("Date", selection: $alcoDate, displayedComponents: .date)
+            DatePicker("Date", selection: $alcoDate, in: ...Date(), displayedComponents: .date)
                 .foregroundColor(.textPrimary)
 
             Button {

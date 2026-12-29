@@ -286,6 +286,78 @@ final class DataStoreConflictTests: XCTestCase {
         }
     }
 
+    func testOppositeReparentingEditsLeaveBothConflictVersionsIntact() async throws {
+        let (offline, online) = try await makeDevices()
+        var first = shared
+        first.parentId = removable.id
+        var second = removable
+        second.parentId = shared.id
+        let savedFirst = await offline.store.updateGoal(first, replacing: shared)
+        let savedSecond = await online.store.updateGoal(second, replacing: removable)
+        XCTAssertTrue(savedFirst)
+        XCTAssertTrue(savedSecond)
+        let ours = try offline.cloudBytes()
+        let theirs = try online.cloudBytes()
+        try offline.deliverConflict(current: theirs, others: [ours])
+
+        _ = await offline.store.reloadIfNeeded()
+        await assertRecovery(offline.store)
+        XCTAssertEqual(offline.archivedConflicts(), [ours, theirs])
+        XCTAssertEqual(try offline.unresolved().count, 1)
+        XCTAssertEqual(try Data(contentsOf: offline.local), ours)
+        XCTAssertEqual(try offline.cloudBytes(), theirs)
+    }
+
+    func testSaveCannotRebaseAReparentingEditIntoACycle() async throws {
+        let (offline, online) = try await makeDevices()
+        let original = try Data(contentsOf: offline.local)
+        var first = shared
+        first.parentId = removable.id
+        let published = await online.store.updateGoal(first, replacing: shared)
+        XCTAssertTrue(published)
+        let remote = try online.cloudBytes()
+        try offline.deliver(remote)
+
+        // This form still sees the original two roots when it saves.
+        var second = removable
+        second.parentId = shared.id
+        let saved = await offline.store.updateGoal(second, replacing: removable)
+        XCTAssertFalse(saved)
+        await assertRecovery(offline.store, .divergentEdits)
+        XCTAssertEqual(try Data(contentsOf: offline.local), original)
+        XCTAssertEqual(try offline.cloudBytes(), remote)
+    }
+
+    func testCyclicGoalDocumentsCannotReplaceAReadableStore() async throws {
+        let (device, _) = try await makeDevices()
+        let original = try device.cloudBytes()
+        var selfParent = shared
+        selfParent.parentId = shared.id
+        var first = shared
+        first.parentId = removable.id
+        let third = Goal(title: "Archived", status: .abandoned, parentId: shared.id)
+        var second = removable
+        second.parentId = third.id
+
+        for goals in [[selfParent], [first, second, third]] {
+            var invalid = AppData.empty
+            invalid.goals = goals
+            let bytes = try SharedStoreDocument.encoded(invalid)
+            XCTAssertThrowsError(try JSONDecoder().decode(AppData.self, from: bytes)) { error in
+                guard case DecodingError.dataCorrupted(let context) = error else {
+                    return XCTFail("Expected a corrupted goal hierarchy")
+                }
+                XCTAssertEqual(context.codingPath.last?.stringValue, "goals")
+            }
+            let imported = await device.store.importData(from: bytes)
+            let saved = await device.store.save(invalid)
+            XCTAssertFalse(imported)
+            XCTAssertFalse(saved)
+            XCTAssertEqual(try Data(contentsOf: device.local), original)
+            XCTAssertEqual(try device.cloudBytes(), original)
+        }
+    }
+
     func testOverlappingEditsOpenRecoveryWithBothVersionsArchived() async throws {
         let (offline, online) = try await makeDevices()
         await rename(shared, to: "Phone", in: offline.store)

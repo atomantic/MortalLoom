@@ -115,10 +115,17 @@ struct MortalLoomApp: App {
         // closed — unlike routing a notification into the main window, which has
         // no observer in that state.
         Settings {
-            SettingsView()
+            Self.settingsWindow(store: .shared)
         }
         #endif
     }
+
+    #if os(macOS)
+    // Settings is a separate scene and doesn't inherit ContentView's store.
+    static func settingsWindow(store: StoreManager) -> some View {
+        SettingsView().environment(store)
+    }
+    #endif
 }
 
 #if os(macOS)
@@ -251,16 +258,7 @@ struct ContentView: View {
                         Task { await openDataStore(retry: true) }
                     }
                     .buttonStyle(.borderedProminent)
-                    if recoveryOffer != nil {
-                        Button(recoveryActionTitle + "…") { showVerifiedRecoveryConfirmation = true }
-                    }
-                    Button("Restore from File…") { showRecoveryConfirmation = true }
-                    Button(recoveryReason == .missingCloudFile ? "Review iCloud Copies…" : "Browse Recovery Copies…") {
-                        showSyncRecoveryCopies = true
-                    }
-                    if canUseCurrentCloud {
-                        Button("Use Current iCloud Copy…") { showCurrentCloudConfirmation = true }
-                    }
+                    recoveryActions
                 }
             case .ready:
                 #if os(macOS)
@@ -337,10 +335,10 @@ struct ContentView: View {
         } message: {
             Text(recoveryReason == .conflictingVersions
                  ? "Changes that are only in the other version won’t be included. MortalLoom keeps that version and your earlier local copy separately on this device."
-                 : "This doesn’t change the iCloud file. MortalLoom keeps your earlier local copy separately.")
+                 : "MortalLoom keeps your earlier local copy separately. Genome deletions still apply and sync to your other devices.")
         }
         .fileImporter(isPresented: $showRecoveryPicker, allowedContentTypes: [.json]) { result in
-            guard let url = try? result.get() else { return }
+            guard startupScreen == .recovery, recoveryReason != .accountChanged, let url = try? result.get() else { return }
             startupScreen = .checking
             Task {
                 let bytes = await Task.detached(priority: .userInitiated) {
@@ -348,6 +346,7 @@ struct ContentView: View {
                     defer { if access { url.stopAccessingSecurityScopedResource() } }
                     return try? Data(contentsOf: url)
                 }.value
+                guard startupScreen == .checking, recoveryReason != .accountChanged else { return }
                 guard let bytes else {
                     recoveryMessage = "Couldn’t read the selected backup."
                     startupScreen = .recovery
@@ -355,7 +354,7 @@ struct ContentView: View {
                 }
                 guard await DataStore.shared.recoverFromBackup(bytes) else {
                     recoveryMessage = "Couldn’t restore this backup. Check the file and make sure iCloud is available."
-                    startupScreen = .recovery
+                    await showSyncRecovery()
                     return
                 }
                 recoveryMessage = nil
@@ -525,6 +524,21 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder private var recoveryActions: some View {
+        if recoveryReason != .accountChanged {
+            if recoveryOffer != nil {
+                Button(recoveryActionTitle + "…") { showVerifiedRecoveryConfirmation = true }
+            }
+            Button("Restore from File…") { showRecoveryConfirmation = true }
+            Button(recoveryReason == .missingCloudFile ? "Review iCloud Copies…" : "Browse Recovery Copies…") {
+                showSyncRecoveryCopies = true
+            }
+            if canUseCurrentCloud {
+                Button("Use Current iCloud Copy…") { showCurrentCloudConfirmation = true }
+            }
+        }
+    }
+
     private var recoveryExplanation: String {
         switch recoveryReason {
         case .unreadable:
@@ -534,7 +548,7 @@ struct ContentView: View {
         case .divergentEdits:
             "Two copies contain overlapping changes and couldn’t be combined safely. MortalLoom kept the copies and paused writes."
         case .accountChanged:
-            "The local copy belongs to a different iCloud account. MortalLoom won’t upload it to this account automatically."
+            "The local copy belongs to a different iCloud account. Sign back in to the original account, then choose Try Again to open your data and recovery copies."
         case .historyUnavailable:
             "MortalLoom couldn’t save a verified recovery copy. Check your available storage before trying again."
         case .conflictingVersions:
@@ -566,6 +580,13 @@ struct ContentView: View {
         localSession = nil
         recoveryReason = await DataStore.shared.currentRecoveryReason()
         if recoveryReason == .accountChanged {
+            recoveryMessage = nil
+            showSyncRecoveryCopies = false
+            showRecreateConfirmation = false
+            showVerifiedRecoveryConfirmation = false
+            showRecoveryConfirmation = false
+            showRecoveryPicker = false
+            showCurrentCloudConfirmation = false
             await NotificationService.shared.clearGoalAndDeliveredNotifications()
         }
         recoveryOffer = await DataStore.shared.recoveryOffer()
@@ -620,7 +641,9 @@ struct ContentView: View {
     /// launches and from the onboarding cover's `onDismiss` on first launch, so
     /// the import isn't deferred to the next run when onboarding owns the prompt.
     private func requestHealthKitAndSync(throttled: Bool = false) async {
-        guard localSession == nil else { return }
+        // A signed-out reset can show its result before presenting setup.
+        guard localSession == nil, !showOnboarding,
+              UserDefaults.standard.bool(forKey: AppConstants.hasCompletedOnboardingKey) else { return }
         // Never touch HealthKit in the isolated debug modes. Sample-data and
         // fresh-start runs stay in-memory so screenshot / new-user flows can't
         // pull real health samples into the supposedly empty store. The startup
@@ -629,14 +652,17 @@ struct ContentView: View {
         // onboarding), so guard it here too.
         guard !AppConstants.useSampleData, !AppConstants.useFreshStart else { return }
         guard HealthKitService.shared.isAvailable else { return }
+        // The authorization prompt can outlive the session that requested it.
+        let generation = await DataStore.shared.resetGeneration
         await HealthKitService.shared.requestAuthorization()
-        guard HealthKitService.shared.authorizationRequestCompleted else { return }
+        guard HealthKitService.shared.authorizationRequestCompleted, !showOnboarding, localSession == nil,
+              startupScreen == .ready, UserDefaults.standard.bool(forKey: AppConstants.hasCompletedOnboardingKey) else { return }
         appLogger.info("🏃 syncing HealthKit data to iCloud…")
         // Run sequentially, NOT concurrently (inside syncAll). The syncs read-modify-write
         // the same AppData; running them with `async let` let whichever
         // finished last clobber the other's mutations, silently dropping
         // ~half the synced data each launch (issue #28).
-        await HealthKitSync.shared.syncAll(throttled: throttled)
+        await HealthKitSync.shared.syncAll(generation: generation, throttled: throttled)
     }
 
     private var iOSContent: some View {

@@ -463,6 +463,27 @@ extension Array where Element == Goal {
         filter { $0.status == .active }.count
     }
 
+    /// Peel off leaves before their parents. A missing parent (e.g. a deleted
+    /// goal) ends a branch normally. Only links on cycles can remain.
+    var parentLinks: (leafFirst: [(child: UUID, parent: UUID)], hasCycle: Bool) {
+        var parents: [UUID: UUID] = [:]
+        var childCounts: [UUID: Int] = [:]
+        for goal in self {
+            guard let parent = goal.parentId else { continue }
+            parents[goal.id] = parent
+            childCounts[parent, default: 0] += 1
+        }
+        var leaves = parents.keys.filter { childCounts[$0] == nil }
+        var links: [(child: UUID, parent: UUID)] = []
+        while let child = leaves.popLast() {
+            guard let parent = parents.removeValue(forKey: child) else { continue }
+            links.append((child, parent))
+            childCounts[parent, default: 0] -= 1
+            if childCounts[parent] == 0 { leaves.append(parent) }
+        }
+        return (links, !parents.isEmpty)
+    }
+
     /// Precomputes the effective "latest activity date" for every active
     /// goal in one pass. Parent goals inherit the newest activity across
     /// their subtree so callers can suppress overdue nags when sub-goals
@@ -474,34 +495,23 @@ extension Array where Element == Goal {
     /// Lexicographic string max is safe because the format is fixed-width
     /// ISO "yyyy-MM-dd".
     func effectiveLatestCheckInDates(habits: [Habit] = []) -> [UUID: String] {
-        var childrenByParent: [UUID: [Goal]] = [:]
-        for g in self where g.status == .active {
-            guard let pid = g.parentId else { continue }
-            childrenByParent[pid, default: []].append(g)
-        }
-
-        var habitLatestByGoal: [UUID: String] = [:]
-        for habit in habits where habit.isActive {
-            guard let parentId = habit.parentGoalId,
-                  let lastDate = habit.completions.map(\.date).max() else { continue }
-            if let existing = habitLatestByGoal[parentId], existing >= lastDate { continue }
-            habitLatestByGoal[parentId] = lastDate
-        }
-
+        let active = filter { $0.status == .active }
         var result: [UUID: String] = [:]
-        func walk(_ goal: Goal) -> String {
-            if let cached = result[goal.id] { return cached }
-            var latest = goal.checkIns.last?.date ?? goal.createdDate
-            if let h = habitLatestByGoal[goal.id], h > latest { latest = h }
-            for child in childrenByParent[goal.id] ?? [] {
-                let childLatest = walk(child)
-                if childLatest > latest { latest = childLatest }
-            }
-            result[goal.id] = latest
-            return latest
+        for goal in active {
+            result[goal.id] = goal.checkIns.last?.date ?? goal.createdDate
         }
-        for g in self where g.status == .active {
-            _ = walk(g)
+
+        for habit in habits where habit.isActive {
+            guard let id = habit.parentGoalId, let latest = result[id],
+                  let lastDate = habit.completions.map(\.date).max(), lastDate > latest else { continue }
+            result[id] = lastDate
+        }
+
+        // Ignore cyclic links in unsaved drafts, retaining each goal's own
+        // activity and credit from any acyclic branches beneath it.
+        for (child, parent) in active.parentLinks.leafFirst {
+            guard let date = result[child], let latest = result[parent], date > latest else { continue }
+            result[parent] = date
         }
         return result
     }

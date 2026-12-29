@@ -146,6 +146,22 @@ final class GoalEngineViewModelTests: XCTestCase {
         XCTAssertTrue(collapsed[0].hasChildren)
     }
 
+    func testHierarchyPreservesSiblingOrderAndContinuationGuides() {
+        let root = goal(title: "Root")
+        let next = goal(title: "Next root")
+        let first = goal(title: "A", parent: root.id)
+        let last = goal(title: "B", parent: root.id)
+        let child = goal(title: "Nested", parent: first.id)
+        let byParent: [UUID?: [Goal]] = [root.id: [last, first], first.id: [child]]
+
+        let items = GoalEngine.buildHierarchy(roots: [root, next], activeByParent: byParent, collapsedIds: []) {
+            $0.title < $1.title
+        }
+        XCTAssertEqual(items.map(\.goal), [root, first, child, last, next])
+        XCTAssertEqual(items.map(\.isLastChild), [false, false, true, true, true])
+        XCTAssertEqual(items.map(\.continuingDepths), [[0], [0, 1], [0, 1], [0], []])
+    }
+
     func testBuildHierarchyIsCycleSafe() {
         // A malformed parent cycle must not infinite-loop.
         let aId = UUID()
@@ -157,6 +173,54 @@ final class GoalEngineViewModelTests: XCTestCase {
         let items = GoalEngine.buildHierarchy(roots: [a], activeByParent: byParent, collapsedIds: [])
         // Each goal appears at most once thanks to the visited set.
         XCTAssertEqual(Set(items.map(\.goal.id)).count, items.count)
+    }
+
+    func testCyclicDraftWalksEachActiveGoalOnceAndExcludesTheRoot() {
+        var root = Goal(title: "Root", createdDate: "2026-01-01", targetDate: "2026-05-01")
+        let pillar = Goal(title: "Pillar", createdDate: "2026-01-02", parentId: root.id, goalType: .subApex)
+        root.parentId = pillar.id
+        let leaf = Goal(title: "Legacy", createdDate: "2026-01-03", parentId: pillar.id)
+        let paused = Goal(title: "Paused", createdDate: "2026-01-04", status: .paused, parentId: pillar.id)
+        let goals = [root, pillar, leaf, paused]
+
+        XCTAssertEqual(GoalEngine.activeDescendants(of: root, in: goals), [pillar, leaf])
+        XCTAssertEqual(GoalEngine.standardDescendants(of: root, in: goals), [leaf])
+        XCTAssertEqual(goals.effectiveLatestCheckInDates(), [
+            root.id: root.createdDate, pillar.id: leaf.createdDate, leaf.id: leaf.createdDate
+        ])
+        let markers = GoalEngine.goalMarkers(goals: goals, birthDate: Date(), deathDate: nil, healthyCognitiveDate: nil)
+        XCTAssertEqual(markers.map(\.parentPath), [pillar.title])
+        let allocation = TimeAllocationEngine.allocate(goals: goals, events: [(root.id, Date(), 15)])
+        XCTAssertEqual(allocation.minutesByAncestor, [root.id: 15, pillar.id: 15])
+    }
+
+    func testMissingParentRemainsALegacyRoot() throws {
+        let orphan = Goal(title: "Orphan", createdDate: "2026-01-01", parentId: UUID())
+        let child = Goal(title: "Child", createdDate: "2026-01-02", parentId: orphan.id)
+        let data = appData(goals: [child, orphan])
+        let decoded = try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(data))
+        XCTAssertEqual(decoded.goals, data.goals)
+        XCTAssertEqual(GoalEngine.buildGoalsViewModel(from: decoded).roots, [orphan])
+        XCTAssertEqual(decoded.goals.effectiveLatestCheckInDates()[orphan.id], child.createdDate)
+    }
+
+    func testDeepGoalChainRollsUpWithoutRecursion() {
+        let root = Goal(title: "Root", createdDate: "2026-01-01")
+        var goals = [root]
+        for _ in 0..<4096 {
+            let parent = goals.last?.id
+            goals.append(Goal(title: "Child", createdDate: "2026-01-01", parentId: parent))
+        }
+        let leaf = Goal(title: "Leaf", createdDate: "2026-02-01", parentId: goals.last?.id)
+        goals.append(leaf)
+        XCTAssertNil(appData(goals: goals).goalValidationError)
+        XCTAssertEqual(goals.effectiveLatestCheckInDates()[root.id], leaf.createdDate)
+        XCTAssertEqual(GoalEngine.activeDescendants(of: root, in: goals).count, goals.count - 1)
+        let items = GoalEngine.buildHierarchy(
+            roots: [root], activeByParent: Dictionary(grouping: goals, by: \.parentId), collapsedIds: []
+        )
+        XCTAssertEqual(items.last?.goal.id, leaf.id)
+        XCTAssertEqual(items.last?.depth, goals.count - 1)
     }
 
     // MARK: - defaultCheckInIntervalDays

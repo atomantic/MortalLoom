@@ -41,9 +41,11 @@ struct GenomeScanView: View {
             if vm.genomeVariants.isEmpty {
                 VStack(spacing: 12) {
                     EmptyStateView(
-                        icon: "doc.text",
-                        title: "Upload raw genome data from 23andMe or AncestryDNA",
-                        subtitle: "Supports .txt files with rsID, chromosome, position, and genotype columns. Data stays on your device and in your personal iCloud."
+                        icon: vm.hasUnloadedScan ? "clock.arrow.circlepath" : "doc.text",
+                        title: vm.hasUnloadedScan ? "Waiting for the matching genome file" : "Import raw genome data from 23andMe or AncestryDNA",
+                        subtitle: vm.hasUnloadedScan
+                            ? "Your scan is saved. Findings will appear when the matching file is available. You can also import the original file again."
+                            : "Supports .txt files with rsID, chromosome, position, and genotype columns. Data stays on your device and in your personal iCloud."
                     )
 
                     Button(action: { showingFileImporter = true }) {
@@ -60,7 +62,7 @@ struct GenomeScanView: View {
                         .cornerRadius(8)
                     }
                     .accessibilityLabel("Import genome file")
-                    .accessibilityHint("Upload raw genome data from 23andMe or AncestryDNA")
+                    .accessibilityHint("Import raw genome data from 23andMe or AncestryDNA")
                     .disabled(vm.isImporting)
                     .opacity(vm.isImporting ? 0.5 : 1)
                 }
@@ -163,7 +165,7 @@ struct GenomeScanView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes the raw DNA file from this device and iCloud and clears your scan results. Visit notes, action progress, habits and goals are kept.")
+            Text("This deletes the raw DNA file and scan results from this device and the connected iCloud account. If you’re signed out, copies in iCloud may remain until you sign in again. Visit notes, action progress, habits and goals are kept.")
         }
     }
 
@@ -277,21 +279,11 @@ struct GenomeScanView: View {
     // MARK: - Summary Bar
 
     private func markerSummaryBar(_ summary: GenomeScanSummary) -> some View {
-        // Polarity-aware bucketing — protective markers' "concern" is "no
-        // beneficial variant", which is neutral, not a real concern.
-        var beneficial = 0
-        var typical = 0
-        var concern = 0
-        var notFoundCount = 0
-        for result in summary.markerResults {
-            switch result.status {
-            case .beneficial: beneficial += 1
-            case .typical: typical += 1
-            case .concern, .majorConcern:
-                if result.marker.polarity == .risk { concern += 1 } else { typical += 1 }
-            case .notFound: notFoundCount += 1
-            }
-        }
+        let counts = summary.statusCounts
+        let beneficial = counts[.beneficial, default: 0]
+        let typical = counts[.typical, default: 0]
+        let concern = counts[.concern, default: 0] + counts[.majorConcern, default: 0]
+        let notFoundCount = counts[.notFound, default: 0]
         let foundCount = summary.markerResults.count - notFoundCount
 
         return VStack(alignment: .leading, spacing: 10) {

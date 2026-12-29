@@ -136,12 +136,12 @@ enum CorrelationEngine {
             causeDate: \.date,
             value: { Double($0.durationMinutes) },
             healthMetrics: healthMetrics,
-            metricIsRelevant: { $0.hrv != nil || $0.sleepDeepHours != nil }
+            metricIsRelevant: { $0.hrv != nil || $0.sleepStages?.deep != nil }
         ) { dateStr, minutes, nextMetrics in
             let hrv = nextMetrics?.hrv
             let total = nextMetrics?.sleepHours
-            let deepPct = sleepStagePercent(nextMetrics?.sleepDeepHours, of: total)
-            let remPct = sleepStagePercent(nextMetrics?.sleepRemHours, of: total)
+            let deepPct = sleepStagePercent(nextMetrics?.sleepStages?.deep, of: total)
+            let remPct = sleepStagePercent(nextMetrics?.sleepStages?.rem, of: total)
 
             guard hrv != nil || deepPct != nil || remPct != nil || total != nil else { return nil }
 
@@ -172,11 +172,11 @@ enum CorrelationEngine {
             causeDate: \.date,
             value: { $0.standardDrinks },
             healthMetrics: healthMetrics,
-            metricIsRelevant: { $0.sleepDeepHours != nil || $0.sleepRemHours != nil }
+            metricIsRelevant: { $0.sleepStages?.deep != nil || $0.sleepStages?.rem != nil }
         ) { dateStr, drinks, sleep in
             let total = sleep?.sleepHours
-            let deepPct = sleepStagePercent(sleep?.sleepDeepHours, of: total)
-            let remPct = sleepStagePercent(sleep?.sleepRemHours, of: total)
+            let deepPct = sleepStagePercent(sleep?.sleepStages?.deep, of: total)
+            let remPct = sleepStagePercent(sleep?.sleepStages?.rem, of: total)
 
             // Only include if we have at least some sleep data for the next night
             guard deepPct != nil || remPct != nil || total != nil else { return nil }

@@ -1,6 +1,6 @@
 # Done Log
 
-Completed items archived from PLAN.md. For release notes, see `.changelogs/`.
+Completed items archived from [PLAN.md](PLAN.md). See the [current feature list](README.md#features) for what MortalLoom Pro includes today.
 
 ## 2026-08-12
 
@@ -124,7 +124,7 @@ Completed items archived from PLAN.md. For release notes, see `.changelogs/`.
 - macOS fix — BodyView falls back to DataStore.bodyEntries when HealthKit unavailable; subscribes to dataDidSync for live iCloud updates
 - LEV mode — configurable target lifespan (default 120yr, user-adjustable via stepper in Settings, persisted to iCloud)
 - MortalLoom Pro — one-time IAP + secret code unlock (SHA-256/Keychain), Pro section in Settings
-- Feature gates — Blood, Genome, Substances, Body views fully gated; epigenetic tile and data export section gated via .proGated() overlay
+- Initial Pro gates covered Blood, Genome, Substances, Body, the epigenetic tile and data export.
 
 ## 2026-03-25
 
@@ -132,7 +132,7 @@ Completed items archived from PLAN.md. For release notes, see `.changelogs/`.
 - Longevity clock engine — SSA baseline life expectancy, lifestyle/genome adjustments, live countdown, LEV tracker
 - Lifestyle questionnaire — profile, smoking, exercise, sleep, diet, stress, BMI with impact preview
 - Substance tracking — alcohol/nicotine logging with presets, NIAAA risk levels, rolling averages, Swift Charts
-- Blood tests — manual entry for 50+ markers with reference ranges and status colors
+- Blood tests — manual entry for 40+ markers with reference ranges and status colors
 - Body composition — weight/body fat tracking with chart
 - Eye prescriptions — CRUD with SPH/CYL/AXIS per eye
 - Genome analysis — raw file import (23andMe, AncestryDNA), on-device variant parsing, category classification

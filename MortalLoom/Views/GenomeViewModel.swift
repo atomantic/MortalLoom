@@ -9,8 +9,6 @@ final class GenomeImportState {
     static let shared = GenomeImportState()
     fileprivate var task: Task<Void, Never>?
     fileprivate var error: String?
-    /// Bumped for each saved import, so other models drop the older genome.
-    fileprivate var savedCount = 0
 }
 
 /// Owns the Genome screen's data loading, scan orchestration, ClinVar sync,
@@ -48,14 +46,16 @@ final class GenomeViewModel {
         set { imports.error = newValue }
     }
     var isImporting: Bool { imports.task != nil }
-    private var seenImportCount = GenomeImportState.shared.savedCount
     /// Something remains to delete, even if no variants could be loaded.
     private(set) var hasStoredGenomeData = false
     /// Bumped whenever the genome state is replaced, so an older `load()` that
     /// is still parsing discards its result.
     private var genomeGeneration = 0
-    /// `AppData.genomeDataRemovedAt` as of the genome held in memory.
-    private var removalMarker: Int?
+    /// Identifies the account session, deletion and import being displayed.
+    private var genomeSource: DataStore.GenomeSource?
+    var hasUnloadedScan: Bool {
+        genomeSource?.record != nil && allGenomeVariants.isEmpty && hasStoredGenomeData
+    }
 
     // MARK: - Marker scan
     private(set) var scanSummary: GenomeScanSummary?
@@ -75,7 +75,12 @@ final class GenomeViewModel {
     private var matchedIndexKey: ClinVarService.IndexKey?
     /// What the running ClinVar scan is reading.
     private var scanningIndexKey: ClinVarService.IndexKey?
-    var isScanningClinVar: Bool { scanningIndexKey != nil }
+    /// Include the gap between a new genome arriving and its index check
+    /// completing. An empty list during that gap is not a negative result.
+    var isScanningClinVar: Bool {
+        scanningIndexKey != nil || (clinvarStatus.synced && !allGenomeVariants.isEmpty
+            && matchedIndexKey == nil && !clinvarLoadFailed)
+    }
     /// Bumped to discard the result of an older status check.
     private var clinvarCheckGeneration = 0
 
@@ -93,7 +98,7 @@ final class GenomeViewModel {
     var clinvarError: String? {
         if clinvarDeleteFailed { return "Couldn’t remove all ClinVar files. Please try again." }
         if clinvarLoadFailed {
-            return "Couldn’t read the ClinVar database. Any matches shown may be out of date. Reopen this tab to retry."
+            return "Couldn’t read the ClinVar database. Reopen this tab to retry."
         }
         return clinvarSync.error
     }
@@ -103,7 +108,7 @@ final class GenomeViewModel {
     /// False until the first status check lands.
     private(set) var hasCheckedClinVar = false
     var hasClinVarFiles = false
-    var minimumStars: Int = 4
+    private(set) var minimumStars: Int = 4
     var themeDisplayLimits: [ClinVarTheme: Int] = [:]
     var expandedThemes: Set<ClinVarTheme> = []
 
@@ -168,12 +173,13 @@ final class GenomeViewModel {
 
     // MARK: - Derived ClinVar grouping
 
+    private var reviewedHits: [ClinVarHit] {
+        minimumStars == 0 ? clinvarHits : clinvarHits.filter { $0.entry.reviewStars >= minimumStars }
+    }
+
     var filteredClinvarHits: [ClinVarHit] {
         let hiddenThemes = sexFilter.hiddenClinVarThemes
-        return clinvarHits.filter { hit in
-            (minimumStars == 0 || hit.entry.reviewStars >= minimumStars)
-                && !hiddenThemes.contains(GenomeEngine.classifyTheme(hit))
-        }
+        return reviewedHits.filter { !hiddenThemes.contains(GenomeEngine.classifyTheme($0)) }
     }
 
     var clinvarGrouped: [(theme: ClinVarTheme, hits: [ClinVarHit])] {
@@ -182,8 +188,10 @@ final class GenomeViewModel {
 
     // MARK: - Data Loading
 
-    func load() async {
-        let data = await DataStore.shared.getData()
+    func load(from store: DataStore = .shared) async {
+        let started = genomeGeneration
+        let (data, source, hasFile) = await store.genomePageState()
+        guard started == genomeGeneration, !Task.isCancelled else { return }
         epigeneticTests = data.epigeneticTests
         sortedEpigeneticTests = data.epigeneticTests.sorted(by: { $0.date > $1.date })
         actionStates = data.genomeActionStates
@@ -191,38 +199,33 @@ final class GenomeViewModel {
         allGoals = data.goals
         allHabits = data.habits
         lifestyle = data.profile.lifestyle
-        if removalMarker != data.genomeDataRemovedAt || seenImportCount != imports.savedCount {
-            removalMarker = data.genomeDataRemovedAt
-            seenImportCount = imports.savedCount
+        if source != genomeSource {
+            genomeSource = source
             clearGenomeState()
         }
-        recomputePriorities()
 
         // Default sex filter from profile on first load
         if !hasInitializedSexFilter, let sex = data.profile.biologicalSex {
             hasInitializedSexFilter = true
             sexFilter = sex == .male ? .male : .female
         }
+        recomputePriorities()
 
         // A file not yet downloaded from iCloud still counts as present.
-        let hasFile = await DataStore.shared.hasGenomeFile()
         if data.genomeScanRecord == nil && !hasFile { clearGenomeState() }
         hasStoredGenomeData = hasFile || data.genomeScanRecord != nil
+        guard let source else { return }
 
         // Restore genome variants from persisted file (survives app updates + syncs via iCloud)
         let generation = genomeGeneration
-        if allGenomeVariants.isEmpty, let rawContent = await DataStore.shared.loadGenomeFile() {
+        if allGenomeVariants.isEmpty, let rawContent = await store.loadGenomeFile() {
             let parseResult = await Task.detached(priority: .userInitiated) {
                 GenomeParser.parse(rawContent)
             }.value
-            let currentMarker = await DataStore.shared.getData().genomeDataRemovedAt
-            guard generation == genomeGeneration, currentMarker == removalMarker else { return }
+            guard await store.genomeSource() == source, generation == genomeGeneration, !Task.isCancelled else { return }
             if !parseResult.variants.isEmpty {
-                totalVariantCount = parseResult.variants.count
-                genomeBuild = parseResult.build
-                allGenomeVariants = parseResult.variants
-                genomeVariants = Array(parseResult.variants.prefix(1000))
-                runMarkerScan()
+                replaceGenome(with: parseResult)
+                runMarkerScan(source: source, store: store)
             }
         } else if scanSummary == nil, !allGenomeVariants.isEmpty, !isScanning {
             // Variants are loaded but there's no scan result and nothing is
@@ -231,7 +234,7 @@ final class GenomeViewModel {
             // instead of showing an empty Genome tab. Guarded on !isScanning so
             // a load() triggered while the initial scan is still in progress
             // doesn't restart it.
-            runMarkerScan()
+            runMarkerScan(source: source, store: store)
         }
     }
 
@@ -257,31 +260,64 @@ final class GenomeViewModel {
     /// public reference data and stays.
     private func clearGenomeState() {
         genomeGeneration += 1
-        cancelScanTasks()
-        matchedIndexKey = nil
+        clinvarCheckGeneration += 1
+        cancelMarkerScan()
+        // A cold-launch deep link can precede the first load. A request
+        // queued against a previously loaded genome belongs to that genome.
+        if !allGenomeVariants.isEmpty { pendingFindingKey = nil }
         allGenomeVariants = []
         genomeVariants = []
         totalVariantCount = 0
         genomeBuild = nil
         scanSummary = nil
-        clinvarHits = []
         expandedCategories = []
         selectedFinding = nil
         showingVisitMode = false
+        pendingHabitTemplate = nil
+        pendingHabitEvidence = nil
+        pendingGoalTemplate = nil
+        pendingGoalEvidence = nil
+        pdfExport = nil
+        clearClinVarResults()
+    }
+
+    /// Replace only after a successful import or read. Keep user preferences,
+    /// action progress and visit notes across genome changes.
+    func replaceGenome(with result: GenomeParseResult) {
+        clearGenomeState()
+        hasStoredGenomeData = true
+        totalVariantCount = result.variants.count
+        genomeBuild = result.build
+        allGenomeVariants = result.variants
+        genomeVariants = Array(result.variants.prefix(1000))
+    }
+
+    func applyMarkerScan(_ summary: GenomeScanSummary) {
+        withAnimation(.easeInOut(duration: 0.3)) {
+            scanSummary = summary
+            isScanning = false
+        }
         recomputePriorities()
+        tryResolvePendingFinding()
     }
 
     // MARK: - Filters
 
     func setSexFilter(_ filter: SexFilter) {
+        hasInitializedSexFilter = true
         sexFilter = filter
-        themeDisplayLimits = [:]
-        recomputePriorities()
+        filtersChanged()
     }
 
     func toggleMinimumStars(_ star: Int) {
         minimumStars = minimumStars == star ? 0 : star
+        filtersChanged()
+    }
+
+    private func filtersChanged() {
         themeDisplayLimits = [:]
+        pdfExport = nil
+        recomputePriorities()
     }
 
     // MARK: - Priorities
@@ -292,12 +328,11 @@ final class GenomeViewModel {
             totalPriorityCandidates = 0
             return
         }
-        // Apply the same sex filter the category browse uses, so priorities
-        // never surface findings that don't apply (e.g. breast/ovarian on a
-        // male profile).
+        // Apply both filters before ranking and capping. Visit Mode and both
+        // reports take their findings and talking points from these priorities.
         let (filteredSummary, filteredClinvar) = sexFilter.filter(
             summary: summary,
-            clinvarHits: clinvarHits
+            clinvarHits: reviewedHits
         )
 
         topPriorities = GenomePriorityEngine.rank(
@@ -605,6 +640,7 @@ final class GenomeViewModel {
     /// Build the pre-visit prep PDF (top priorities + drug-response variants +
     /// talking points) and hand it to the export UI.
     func exportPrevisitPDF(date: Date = Date()) {
+        guard scanSummary != nil else { return }
         let content = GenomeReport.previsit(
             priorities: topPriorities,
             // Use the same sex+star-filtered hits the on-screen ClinVar list
@@ -628,10 +664,13 @@ final class GenomeViewModel {
         case .success(let urls):
             guard let url = urls.first else { return }
             importError = nil
-            let marker = removalMarker
+            guard let source = genomeSource else {
+                importError = "Wait for your data to finish loading, then try importing again."
+                return
+            }
             // Assigned before the read starts, so a deletion waits for all of it.
             imports.task = Task {
-                await importGenome(from: url, removalMarker: marker)
+                await importGenome(from: url, source: source)
                 imports.task = nil
             }
 
@@ -640,7 +679,7 @@ final class GenomeViewModel {
         }
     }
 
-    private func importGenome(from url: URL, removalMarker marker: Int?) async {
+    private func importGenome(from url: URL, source: DataStore.GenomeSource) async {
         let read = await Task.detached(priority: .userInitiated) { () -> GenomeFileRead in
             guard url.startAccessingSecurityScopedResource() else {
                 return .failed("Could not access the selected file. Check file permissions.")
@@ -664,27 +703,26 @@ final class GenomeViewModel {
             parseResult = result
         }
 
-        switch await DataStore.shared.saveGenomeFile(content, removalMarker: marker) {
+        let summary = await Task.detached(priority: .userInitiated) {
+            GenomeEngine.fullScan(variants: parseResult.variants, markers: GenomeEngine.allCuratedMarkers)
+        }.value
+        let importID = UUID()
+        switch await DataStore.shared.saveGenomeFile(content, removalMarker: source.removedAt, source: source,
+                                                     scan: .from(summary), importID: importID) {
         case .saved: break
         case .failed:
             importError = "MortalLoom couldn’t save the genome file. Free up storage and try again."
             return
         case .superseded:
-            importError = "Genome data was removed while this file was importing. Import it again to keep it."
+            importError = "Genome data changed while this file was importing. Check the current data before trying again."
             await load()
             return
         }
-        // A reset since the write has already deleted this import.
-        guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
-        imports.savedCount += 1
-        seenImportCount = imports.savedCount
-        genomeGeneration += 1
-        hasStoredGenomeData = true
-        totalVariantCount = parseResult.variants.count
-        genomeBuild = parseResult.build
-        allGenomeVariants = parseResult.variants
-        genomeVariants = Array(parseResult.variants.prefix(1000))
-        runMarkerScan(followsImport: true)
+        guard let current = await DataStore.shared.genomeSource(), current.record?.importID == importID else { return }
+        genomeSource = current
+        replaceGenome(with: parseResult)
+        applyMarkerScan(summary)
+        loadClinVarStatus()
         // Tell a Genome page opened since this import started.
         NotificationCenter.default.post(name: .dataDidSync, object: nil)
     }
@@ -718,9 +756,7 @@ final class GenomeViewModel {
 
     // MARK: - Marker Scan Logic
 
-    /// A scan that follows a new import is always saved: an older scan still
-    /// queued at import time may have re-dated the record.
-    private func runMarkerScan(followsImport: Bool = false) {
+    private func runMarkerScan(source: DataStore.GenomeSource, store: DataStore) {
         // A marker scan supersedes any in-flight scan: cancel the prior marker
         // task and the dependent ClinVar task so neither writes stale results
         // (scanSummary / GenomeScanRecord / clinvarHits) for the previous
@@ -735,23 +771,26 @@ final class GenomeViewModel {
 
         let variants = allGenomeVariants
         let markers = GenomeEngine.allCuratedMarkers
-        let marker = removalMarker
         markerScanTask = Task.detached(priority: .userInitiated) {
             let summary = GenomeEngine.fullScan(variants: variants, markers: markers)
             if Task.isCancelled { return }
             let record = GenomeScanRecord.from(summary)
-            await DataStore.shared.saveGenomeScanRecord(record, removalMarker: marker,
-                                                        onlyIfResultsChanged: !followsImport)
-            // Deleted mid-scan: don't show results; the sync reload clears up.
-            guard await DataStore.shared.getData().genomeDataRemovedAt == marker else { return }
+            let saved = await store.saveGenomeScanRecord(record, removalMarker: source.removedAt,
+                                                         source: source, onlyIfResultsChanged: true)
+            let current = await store.genomeSource()
             await MainActor.run {
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    self.scanSummary = summary
-                    self.isScanning = false
+                guard let current, current.revision == source.revision, current.removedAt == source.removedAt,
+                      current.record?.importID == source.record?.importID,
+                      current.record?.hasSameResults(as: record) == true else {
+                    self.clearGenomeState()
+                    if !saved && current == source {
+                        self.importError = "The genome file could not be matched to its scan. Try importing it again."
+                    }
+                    return
                 }
-                self.recomputePriorities()
-                self.tryResolvePendingFinding()
+                self.genomeSource = current
+                self.applyMarkerScan(summary)
                 self.loadClinVarStatus()
             }
         }
@@ -793,40 +832,46 @@ final class GenomeViewModel {
         cancelClinVarScan()
         matchedIndexKey = nil
         clinvarLoadFailed = false
-        let hadState = !clinvarHits.isEmpty || !themeDisplayLimits.isEmpty || !expandedThemes.isEmpty || {
-            if case .clinvar = selectedFinding { return true }
-            return false
-        }()
+        if !clinvarHits.isEmpty { pdfExport = nil }
         clinvarHits = []
         themeDisplayLimits = [:]
         expandedThemes = []
         if case .clinvar = selectedFinding {
             selectedFinding = nil
         }
-        if hadState {
-            recomputePriorities()
-        }
+        recomputePriorities()
     }
 
-    private func runClinVarScan(key: ClinVarService.IndexKey) {
-        guard !allGenomeVariants.isEmpty else { return }
+    typealias ClinVarMatcher = @Sendable ([GenomeVariant], ClinVarService.IndexKey)
+        -> (hits: [ClinVarHit]?, isUnchanged: Bool)
 
-        // Supersede any in-flight ClinVar scan so a rapid re-import doesn't race
-        // two tasks to set clinvarHits from different variant sets (#30).
-        cancelClinVarScan()
+    nonisolated private static func matchClinVar(
+        variants: [GenomeVariant], key: ClinVarService.IndexKey
+    ) -> (hits: [ClinVarHit]?, isUnchanged: Bool) {
+        let hits = ClinVarService.loadIndex().map { GenomeEngine.scanClinVar(variants: variants, index: $0) }
+        // iCloud may swap the file between the status check and the read.
+        return (hits, ClinVarService.indexKey(syncedAt: key.syncedAt) == key)
+    }
+
+    @discardableResult
+    func runClinVarScan(
+        key: ClinVarService.IndexKey, match: @escaping ClinVarMatcher = GenomeViewModel.matchClinVar
+    ) -> Task<Void, Never>? {
+        guard !allGenomeVariants.isEmpty else { return nil }
+
+        // A different index invalidates the old matches immediately, even
+        // if this read fails. Keep the current genome's marker priorities.
+        clearClinVarResults()
         scanningIndexKey = key
-        clinvarLoadFailed = false
 
         let variants = allGenomeVariants
+        let generation = genomeGeneration
         clinvarScanTask = Task.detached(priority: .userInitiated) {
-            // Load + decode the 5–10 MB ClinVar index off the main actor. This is a
-            // @MainActor method, so doing the read here would freeze the UI when the
-            // genome page first opens with an existing index (issue #29).
-            let hits = ClinVarService.loadIndex().map { GenomeEngine.scanClinVar(variants: variants, index: $0) }
-            // iCloud may swap the file between the status check and the read.
-            let isUnchanged = ClinVarService.indexKey(syncedAt: key.syncedAt) == key
+            guard !Task.isCancelled else { return }
+            let (hits, isUnchanged) = match(variants, key)
             await MainActor.run {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, generation == self.genomeGeneration,
+                      self.scanningIndexKey == key else { return }
                 self.scanningIndexKey = nil
                 // Never publish matches from a replaced index; match the new one instead.
                 guard isUnchanged else {
@@ -836,10 +881,10 @@ final class GenomeViewModel {
                 // A failed load records nothing, so the next visit retries.
                 guard let hits else {
                     self.clinvarLoadFailed = true
-                    self.matchedIndexKey = nil
                     return
                 }
                 self.matchedIndexKey = key
+                if !hits.isEmpty { self.pdfExport = nil }
                 withAnimation {
                     self.clinvarHits = hits
                 }
@@ -847,6 +892,7 @@ final class GenomeViewModel {
                 self.tryResolvePendingFinding()
             }
         }
+        return clinvarScanTask
     }
 
     private func cancelClinVarScan() {
@@ -855,9 +901,9 @@ final class GenomeViewModel {
         scanningIndexKey = nil
     }
 
-    private func cancelScanTasks() {
+    private func cancelMarkerScan() {
         markerScanTask?.cancel()
-        cancelClinVarScan()
+        markerScanTask = nil
         // A cancelled scan is no longer in progress — clear the flag so the
         // view never strands on a permanent "scanning" spinner if this model
         // outlives the teardown (#30). load() re-runs the scan on return.
@@ -870,7 +916,8 @@ final class GenomeViewModel {
     func cancelScans() {
         // A pending status check must not start a scan after the page is left.
         clinvarCheckGeneration += 1
-        cancelScanTasks()
+        cancelMarkerScan()
+        cancelClinVarScan()
     }
 
     func syncClinVar() {

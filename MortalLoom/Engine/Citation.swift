@@ -113,8 +113,16 @@ enum CitationLibrary {
         id: "niaaa-limits",
         title: "NIAAA Drinking Levels Defined",
         authors: "National Institute on Alcohol Abuse and Alcoholism",
-        detail: "Low-risk drinking limits: women ≤1 drink/day, ≤7/week; men ≤2 drinks/day, ≤14/week. Exceeding these thresholds significantly increases health risk.",
-        url: "https://www.niaaa.nih.gov/alcohol-health/overview-alcohol-consumption/moderate-binge-drinking"
+        detail: "Heavy drinking: for men, five or more drinks on any day or 15 or more per week; for women, four or more on any day or eight or more per week. Harms may be associated with any amount of drinking.",
+        url: "https://www.niaaa.nih.gov/alcohols-effects-health/alcohol-drinking-patterns"
+    )
+
+    static let dietaryGuidelinesAlcohol2020 = Citation(
+        id: "dga-2020-2025-alcohol",
+        title: "Dietary Guidelines for Americans, 2020–2025",
+        authors: "U.S. Department of Agriculture and U.S. Department of Health and Human Services",
+        detail: "Adults who drink should limit intake to 2 drinks or less in a day for men and 1 drink or less in a day for women; drinking less is better for health than drinking more.",
+        url: "https://www.dietaryguidelines.gov/sites/default/files/2020-12/Dietary_Guidelines_for_Americans_2020-2025.pdf"
     )
 
     static let gbdAlcohol2018 = Citation(
@@ -246,7 +254,7 @@ enum CitationLibrary {
 
     static let nchsEducationLE2012 = Citation(
         id: "nchs-education-2012",
-        title: "Educational Attainment and Mortality in the United States",
+        title: "Differences In Life Expectancy Due To Race And Educational Differences Are Widening, And Many May Not Catch Up",
         authors: "Olshansky SJ, Antonucci T, Berkman L, et al.",
         detail: "Health Aff (Millwood). 2012;31(8):1803-1813. U.S. adults with a graduate degree live ~4-5 years longer than those without a high-school diploma. Basis for MortalLoom's education-based adjustment.",
         url: "https://doi.org/10.1377/hlthaff.2011.0746"
@@ -333,6 +341,7 @@ enum CitationLibrary {
         hausdorffFalls2001.id: hausdorffFalls2001,
         bohannonGaitNorms2011.id: bohannonGaitNorms2011,
         niaaaLimits.id: niaaaLimits,
+        dietaryGuidelinesAlcohol2020.id: dietaryGuidelinesAlcohol2020,
         gbdAlcohol2018.id: gbdAlcohol2018,
         dollSmoking2004.id: dollSmoking2004,
         jhaSmoking2013.id: jhaSmoking2013,
@@ -403,7 +412,7 @@ enum CitationLibrary {
             id: "alcohol",
             title: "Alcohol Risk Thresholds",
             icon: "wineglass.fill",
-            citationIds: [niaaaLimits.id, gbdAlcohol2018.id]
+            citationIds: [niaaaLimits.id, dietaryGuidelinesAlcohol2020.id, gbdAlcohol2018.id]
         ),
         Section(
             id: "smoking",

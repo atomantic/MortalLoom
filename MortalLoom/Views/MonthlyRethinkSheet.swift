@@ -54,12 +54,6 @@ struct MonthlyRethinkSheet: View {
 
     enum RethinkDecision: Equatable { case keep, archive }
 
-    private struct TreeRow: Identifiable {
-        let id: UUID
-        let goal: Goal
-        let depth: Int
-    }
-
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -151,24 +145,17 @@ struct MonthlyRethinkSheet: View {
 
     /// Apex first, then a depth-first walk of active descendants ordered by
     /// priority then title so siblings render stably.
-    private var treeRows: [TreeRow] {
+    private var treeRows: [GoalEngine.HierarchyItem] {
         guard let apex = workingGoals.activeApex else { return [] }
-        var rows: [TreeRow] = [TreeRow(id: apex.id, goal: apex, depth: 0)]
-        func addChildren(of parentId: UUID, depth: Int) {
-            let kids = workingGoals
-                .filter { $0.parentId == parentId && $0.status == .active }
-                .sorted { ($0.priority, $0.title) < ($1.priority, $1.title) }
-            for kid in kids {
-                rows.append(TreeRow(id: kid.id, goal: kid, depth: depth))
-                addChildren(of: kid.id, depth: depth + 1)
-            }
+        let active = workingGoals.filter { $0.status == .active }
+        let byParent = Dictionary(grouping: active, by: \.parentId)
+        return GoalEngine.buildHierarchy(roots: [apex], activeByParent: byParent, collapsedIds: []) {
+            ($0.priority, $0.title) < ($1.priority, $1.title)
         }
-        addChildren(of: apex.id, depth: 1)
-        return rows
     }
 
     @ViewBuilder
-    private func row(for treeRow: TreeRow) -> some View {
+    private func row(for treeRow: GoalEngine.HierarchyItem) -> some View {
         let goal = treeRow.goal
         let decision = decisions[goal.id] ?? .keep
         VStack(alignment: .leading, spacing: 8) {

@@ -190,6 +190,23 @@ enum DeathClockEngine {
         + bmiImpact(lifestyle.bmi)
     }
 
+    /// Every screen projecting dates from saved data uses the same recent
+    /// nights. Keep the manually saved profile intact for the fallback.
+    static func estimate(from data: AppData, now: Date = Date()) -> (
+        clock: DeathClockResult?, lifestyle: LifestyleData, stages: SleepEngine.SleepStageBreakdown?
+    ) {
+        let recent = SleepEngine.recentSleep(metrics: data.healthMetrics, now: now)
+        var lifestyle = data.profile.lifestyle
+        if let recent { lifestyle.sleepHoursPerNight = recent.averageHours }
+        let clock = data.profile.birthDate.flatMap {
+            calculate(birthDateStr: $0, sex: data.profile.biologicalSex, lifestyle: lifestyle,
+                      genome: data.genomeScanRecord, sleepStages: recent?.stageBreakdown,
+                      locationProfile: data.profile.locationProfile, socioeconomic: data.profile.socioeconomic,
+                      healthMetrics: data.healthMetrics, now: now)
+        }
+        return (clock, lifestyle, recent?.stageBreakdown)
+    }
+
     static func calculate(birthDateStr: String, sex: BiologicalSex?, lifestyle: LifestyleData, genome: GenomeScanRecord? = nil, sleepStages: SleepEngine.SleepStageBreakdown? = nil, locationProfile: LocationProfile? = nil, socioeconomic: SocioeconomicProfile? = nil, healthMetrics: [HealthMetricEntry] = [], now: Date = Date()) -> DeathClockResult? {
         guard let birthDate = dateFromString(birthDateStr) else { return nil }
 

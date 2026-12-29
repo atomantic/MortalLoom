@@ -166,7 +166,7 @@ struct OnboardingView: View {
                 privacyBullet(
                     icon: "lock.shield.fill",
                     title: "Private by design",
-                    detail: "No accounts, no servers, no telemetry. Your data syncs via your iCloud and never leaves your devices."
+                    detail: "No accounts, no telemetry, and none of our servers. Your records stay on your devices and in your own iCloud, unless you add goal blocks to a calendar that syncs."
                 )
             }
             .padding(.horizontal, 8)

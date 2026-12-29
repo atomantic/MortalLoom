@@ -960,6 +960,7 @@ struct OverviewView: View {
                             CitationLibrary.epelTelomere2004.id,
                             CitationLibrary.bmiMortality2016.id,
                             CitationLibrary.niaaaLimits.id,
+                            CitationLibrary.dietaryGuidelinesAlcohol2020.id,
                             CitationLibrary.deelenApoe2019.id,
                             CitationLibrary.lancetPollution2018.id,
                         ],
@@ -1357,7 +1358,7 @@ struct OverviewView: View {
         let todayDrinks = vm.data.alcoholDrinks.filter { $0.date == vm.todayStr }
         let todayGrams = todayDrinks.reduce(0.0) { $0 + $1.gramsAlcohol }
 
-        let weekDrinks = vm.data.alcoholDrinks.filter { $0.date >= vm.weekAgoStr }
+        let weekDrinks = vm.data.alcoholDrinks.filter { $0.date >= vm.weekAgoStr && $0.date <= vm.todayStr }
         let weeklyGrams = weekDrinks.reduce(0.0) { $0 + $1.gramsAlcohol }
         let dailyAvg7d = weekDrinks.isEmpty ? 0 : weeklyGrams / 7.0
 

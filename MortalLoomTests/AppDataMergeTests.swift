@@ -419,17 +419,62 @@ final class AppDataMergeTests: XCTestCase {
         assertConflict(base: result, local: here, cloud: later, "typed here")
     }
 
-    func testImportingAnEqualPressureKeepsATypedReadingTyped() {
-        let typed = HealthMetricEntry(date: "2026-12-27", bloodPressureSystolic: 130, bloodPressureDiastolic: 85)
-        var sample = HealthMetricEntry(date: "2026-12-27", bloodPressureSystolic: 130, bloodPressureDiastolic: 80)
+    private func importedPressure(_ systolic: Double?, _ diastolic: Double?) -> HealthMetricEntry {
+        var sample = HealthMetricEntry(date: "2026-12-27", bloodPressureSystolic: systolic,
+                                       bloodPressureDiastolic: diastolic)
         sample.recordImportedBloodPressure()
+        return sample
+    }
+
+    func testImportsPreserveTheWholeUnmarkedOrEditedPressure() {
+        let typed = HealthMetricEntry(date: "2026-12-27", bloodPressureSystolic: 130, bloodPressureDiastolic: 85)
+        let systolicOnly = HealthMetricEntry(date: typed.date, bloodPressureSystolic: 130)
+        let diastolicOnly = HealthMetricEntry(date: typed.date, bloodPressureDiastolic: 85)
+        // PortOS can edit or clear one value without knowing about import records.
+        var edited = importedPressure(130, 80)
+        edited.bloodPressureDiastolic = 85
+        var cleared = importedPressure(130, 85)
+        cleared.bloodPressureSystolic = nil
+
+        for stored in [typed, systolicOnly, diastolicOnly, edited, cleared] {
+            var data = AppData.empty
+            data.healthMetrics = [stored]
+            for sample in [importedPressure(130, 85), importedPressure(130, 80), importedPressure(118, 76)] {
+                XCTAssertFalse(data.upsertHealthMetrics([sample]))
+                XCTAssertEqual(data.healthMetrics, [stored])
+            }
+        }
+    }
+
+    func testKnownImportsAcceptCorrectionsWithoutCombiningPartialReadings() throws {
+        var data = importBase
+        let id = data.healthMetrics[0].id
+        XCTAssertTrue(data.upsertHealthMetrics([importedPressure(125, nil)]))
+        XCTAssertFalse(data.upsertHealthMetrics([importedPressure(nil, 80)]))
+        XCTAssertNil(data.healthMetrics[0].bloodPressureDiastolic)
+        XCTAssertTrue(data.upsertHealthMetrics([importedPressure(130, 85)]))
+        data = try JSONDecoder().decode(AppData.self, from: SharedStoreDocument.encoded(data))
+
+        XCTAssertFalse(data.upsertHealthMetrics([importedPressure(120, nil), importedPressure(nil, 70)]))
+        XCTAssertTrue(data.upsertHealthMetrics([importedPressure(130, 80)]))
+        XCTAssertFalse(data.upsertHealthMetrics([importedPressure(130, 80)]))
+        let row = try XCTUnwrap(data.healthMetrics.first)
+        XCTAssertEqual(row.id, id)
+        XCTAssertEqual(row.bloodPressureSystolic, 130)
+        XCTAssertEqual(row.systolicFromHealthKit, 130)
+        XCTAssertEqual(row.bloodPressureDiastolic, 80)
+        XCTAssertEqual(row.diastolicFromHealthKit, 80)
+    }
+
+    func testRetypingAnImportedPressureProtectsItFromLaterImports() {
         var data = AppData.empty
-        data.healthMetrics = [typed]
-        XCTAssertTrue(data.upsertHealthMetrics([sample]))
-        XCTAssertNil(data.healthMetrics[0].systolicFromHealthKit)
-        XCTAssertEqual(data.healthMetrics[0].bloodPressureDiastolic, 80)
-        XCTAssertEqual(data.healthMetrics[0].diastolicFromHealthKit, 80)
-        XCTAssertFalse(data.upsertHealthMetrics([sample]))
+        let sample = importedPressure(130, 85)
+        data.healthMetrics = [sample]
+        let retyped = HealthMetricEntry(id: sample.id, date: sample.date,
+                                        bloodPressureSystolic: 130, bloodPressureDiastolic: 85)
+        XCTAssertTrue(data.upsertHealthMetrics([retyped]))
+        XCTAssertFalse(data.upsertHealthMetrics([importedPressure(120, 80)]))
+        XCTAssertEqual(data.healthMetrics, [retyped])
     }
 
     func testClearingATypedOrImportedBloodPressureIsNotAnImport() {

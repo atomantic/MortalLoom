@@ -57,7 +57,7 @@ struct CheckInSheet: View {
         let byId = Dictionary(uniqueKeysWithValues: allGoals.map { ($0.id, $0) })
         var chain: [Goal] = []
         var cursor = goal.parentId
-        var seen = Set<UUID>()
+        var seen: Set<UUID> = [goal.id]
         while let pid = cursor, !seen.contains(pid), let parent = byId[pid] {
             chain.append(parent)
             seen.insert(pid)

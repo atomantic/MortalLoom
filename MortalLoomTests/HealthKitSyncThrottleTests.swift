@@ -218,8 +218,56 @@ extension HealthKitSyncThrottleTests {
         let old = try [night(1, 1, 4), night(1, 2, 4), night(1, 3, 4)]
         let recent = try [night(4, 1, 7), night(4, 2, 8), night(4, 3, 9)]
 
-        XCTAssertNil(HealthKitSync.averageSleepHours(old + recent.prefix(2), now: now, calendar: calendar))
-        XCTAssertEqual(HealthKitSync.averageSleepHours(old + recent, now: now, calendar: calendar), 8)
+        func average(_ nights: [SleepEngine.Night]) -> Double? {
+            HealthKitSync.buildImport(quantities: [:], mindful: [], sleep: .init(nights: nights),
+                                      now: now, calendar: calendar).avgSleep
+        }
+        XCTAssertNil(average(old + recent.prefix(2)))
+        XCTAssertEqual(average(old + recent), 8)
+    }
+
+    func testDurationOnlyRefreshClearsStagesAndKeepsOtherReadings() throws {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: t0)
+        let start = try XCTUnwrap(calendar.date(byAdding: .day, value: -3, to: today))
+        func imported(_ stage: SleepEngine.Stage) throws -> [HealthMetricEntry] {
+            let samples = try (0..<3).map { offset -> SleepEngine.Sample in
+                let end = try XCTUnwrap(calendar.date(byAdding: .day, value: -offset, to: today))
+                return .init(start: end.addingTimeInterval(-8 * 3600), end: end, stage: stage, source: "watch")
+            }
+            let nights = SleepEngine.nights(from: samples, within: start...t0, calendar: calendar)
+            let result = HealthKitSync.buildImport(quantities: [:], mindful: [], sleep: nights, now: t0)
+            XCTAssertEqual(result.avgSleep, 8)
+            return result.metrics
+        }
+
+        var data = AppData.empty
+        let staged = try imported(.core)
+        let firstDay = try XCTUnwrap(staged.first?.date)
+        XCTAssertTrue(data.upsertHealthMetrics(staged))
+        XCTAssertTrue(data.upsertHealthMetrics([HealthMetricEntry(date: firstDay, steps: 100)]))
+        let measured = try XCTUnwrap(SleepEngine.stageBreakdown(metrics: data.healthMetrics))
+        XCTAssertEqual(measured.totalNights, 3)
+        XCTAssertEqual(measured.avgDeepHours, 0)
+        XCTAssertEqual(measured.avgRemHours, 0)
+        XCTAssertEqual(measured.avgCoreHours, 8)
+
+        let durationOnly = try imported(.unspecified)
+        XCTAssertTrue(data.upsertHealthMetrics(durationOnly))
+        XCTAssertFalse(data.upsertHealthMetrics(durationOnly))
+        let saved = try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(data))
+        XCTAssertEqual(saved.healthMetrics.first?.steps, 100)
+        for entry in saved.healthMetrics {
+            XCTAssertEqual(entry.sleepHours, 8)
+            XCTAssertNil(entry.sleepDeepHours)
+            XCTAssertNil(entry.sleepRemHours)
+            XCTAssertNil(entry.sleepCoreHours)
+        }
+        let recent = try XCTUnwrap(SleepEngine.recentSleep(metrics: saved.healthMetrics, now: t0))
+        XCTAssertEqual(recent.averageHours, 8)
+        XCTAssertNil(recent.stageBreakdown)
+        XCTAssertTrue(data.upsertHealthMetrics(staged))
+        XCTAssertEqual(SleepEngine.stageBreakdown(metrics: data.healthMetrics)?.totalNights, 3)
     }
 
     @MainActor

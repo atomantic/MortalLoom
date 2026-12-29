@@ -14,7 +14,7 @@ enum RecommendationEngine {
         /// `nil` for recs targeting any other page.
         let targetHabitTab: HabitTab?
         /// When `targetPage` is the Genome page, this picks the specific sub-tab
-        /// to land on (e.g. "Upload genome data" lands on `.genome` rather than
+        /// to land on (e.g. "Import genome data" lands on `.genome` rather than
         /// `.bioAge`). `nil` for recs targeting any other page.
         let targetGenomeTab: GenomeTab?
         /// Finding key (`PriorityFindingSource.findingKey`) for DNA-derived
@@ -307,12 +307,13 @@ enum RecommendationEngine {
                 id: "reduce-alcohol",
                 icon: "wineglass.fill",
                 title: "Reduce alcohol intake",
-                detail: "High-risk drinking significantly impacts longevity. Aim for NIAAA low-risk limits.",
+                detail: "High-risk drinking significantly impacts longevity. Less is better at any level.",
                 yearsGained: 2.0,
                 targetPage: 3, // habits
                 targetHabitTab: .alcohol,
                 citationIds: [
                     CitationLibrary.niaaaLimits.id,
+                    CitationLibrary.dietaryGuidelinesAlcohol2020.id,
                     CitationLibrary.gbdAlcohol2018.id,
                 ]
             ))
@@ -321,12 +322,13 @@ enum RecommendationEngine {
                 id: "reduce-alcohol",
                 icon: "wineglass.fill",
                 title: "Cut back on alcohol",
-                detail: "Moderate risk — reducing to low-risk levels benefits heart and liver health.",
+                detail: "Moderate risk — reducing further benefits heart and liver health.",
                 yearsGained: 1.0,
                 targetPage: 3, // habits
                 targetHabitTab: .alcohol,
                 citationIds: [
                     CitationLibrary.niaaaLimits.id,
+                    CitationLibrary.dietaryGuidelinesAlcohol2020.id,
                     CitationLibrary.gbdAlcohol2018.id,
                 ]
             ))
@@ -339,7 +341,7 @@ enum RecommendationEngine {
             recs.append(Recommendation(
                 id: "upload-genome",
                 icon: "allergens",
-                title: "Upload genome data",
+                title: "Import genome data",
                 detail: "Import 23andMe or AncestryDNA results to refine your life expectancy with genetic risk factors.",
                 yearsGained: 0,
                 targetPage: 6, // genome

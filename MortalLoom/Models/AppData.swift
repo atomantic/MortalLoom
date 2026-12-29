@@ -138,17 +138,19 @@ struct AppData: Codable, Sendable {
             healthMetrics[index].sleepDeepHours = nil
             healthMetrics[index].sleepRemHours = nil
             healthMetrics[index].sleepCoreHours = nil
+            healthMetrics[index].sleepStagesRecorded = nil
             if healthMetrics[index] != previous { changed = true }
         }
         return changed
     }
 
-    // Calendar and check-in screens use these IDs as unique dictionary keys.
-    // Keep ambiguous documents intact for recovery instead of dropping a row.
-    var hasUniqueGoalIDs: Bool {
-        Set(goals.map(\.id)).count == goals.count && goals.allSatisfy {
+    // Check the whole document: two valid edits can make goals each other's
+    // parent after a merge. Include inactive goals because they can reopen.
+    var goalValidationError: String? {
+        guard Set(goals.map(\.id)).count == goals.count, goals.allSatisfy({
             Set($0.milestones.map(\.id)).count == $0.milestones.count
-        }
+        }) else { return "Duplicate goal or milestone identifier" }
+        return goals.parentLinks.hasCycle ? "Cycle in goal parent relationships" : nil
     }
 
     // Support decoding files saved before newer fields were added
@@ -185,9 +187,8 @@ struct AppData: Codable, Sendable {
         genomeVisitNotes = try c.decodeIfPresent([VisitNote].self, forKey: .genomeVisitNotes) ?? []
         genomeDataRemovedAt = try c.decodeIfPresent(Int.self, forKey: .genomeDataRemovedAt)
             .flatMap { $0 < Self.genomeRemovalMarkerLimit ? $0 : nil }
-        guard hasUniqueGoalIDs else {
-            throw DecodingError.dataCorruptedError(forKey: .goals, in: c,
-                                                   debugDescription: "Duplicate goal or milestone identifier")
+        if let goalValidationError {
+            throw DecodingError.dataCorruptedError(forKey: .goals, in: c, debugDescription: goalValidationError)
         }
         guard Int(exactly: Double(profile.lifestyle.exerciseMinutesPerWeek)) != nil else {
             throw DecodingError.dataCorruptedError(forKey: .profile, in: c,

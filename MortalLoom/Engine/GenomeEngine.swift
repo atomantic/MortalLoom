@@ -72,6 +72,17 @@ struct MarkerResult: Sendable {
     let genotype: String?
     let status: GenomeMarkerStatus
     let implication: String
+
+    /// A protective marker's concern means the beneficial allele is absent.
+    var isNeutralProtective: Bool {
+        marker.polarity == .protective && (status == .concern || status == .majorConcern)
+    }
+
+    /// Use the baseline for counts and priorities. Keep the rule's original
+    /// status for its genotype-specific label and implication.
+    var scoringStatus: GenomeMarkerStatus {
+        isNeutralProtective ? .typical : status
+    }
 }
 
 // MARK: - ClinVar Types
@@ -132,7 +143,12 @@ struct GenomeScanSummary: Sendable {
     let markerResults: [MarkerResult]
     let apoeResult: APOEResult?
     let scannedAt: Date
-    let statusCounts: [GenomeMarkerStatus: Int]
+
+    var statusCounts: [GenomeMarkerStatus: Int] {
+        markerResults.reduce(into: [:]) { counts, result in
+            counts[result.scoringStatus, default: 0] += 1
+        }
+    }
 }
 
 // MARK: - Genome Engine
@@ -235,17 +251,10 @@ enum GenomeEngine {
             apoeResult = nil
         }
 
-        // Compute status counts
-        var counts: [GenomeMarkerStatus: Int] = [:]
-        for result in markerResults {
-            counts[result.status, default: 0] += 1
-        }
-
         return GenomeScanSummary(
             markerResults: markerResults,
             apoeResult: apoeResult,
-            scannedAt: Date(),
-            statusCounts: counts
+            scannedAt: Date()
         )
     }
 

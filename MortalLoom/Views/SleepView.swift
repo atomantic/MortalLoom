@@ -621,13 +621,14 @@ struct SleepView: View {
             hours.append(sleep)
 
             // Build stacked stage chart data
-            if let deep = metric.sleepDeepHours {
+            guard let recorded = metric.sleepStages else { continue }
+            if let deep = recorded.deep {
                 stages.append(SleepStagePoint(date: date, stage: "Deep", hours: deep))
             }
-            if let rem = metric.sleepRemHours {
+            if let rem = recorded.rem {
                 stages.append(SleepStagePoint(date: date, stage: "REM", hours: rem))
             }
-            if let core = metric.sleepCoreHours {
+            if let core = recorded.core {
                 stages.append(SleepStagePoint(date: date, stage: "Core", hours: core))
             }
         }

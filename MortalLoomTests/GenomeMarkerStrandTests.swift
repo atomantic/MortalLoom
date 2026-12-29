@@ -129,6 +129,53 @@ final class GenomeMarkerStrandTests: XCTestCase {
         XCTAssertTrue(actions.contains("mthfr-c677t-tt-doctor"))
     }
 
+    private func scanGenotypes(_ genotypes: [String: String]) -> GenomeScanSummary {
+        let variants = genotypes.map {
+            GenomeVariant(rsID: $0.key, chromosome: "", position: "", genotype: $0.value)
+        }
+        return GenomeEngine.fullScan(variants: variants, markers: GenomeEngine.allCuratedMarkers)
+    }
+
+    func testAbsentProtectiveAllelesAreTypicalForScanTotalsAndClock() throws {
+        let scan = scanGenotypes([
+            "rs2802292": "TT", "rs2229765": "GG", "rs5882": "AA",
+            "rs7412": "CC", "rs3851179": "CC", "rs983392": "AA"
+        ])
+        XCTAssertEqual(scan.statusCounts, [.typical: 6, .notFound: GenomeEngine.allCuratedMarkers.count - 6])
+
+        // The detail sheet can still distinguish a missing benefit from other typical results.
+        let foxo3 = try XCTUnwrap(scan.markerResults.first { $0.marker.rsid == "rs2802292" })
+        XCTAssertEqual(PriorityFindingSource.marker(foxo3).statusLabel, "No Benefit Variant")
+        XCTAssertEqual(foxo3.implication, foxo3.marker.implications[.concern])
+
+        let record = GenomeScanRecord.from(scan)
+        let baseline = GenomeScanRecord.CategoryRisk(beneficial: 0, typical: 3, concern: 0, majorConcern: 0)
+        XCTAssertEqual(record.categoryRisks, ["longevity": baseline, "cognitive_decline": baseline])
+        XCTAssertGreaterThan(record.rulesRevision ?? 0, 3)
+        XCTAssertEqual(DeathClockEngine.genomeAdjustment(record), 0)
+    }
+
+    func testMixedScanKeepsProtectiveBenefitsAndRiskConcerns() {
+        let scan = scanGenotypes([
+            "rs2802292": "GG", "rs2229765": "AA", "rs5882": "AA",
+            "rs6025": "TT", "rs10455872": "AG"
+        ])
+        XCTAssertEqual(scan.statusCounts, [
+            .beneficial: 2, .typical: 1, .concern: 1, .majorConcern: 1,
+            .notFound: GenomeEngine.allCuratedMarkers.count - 5
+        ])
+        let record = GenomeScanRecord.from(scan)
+        XCTAssertEqual(record.categoryRisks, [
+            "longevity": .init(beneficial: 2, typical: 1, concern: 0, majorConcern: 0),
+            "cardiovascular": .init(beneficial: 0, typical: 0, concern: 1, majorConcern: 1)
+        ])
+        XCTAssertEqual(DeathClockEngine.genomeAdjustment(record), -0.4)
+        let ranked = GenomePriorityEngine.rank(
+            summary: scan, clinvarHits: [], library: [], states: [:], lifestyle: nil
+        )
+        XCTAssertEqual(ranked.map(\.id), ["rs6025", "rs10455872"])
+    }
+
     /// A is the pancreatic cancer risk allele on the plus strand (PMID 20101243, 29422604).
     func testNR5A2RiskAlleleIsNotReportedAsProtective() throws {
         let marker = try XCTUnwrap(GenomeEngine.allCuratedMarkers.first { $0.rsid == "rs3790844" })

@@ -141,8 +141,7 @@ enum SexFilter: String, CaseIterable {
         let filteredSummary = GenomeScanSummary(
             markerResults: summary.markerResults.filter { !hiddenCategories.contains($0.marker.category) },
             apoeResult: summary.apoeResult,
-            scannedAt: summary.scannedAt,
-            statusCounts: summary.statusCounts
+            scannedAt: summary.scannedAt
         )
         let filteredClinvar = clinvarHits.filter { !hiddenThemes.contains(GenomeEngine.classifyTheme($0)) }
         return (filteredSummary, filteredClinvar)

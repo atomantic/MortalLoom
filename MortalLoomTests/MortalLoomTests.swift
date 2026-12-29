@@ -289,9 +289,9 @@ final class DeathClockEngineTests: XCTestCase {
 
     func testAlcoholRiskFemaleLowerThreshold() {
         let today = DateFormatting.todayString()
-        // 1.5 standard drinks for female (daily max is 1, high threshold is >2)
+        // 1.5 standard drinks for female (daily max is 1, heavy starts at 4)
         // 12oz * 5% = 0.6oz alcohol per beer; 0.6/0.6 = 1.0 std drink per beer
-        // 1.5 beers = 1.5 std drinks: > dailyMax(1) but not > dailyMax*2(2) → moderate
+        // 1.5 beers = 1.5 std drinks: > dailyMax(1) but below the heavy limit (4) → moderate
         let drinks = [
             AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: today),
             AlcoholDrink(name: "Light Beer", oz: 12, abv: 2.5, count: 1, date: today),
@@ -1695,15 +1695,11 @@ final class SubstanceEngineTests: XCTestCase {
         XCTAssertEqual(SubstanceEngine.allTimeAverageGrams(drinks: []), 0)
     }
 
-    func testAllTimeAverageGramsWithDrinks() {
-        let today = DateFormatting.todayString()
-        let weekAgo = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -7, to: Date())!)
-        let drinks = [
-            AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: weekAgo),
-            AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: today),
-        ]
-        let avg = SubstanceEngine.allTimeAverageGrams(drinks: drinks)
-        XCTAssertGreaterThan(avg, 0)
+    func testAllTimeAverageGramsIncludesDaysWithoutDrinks() {
+        let now = DateFormatting.dateFromString("2024-01-10")!
+        let drink = AlcoholDrink(name: "Beer", oz: 12, abv: 5, date: "2024-01-03")
+        let avg = SubstanceEngine.allTimeAverageGrams(drinks: [drink], now: now)
+        XCTAssertEqual(avg, drink.gramsAlcohol / 8, accuracy: 0.001)
     }
 
     // MARK: NIAAA Risk Level
@@ -1723,14 +1719,14 @@ final class SubstanceEngineTests: XCTestCase {
 
     func testAlcoholRiskHighMale() {
         let today = DateFormatting.todayString()
-        // 5 standard drinks in one day (> 2 * 2 = 4 daily threshold)
+        // 5 standard drinks in one day (meets the 5-drink heavy limit)
         let drinks = [AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 5, date: today)]
         XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .male), .high)
     }
 
     func testAlcoholRiskFemaleLowerThresholds() {
         let today = DateFormatting.todayString()
-        // 1 drink for female (> 1 daily threshold but not > 2) → moderate
+        // 1.5 drinks for female (> 1 daily threshold, below the 4-drink heavy limit) → moderate
         let drinks = [
             AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: today),
             AlcoholDrink(name: "Light Beer", oz: 12, abv: 2.5, count: 1, date: today),
@@ -1738,10 +1734,62 @@ final class SubstanceEngineTests: XCTestCase {
         XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .moderate)
     }
 
+    func testAlcoholRiskFemaleThreeDrinksInADayIsModerate() {
+        let today = DateFormatting.todayString()
+        // NIAAA heavy drinking for women is 4+ on any day, so 3 is Moderate
+        // (the old doubled-daily-limit rule rated it High).
+        let drinks = (0..<3).map { _ in AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: today) }
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .moderate)
+    }
+
     func testAlcoholRiskHighFemale() {
         let today = DateFormatting.todayString()
-        // 3 drinks for female (> 1 * 2 = 2 daily threshold) → high
-        let drinks = [AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 3, date: today)]
+        let drinks = [AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 4, date: today)]
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .high)
+    }
+
+    func testAlcoholRiskHeavyLimitsAreInclusive() {
+        func risk(_ counts: [Double], _ sex: BiologicalSex) -> AlcoholRisk {
+            let drinks = counts.enumerated().map { day, count in
+                AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: count, date: DateFormatting.dateString(daysAgo: day))
+            }
+            return SubstanceEngine.alcoholRisk(drinks: drinks, sex: sex)
+        }
+        // Daily: 4+ (women), 5+ (men)
+        XCTAssertEqual(risk([3.5], .female), .moderate)
+        XCTAssertEqual(risk([4], .female), .high)
+        XCTAssertEqual(risk([4.5], .male), .moderate)
+        XCTAssertEqual(risk([5], .male), .high)
+        // Weekly: 8+ (women), 15+ (men)
+        XCTAssertEqual(risk([3, 3, 1.5], .female), .moderate)
+        XCTAssertEqual(risk([3, 3, 2], .female), .high)
+        XCTAssertEqual(risk([4, 4, 4, 2.5], .male), .moderate)
+        XCTAssertEqual(risk([4, 4, 4, 3], .male), .high)
+    }
+
+    func testWeeklyWindowIsSevenCalendarDates() {
+        let now = DateFormatting.dateFromString("2024-01-10")!
+        // One drink on each of eight dates is seven drinks in the last week.
+        let drinks = (0...7).map {
+            AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 1, date: DateFormatting.dateString(daysAgo: $0, from: now))
+        }
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female, now: now), .moderate)
+        XCTAssertEqual(SubstanceEngine.weeklyTotalStandardDrinks(drinks: drinks, now: now), 7.0, accuracy: 0.01)
+    }
+
+    func testWeeklyWindowExcludesFutureDates() {
+        let now = DateFormatting.dateFromString("2024-01-10")!
+        let drinks = [AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: 4, date: "2024-01-11")]
+        XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female, now: now), .low)
+        XCTAssertEqual(SubstanceEngine.weeklyTotalStandardDrinks(drinks: drinks, now: now), 0)
+        XCTAssertEqual(SubstanceEngine.rollingAverageGrams(drinks: drinks, days: 7, now: now), 0)
+        XCTAssertEqual(SubstanceEngine.allTimeAverageGrams(drinks: drinks, now: now), 0)
+    }
+
+    func testAlcoholRiskExactHeavyLimitSurvivesFloatingPointError() {
+        let today = DateFormatting.todayString()
+        // 1.2 + 1.4 + 1.4 sums to 3.9999999999999996 unrounded, which is 4 drinks.
+        let drinks = [1.2, 1.4, 1.4].map { AlcoholDrink(name: "Beer", oz: 12, abv: 5, count: $0, date: today) }
         XCTAssertEqual(SubstanceEngine.alcoholRisk(drinks: drinks, sex: .female), .high)
     }
 
@@ -1757,6 +1805,19 @@ final class SubstanceEngineTests: XCTestCase {
     }
 
     // MARK: Nicotine Rolling Averages
+
+    func testMinimumWindowIsTodayOnly() {
+        let now = DateFormatting.dateFromString("2024-01-10")!
+        let entries = [
+            NicotineEntry(product: "Pouch", mgPerUnit: 6, date: "2024-01-09"),
+            NicotineEntry(product: "Pouch", mgPerUnit: 3, date: "2024-01-10"),
+            NicotineEntry(product: "Pouch", mgPerUnit: 6, date: "2024-01-11"),
+        ]
+        for days in [1, 0, -1, Int.min] {
+            XCTAssertEqual(SubstanceEngine.window(days: days, now: now), "2024-01-10"..."2024-01-10")
+            XCTAssertEqual(SubstanceEngine.rollingAverageMg(entries: entries, days: days, now: now), 3)
+        }
+    }
 
     func testRollingAverageMgEmpty() {
         XCTAssertEqual(SubstanceEngine.rollingAverageMg(entries: [], days: 7), 0)
@@ -1774,25 +1835,44 @@ final class SubstanceEngineTests: XCTestCase {
         XCTAssertEqual(SubstanceEngine.weeklyTotalMg(entries: []), 0)
     }
 
-    func testWeeklyTotalMgWithEntries() {
-        let today = DateFormatting.todayString()
-        let yesterday = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
+    func testWeeklyTotalMgSpansLeapDay() {
+        let now = DateFormatting.dateFromString("2024-03-01")!
         let entries = [
-            NicotineEntry(product: "Zyn 6mg", mgPerUnit: 6, count: 1, date: today),
-            NicotineEntry(product: "Zyn 6mg", mgPerUnit: 6, count: 2, date: yesterday),
+            NicotineEntry(product: "Pouch", mgPerUnit: 3, date: "2024-02-23"),
+            NicotineEntry(product: "Pouch", mgPerUnit: 6, count: 2, date: "2024-02-24"),
+            NicotineEntry(product: "Pouch", mgPerUnit: 6, date: "2024-03-01"),
+            NicotineEntry(product: "Pouch", mgPerUnit: 4, date: "2024-03-02"),
         ]
-        XCTAssertEqual(SubstanceEngine.weeklyTotalMg(entries: entries), 18.0, accuracy: 0.01)
+        XCTAssertEqual(SubstanceEngine.weeklyTotalMg(entries: entries, now: now), 18)
     }
 
     func testAllTimeAverageMgEmpty() {
         XCTAssertEqual(SubstanceEngine.allTimeAverageMg(entries: []), 0)
     }
 
-    func testAllTimeAverageMgWithEntries() {
-        let weekAgo = DateFormatting.dateString(Calendar.current.date(byAdding: .day, value: -7, to: Date())!)
-        let entries = [NicotineEntry(product: "Zyn 6mg", mgPerUnit: 6, count: 1, date: weekAgo)]
-        let avg = SubstanceEngine.allTimeAverageMg(entries: entries)
-        XCTAssertGreaterThan(avg, 0)
+    func testAllTimeAverageMgCountsBothEndpointsAndSkipsFutureEntries() {
+        let now = DateFormatting.dateFromString("2024-03-01")!
+        let yesterday = NicotineEntry(product: "Pouch", mgPerUnit: 6, count: 2, date: "2024-02-29")
+        let today = NicotineEntry(product: "Pouch", mgPerUnit: 6, date: "2024-03-01")
+        let tomorrow = NicotineEntry(product: "Pouch", mgPerUnit: 3, date: "2024-03-02")
+        XCTAssertEqual(SubstanceEngine.allTimeAverageMg(entries: [today], now: now), 6)
+        XCTAssertEqual(SubstanceEngine.allTimeAverageMg(entries: [tomorrow, today, yesterday], now: now), 9)
+    }
+
+    func testAllTimeAverageCountsFirstDayWhenMidnightIsSkipped() throws {
+        let originalTZ = getenv("TZ").map { String(cString: $0) }
+        defer {
+            if let originalTZ { setenv("TZ", originalTZ, 1) } else { unsetenv("TZ") }
+            NSTimeZone.resetSystemTimeZone()
+        }
+        setenv("TZ", "America/Santiago", 1)
+        NSTimeZone.resetSystemTimeZone()
+
+        let entry = NicotineEntry(product: "Pouch", mgPerUnit: 6, date: "2026-09-06")
+        let start = try XCTUnwrap(DateFormatting.dateFromString(entry.date))
+        let now = try XCTUnwrap(DateFormatting.dateFromString("2026-09-07"))
+        XCTAssertEqual(now.timeIntervalSince(start), 23 * 60 * 60)
+        XCTAssertEqual(SubstanceEngine.allTimeAverageMg(entries: [entry], now: now), 3)
     }
 
     // MARK: With Sample Data
@@ -1805,13 +1885,8 @@ final class SubstanceEngineTests: XCTestCase {
         // SampleData seeds a regular drinker across 90 days. Each day index has
         // a fixed seed, so the days that drink regardless of weekday
         // (seededRandom(day*7) < 0.35) form a weekday-INDEPENDENT floor — weekend
-        // days only ever add more. Counting only those days (and the rolling
-        // window's inclusive boundary day) the provable floor is ~6.4 g/day (7d),
-        // ~4.9 (30d), ~4.0 (all-time); the true averages run higher still (~7+).
-        // We assert below the provable floor so the test is robust to which
-        // weekday "today" is, yet tight enough that a real regression — e.g. a
-        // halved gramsAlcohol conversion, which would drop the 7d/30d averages
-        // to ~3.5 — fails, unlike the old `>= 0` the empty case silently passed.
+        // days only ever add more. Counting only those days gives a floor of
+        // ~4.63 g/day (7d), ~4.44 (30d), and ~3.91 (all-time).
         XCTAssertGreaterThan(avg7, 4.0)
         XCTAssertGreaterThan(avg30, 3.0)
         XCTAssertGreaterThan(allTime, 3.0)
@@ -1824,12 +1899,7 @@ final class SubstanceEngineTests: XCTestCase {
 
         // Nicotine sample data is fully deterministic — the seed depends only on
         // the day index, with no weekday or wall-clock branch — so these averages
-        // are stable across runs: ~3.43 mg/day (7d), ~3.07 (30d), ~4.11 (all-time).
-        // The 7d floor dips to ~2.57 only in the rare case where the static
-        // sample arrays were built 1–3 days before `now` (a suite straddling
-        // local midnight), so we assert below that worst case with margin: still
-        // far tighter than the old `>= 0` (which the empty case passed) and tight
-        // enough to catch a regression that merely reduces the totals.
+        // are ~2.57 mg/day (7d), ~2.93 (30d), and ~4.07 (all-time).
         XCTAssertGreaterThan(avg7, 2.0)
         XCTAssertGreaterThan(avg30, 2.0)
         XCTAssertGreaterThan(allTime, 3.0)
@@ -1839,11 +1909,11 @@ final class SubstanceEngineTests: XCTestCase {
 
     func testRollingAverageMinutesCountsOnlyInWindow() {
         let now = DateFormatting.dateFromString("2024-01-10")!
-        // 7-day cutoff is 2024-01-03 (inclusive). The cutoff-day session is IN;
+        // 7-day cutoff is 2024-01-04 (inclusive). The cutoff-day session is IN;
         // the older one is OUT. Divisor is the window span (7), not entry count.
         let sessions = [
             SaunaSession(saunaType: .infrared, temperatureF: 140, durationMinutes: 30, date: "2024-01-08"),
-            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 20, date: "2024-01-03"),
+            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 20, date: "2024-01-04"),
             SaunaSession(saunaType: .infrared, temperatureF: 150, durationMinutes: 60, date: "2023-12-20"),
         ]
         let avg = SubstanceEngine.rollingAverageMinutes(sessions: sessions, days: 7, now: now)
@@ -1853,22 +1923,24 @@ final class SubstanceEngineTests: XCTestCase {
     func testWeeklyTotalMinutesSumsOnlyLastSevenDays() {
         let now = DateFormatting.dateFromString("2024-01-10")!
         let sessions = [
-            SaunaSession(saunaType: .infrared, temperatureF: 140, durationMinutes: 30, date: "2024-01-08"),
+            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 20, date: "2024-01-11"),
+            SaunaSession(saunaType: .infrared, temperatureF: 140, durationMinutes: 30, date: "2024-01-10"),
             SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 15, date: "2024-01-04"),
-            SaunaSession(saunaType: .infrared, temperatureF: 150, durationMinutes: 99, date: "2023-12-30"),
+            SaunaSession(saunaType: .infrared, temperatureF: 150, durationMinutes: 99, date: "2024-01-03"),
         ]
         // Only the two in-window sessions count: 30 + 15 = 45.
         XCTAssertEqual(SubstanceEngine.weeklyTotalMinutes(sessions: sessions, now: now), 45)
+        XCTAssertEqual(SubstanceEngine.weeklySessionCount(sessions: sessions, now: now), 2)
     }
 
     func testWeeklySessionCountCountsOnlyLastSevenDays() {
         let now = DateFormatting.dateFromString("2024-01-10")!
         let sessions = [
             SaunaSession(saunaType: .infrared, temperatureF: 140, durationMinutes: 30, date: "2024-01-08"),
-            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 15, date: "2024-01-03"),
+            SaunaSession(saunaType: .steam, temperatureF: 175, durationMinutes: 15, date: "2024-01-04"),
             SaunaSession(saunaType: .infrared, temperatureF: 150, durationMinutes: 99, date: "2023-12-30"),
         ]
-        // Two sessions fall on/after the 2024-01-03 cutoff; the December one is out.
+        // Two sessions fall on/after the 2024-01-04 cutoff; the December one is out.
         XCTAssertEqual(SubstanceEngine.weeklySessionCount(sessions: sessions, now: now), 2)
     }
 }
@@ -2955,8 +3027,7 @@ final class LEVEngineEdgeCaseTests: XCTestCase {
                 status: .typical,
                 implication: "Baseline"
             ),
-            scannedAt: Date(),
-            statusCounts: [.beneficial: 1, .typical: 1]
+            scannedAt: Date()
         )
         let record = GenomeScanRecord.from(summary)
 
@@ -3349,8 +3420,7 @@ final class RecommendationEngineTests: XCTestCase {
         let summary = GenomeScanSummary(
             markerResults: [],
             apoeResult: apoe,
-            scannedAt: Date(),
-            statusCounts: [:]
+            scannedAt: Date()
         )
         let priorities = GenomePriorityEngine.rank(
             summary: summary,

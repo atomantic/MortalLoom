@@ -5,18 +5,41 @@ import os
 
 private let logger = Logger(subsystem: "net.shadowpuppet.MeatSpaceTracker", category: "HealthKitSync")
 
+/// The read-only queries used by an import. Tests can pause each fetch
+/// across a real store reset without requesting access to Apple Health.
+@MainActor
+protocol HealthKitImportSource: Sendable {
+    var isAvailable: Bool { get }
+    var authorizationRequestCompleted: Bool { get }
+    func latestValue(for identifier: HKQuantityTypeIdentifier, unit: HKUnit) async -> (value: Double, date: Date)?
+    func dailyStats(for identifier: HKQuantityTypeIdentifier, unit: HKUnit,
+                    aggregation: HealthKitService.StatAggregation, from: Date, to: Date) async -> [(date: Date, value: Double)]
+    func dailySleepStages(from: Date, to: Date) async -> SleepEngine.Nights
+    func dailyMindfulMinutes(from: Date, to: Date) async -> [(date: Date, value: Double)]
+}
+
 /// Pulls HealthKit metrics into AppData so they sync to macOS via iCloud.
 /// Runs on iOS only since macOS doesn't have direct HealthKit access.
 @MainActor
 final class HealthKitSync {
     static let shared = HealthKitSync()
 
-    private let hk = HealthKitService.shared
+    private let hk: any HealthKitImportSource
+    private let store: DataStore
+    private let defaults: UserDefaults
+
+    init(hk: any HealthKitImportSource = HealthKitService.shared, store: DataStore = .shared,
+         defaults: UserDefaults = .standard) {
+        self.hk = hk
+        self.store = store
+        self.defaults = defaults
+    }
 
     /// A refused write clears the throttle, even after a recent successful run.
     private(set) var lastSuccessfulSync: Date?
+    private var lastSyncGeneration: UUID?
     /// The import currently running, if any; later callers await it instead of starting another.
-    private var inFlight: Task<Void, Never>?
+    private var inFlight: (generation: UUID, task: Task<Void, Never>)?
 
     /// How one Apple Health quantity is read.
     struct Reading: Sendable {
@@ -116,21 +139,46 @@ final class HealthKitSync {
     /// concurrently: a caller arriving mid-import awaits the running one. With
     /// `throttled`, a recent successful import (< 15 min) makes this a no-op.
     /// Posts `.dataDidSync` once if anything changed.
-    func syncAll(throttled: Bool = false, now: @escaping () -> Date = Date.init) async {
-        if let running = inFlight {
-            await running.value
-            return
+    func syncAll(generation: UUID, throttled: Bool = false, now: @escaping () -> Date = Date.init) async {
+        while let running = inFlight {
+            await running.task.value
+            // A fresh request after reset still needs its own import.
+            if running.generation == generation { return }
         }
-        if throttled, !HealthKitSyncThrottle.shouldSync(lastSuccess: lastSuccessfulSync, now: now()) { return }
+        if throttled, generation == lastSyncGeneration,
+           !HealthKitSyncThrottle.shouldSync(lastSuccess: lastSuccessfulSync, now: now()) { return }
         let task = Task { @MainActor in
-            let body = await self.syncBodyMetrics()
-            let weight = await self.syncWeightHistory()
-            let metrics = await self.syncHealthMetrics()
+            defer { self.inFlight = nil }
+            guard await self.canContinue(generation) else { return }
+            self.lastSuccessfulSync = nil
+            let body = await self.syncBodyMetrics(generation: generation)
+            guard await self.canContinue(generation) else { return }
+            let weight = await self.syncWeightHistory(generation: generation)
+            guard await self.canContinue(generation) else { return }
+            let metrics = await self.syncHealthMetrics(generation: generation)
+            guard await self.canContinue(generation) else { return }
+            self.lastSyncGeneration = generation
             self.finishImport(body: body, weight: weight, metrics: metrics, at: now())
         }
-        inFlight = task
+        inFlight = (generation, task)
         await task.value
-        inFlight = nil
+    }
+
+    private func canContinue(_ generation: UUID) async -> Bool {
+        await store.resetGeneration == generation && !Task.isCancelled
+    }
+
+    /// Runs on the same actor as repair bookkeeping. A late query may still
+    /// return after cancellation, so every store mutation also checks its generation.
+    func clearAfterReset() {
+        inFlight?.task.cancel()
+        lastSuccessfulSync = nil
+        lastSyncGeneration = nil
+        for repair in [HistoryRepair.partialDays, .sleepNights] {
+            defaults.removeObject(forKey: repair.repairedFromKey)
+            defaults.removeObject(forKey: repair.shortSinceKey)
+            defaults.removeObject(forKey: repair.shortForKey)
+        }
     }
 
     /// Each stage mirrors DataStore.mutate: nil means the write was refused,
@@ -154,7 +202,7 @@ final class HealthKitSync {
 
     /// Pull latest weight and body fat from HealthKit into bodyEntries.
     /// Merges with existing data — HealthKit entries won't duplicate manual entries.
-    private func syncBodyMetrics() async -> Bool? {
+    private func syncBodyMetrics(generation: UUID) async -> Bool? {
         guard hk.isAvailable, hk.authorizationRequestCompleted else { return nil }
 
         // Fetch every HealthKit value FIRST, before touching the store. Each
@@ -165,7 +213,7 @@ final class HealthKitSync {
         let bodyFat = await latest(Self.bodyFatReading)
         let bmi = await latest(Self.bmiReading)
 
-        return await DataStore.shared.mutate { data -> (persist: Bool, result: Bool) in
+        return await store.mutate(ifGeneration: generation) { data -> (persist: Bool, result: Bool) in
             let changed = Self.applyBodyReadings(weight: weight, bodyFat: bodyFat, bmi: bmi, to: &data)
             return (persist: changed, result: changed)
         }
@@ -267,7 +315,7 @@ final class HealthKitSync {
     }
 
     /// Pull historical weight data for the last 90 days.
-    private func syncWeightHistory() async -> Bool? {
+    private func syncWeightHistory(generation: UUID) async -> Bool? {
         guard hk.isAvailable, hk.authorizationRequestCompleted else { return nil }
 
         let (from, to) = Self.importWindow(now: Date())
@@ -277,7 +325,7 @@ final class HealthKitSync {
 
         // Apply atomically — fetch is already done, so the read-modify-write
         // runs in a single actor hop and can't lose a concurrent sync's changes.
-        return await DataStore.shared.mutate { data -> (persist: Bool, result: Bool) in
+        return await store.mutate(ifGeneration: generation) { data -> (persist: Bool, result: Bool) in
             let changed = Self.fillMissingWeights(weightData, in: &data.bodyEntries)
             return (persist: changed, result: changed)
         }
@@ -330,17 +378,6 @@ final class HealthKitSync {
         return changed
     }
 
-    /// The last 30 recorded nights of the ordinary 90-day window, needing three:
-    /// a history repair fetches far older nights that must not stand in.
-    nonisolated static func averageSleepHours(
-        _ nights: [SleepEngine.Night], now: Date, calendar: Calendar = .current
-    ) -> Double? {
-        let start = importWindow(now: now, calendar: calendar).from
-        let recent = nights.filter { $0.date >= start }.suffix(30)
-        guard recent.count >= 3 else { return nil }
-        return (recent.map(\.totalHours).reduce(0, +) / Double(recent.count) * 10).rounded() / 10
-    }
-
     /// Match Lifestyle's three-day minimum in the last seven calendar days.
     /// Round to the slider's step to avoid writes for minute-to-minute drift.
     nonisolated static func weeklyExerciseMinutes(
@@ -354,12 +391,12 @@ final class HealthKitSync {
     /// Pull 90 days of daily health metrics (HRV, heart rate, steps, etc.) into AppData,
     /// or further back to cover stored history that hasn't been repaired yet.
     /// These persist to iCloud so macOS can render correlation charts without HealthKit.
-    private func syncHealthMetrics() async -> Bool? {
+    private func syncHealthMetrics(generation: UUID) async -> Bool? {
         guard hk.isAvailable, hk.authorizationRequestCompleted else { return nil }
 
-        let earliestStored = Self.earliestMetricDate(await DataStore.shared.getData().healthMetrics)
+        let earliestStored = Self.earliestMetricDate(await store.getData().healthMetrics)
         func repairStart(_ repair: HistoryRepair) -> Date? {
-            earliestStored.flatMap { repair.isNeeded(earliestStored: $0, defaults: .standard) ? $0 : nil }
+            earliestStored.flatMap { repair.isNeeded(earliestStored: $0, defaults: defaults) ? $0 : nil }
         }
         let (from, to) = Self.importWindow(now: Date(), repairingFrom: repairStart(.partialDays))
         // Sleep has its own repair, which may reach further back than the rest.
@@ -397,7 +434,7 @@ final class HealthKitSync {
         return await Self.saveImport(imported.metrics, vacatedSleep: imported.vacatedSleep,
                                      avgSleep: imported.avgSleep, weeklyMinutes: imported.weeklyMinutes,
                                      windowStart: from, sleepWindowStart: sleepFrom,
-                                     store: .shared, defaults: .standard)
+                                     store: store, defaults: defaults, generation: generation)
     }
 
     private func dailyStats(_ reading: Reading, from: Date, to: Date) async -> [(date: Date, value: Double)] {
@@ -436,18 +473,19 @@ final class HealthKitSync {
             entry.sleepDeepHours = stage.deepHours
             entry.sleepRemHours = stage.remHours
             entry.sleepCoreHours = stage.coreHours
+            entry.sleepStagesRecorded = stage.deepHours != nil || stage.remHours != nil || stage.coreHours != nil
             byDate[dateStr] = entry
         }
 
+        let metrics = byDate.values.map { entry in
+            var entry = entry
+            entry.recordImportedBloodPressure()
+            return entry
+        }.sorted { $0.date < $1.date }
         return (
-            metrics: byDate.values.map { entry in
-                var entry = entry
-                entry.recordImportedBloodPressure()
-                return entry
-            }.sorted { $0.date < $1.date },
+            metrics: metrics,
             vacatedSleep: Dictionary(uniqueKeysWithValues: sleep.vacatedHours.map { (DateFormatting.dateString($0.key), $0.value) }),
-            // 30-day average sleep for the lifestyle profile (HealthKit as source of truth)
-            avgSleep: averageSleepHours(sleep.nights, now: now, calendar: calendar),
+            avgSleep: SleepEngine.recentSleep(metrics: metrics, now: now, calendar: calendar)?.averageHours,
             weeklyMinutes: weeklyExerciseMinutes(byDate, through: now)
         )
     }
@@ -459,9 +497,12 @@ final class HealthKitSync {
         _ newMetrics: [HealthMetricEntry], vacatedSleep: [String: Double] = [:],
         avgSleep: Double?, weeklyMinutes: Int?,
         windowStart: Date, sleepWindowStart: Date? = nil,
-        store: DataStore, defaults: UserDefaults, now: Date = Date()
+        store: DataStore, defaults: UserDefaults, now: Date = Date(), generation: UUID? = nil
     ) async -> Bool? {
         guard !newMetrics.isEmpty || !vacatedSleep.isEmpty || avgSleep != nil || weeklyMinutes != nil else { return false }
+        // syncAll supplies the generation from before any asynchronous reads.
+        // A direct save of already available samples starts here.
+        let expected = if let generation { generation } else { await store.resetGeneration }
         let sleepStart = sleepWindowStart ?? windowStart
 
         let oldestFetched = earliestMetricDate(newMetrics)
@@ -470,7 +511,7 @@ final class HealthKitSync {
             vacatedSleep.keys.compactMap { DateFormatting.dateFromString($0) }.min(),
         ].compactMap { $0 }.min()
 
-        let outcome = await store.mutate { data -> (persist: Bool, result: (changed: Bool, oldestStored: Date?, oldestSleep: Date?)) in
+        let outcome = await store.mutate(ifGeneration: expected) { data -> (persist: Bool, result: (changed: Bool, oldestStored: Date?, oldestSleep: Date?)) in
             // Read here: iCloud may have delivered older days during the fetch.
             let oldestStored = earliestMetricDate(data.healthMetrics)
             let oldestSleep = earliestMetricDate(data.healthMetrics.filter { $0.sleepHours != nil })
@@ -484,7 +525,7 @@ final class HealthKitSync {
             return (persist: changed, result: (changed, oldestStored, oldestSleep))
         }
 
-        guard let outcome else { return nil }
+        guard let outcome, await store.resetGeneration == expected, !Task.isCancelled else { return nil }
         if outcome.oldestStored.map({ $0 >= windowStart }) ?? true {
             HistoryRepair.partialDays.record(windowStart: windowStart, oldestStored: outcome.oldestStored,
                                              oldestFetched: oldestFetched, defaults: defaults, now: now)

@@ -134,18 +134,6 @@ func clinvarSeverityLabel(_ severity: String) -> String {
     }
 }
 
-// MARK: - Neutral protective markers
-
-extension MarkerResult {
-    /// A `.protective` marker's `.concern`/`.majorConcern` means "lacks the
-    /// rare beneficial allele" — the majority-population baseline, not a
-    /// finding. Views render these as "No Benefit Variant" (neutral), so the
-    /// priority engine must not rank or score them either.
-    var isNeutralProtective: Bool {
-        marker.polarity == .protective && (status == .concern || status == .majorConcern)
-    }
-}
-
 // MARK: - Priority Engine
 
 enum GenomePriorityEngine {
@@ -167,8 +155,10 @@ enum GenomePriorityEngine {
         let bucketed = bucketActions(library)
         var sources: [PriorityFindingSource] = []
 
-        for result in summary.markerResults where result.status != .notFound && result.status != .typical && !result.isNeutralProtective {
-            if result.status == .beneficial {
+        for result in summary.markerResults {
+            let status = result.scoringStatus
+            guard status != .notFound && status != .typical else { continue }
+            if status == .beneficial {
                 if actions(for: .marker(result), bucketed: bucketed).isEmpty { continue }
             }
             sources.append(.marker(result))
@@ -248,7 +238,7 @@ enum GenomePriorityEngine {
         switch source {
         case .marker(let r):
             let candidates = bucketed.byRsid[r.marker.rsid] ?? []
-            return candidates.filter { $0.matches(rsid: r.marker.rsid, genotype: r.genotype, status: r.status) }
+            return candidates.filter { $0.matches(rsid: r.marker.rsid, genotype: r.genotype, status: r.scoringStatus) }
         case .apoe(let a):
             let candidates = bucketed.byRsid["apoe"] ?? []
             return candidates.filter { action in
@@ -274,10 +264,8 @@ enum GenomePriorityEngine {
 
     static func severityScore(for source: PriorityFindingSource) -> Double {
         switch source {
-        case .marker(let r) where r.isNeutralProtective:
-            0.0
         case .marker(let r):
-            switch r.status {
+            switch r.scoringStatus {
             case .majorConcern: 1.0
             case .concern: 0.7
             case .beneficial: 0.2

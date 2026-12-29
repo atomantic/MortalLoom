@@ -291,7 +291,8 @@ enum SharedStoreDocument: Codable, Equatable {
         ],
         ["healthMetrics", "*"]: [
             [("bloodPressureSystolic", "systolicFromHealthKit"), ("bloodPressureDiastolic", "diastolicFromHealthKit")],
-            [("sleepHours", nil), ("sleepDeepHours", nil), ("sleepRemHours", nil), ("sleepCoreHours", nil)]
+            [("sleepHours", nil), ("sleepDeepHours", nil), ("sleepRemHours", nil), ("sleepCoreHours", nil),
+             ("sleepStagesRecorded", nil)]
         ]
     ]
 
@@ -307,6 +308,9 @@ enum SharedStoreDocument: Codable, Equatable {
         }
         func matchesRecord(_ field: ImportedField, _ side: [String: Self]) -> Bool {
             let value = stored(field, side)
+            if field.value == "sleepStagesRecorded" {
+                return value == nil || value == .boolean(true) || value == .boolean(false)
+            }
             guard let key = field.record else { return value == nil || value?.number != nil }
             guard let value, value.number != nil, let record = side[key] else { return false }
             return record == .boolean(true) || record == value
@@ -433,6 +437,10 @@ enum SharedStoreDocument: Codable, Equatable {
         for row in rows {
             guard let fields = row.fields, let date = fields["date"]?.string else { return nil }
             if var existing = index[date]?.fields {
+                if case .boolean = fields["sleepStagesRecorded"] {
+                    // Match mergeFields: a fresh sleep import replaces all stages.
+                    for key in ["sleepDeepHours", "sleepRemHours", "sleepCoreHours"] { existing[key] = nil }
+                }
                 for (field, value) in fields {
                     if field == "id", let existingID = existing["id"], existingID != .null {
                         continue
@@ -577,6 +585,13 @@ enum SharedStoreDocument: Codable, Equatable {
         // redoing it is not a conflict: keep the later scan, and between two
         // counts of one scan the newer marker rules.
         if path == ["genomeScanRecord"], let left = local?.fields, let right = remote?.fields {
+            // A recount of the original import must not supersede a
+            // replacement, even if the two devices' clocks disagree.
+            let original = base?.fields?["importID"]
+            if left["importID"] != right["importID"] {
+                if left["importID"] == original, right["importID"] != nil { return remote }
+                if right["importID"] == original, left["importID"] != nil { return local }
+            }
             func age(_ record: [String: Self]) -> (Decimal, Decimal) {
                 (record["scannedAt"]?.number ?? 0, record["rulesRevision"]?.number ?? 0)
             }
